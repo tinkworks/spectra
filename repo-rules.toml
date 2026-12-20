@@ -1,5 +1,5 @@
 # Rules about this repository's own files, checked as text (nothing compiles) by
-# https://github.com/kaeawc/repo-rules in CI's `security` job. Run it locally with
+# https://github.com/tinkworks/repo-rules in CI's `security` job. Run it locally with
 # `repo-rules check`; see docs/development/testing.md.
 
 [[agree]]
@@ -21,7 +21,7 @@ at = [
 [[forbid]]
 id = "default-features"
 why = "AGENTS.md: a new dependency sets `default-features = false` and names only the features it uses"
-files = ["Cargo.toml"]
+files = ["Cargo.toml"] # the workspace root; desktop/ is its own workspace
 pattern = '^[\w-]+ = ("[\^=~]?\d|\{ (version|git) = )'
 unless = '^(resolver|version|edition|rust-version) = |default-features = false'
 
@@ -62,5 +62,5 @@ at = [
 [[forbid]]
 id = "pinned-actions"
 why = "pin actions to a full commit SHA"
-files = [".github/workflows/*.yml"]
+files = [".github/workflows/*.yml", ".github/actions/*/action.yml"]
 pattern = 'uses: [^@]+@(?:[^0-9a-f]|[0-9a-f]{1,39}(?:[^0-9a-f]|$))'

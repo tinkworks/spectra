@@ -23,26 +23,34 @@ case "$(uname -s) $(uname -m)" in
 esac
 
 # fetch <name> <version> <sha256>: downloads the archive once, checks it, prints the binary's path.
+# Run as $(...), where set -e is off, so every step returns explicitly and callers exit on failure.
+# Nothing reaches $bin before the checksum has passed; it is moved there last.
 fetch() {
   local name=$1 version=$2 want=$3
   local archive="$name-x86_64-unknown-linux-musl-v$version.tar.gz"
   local bin="$dir/$name-$want"
   if [[ ! -x "$bin" ]]; then
-    mkdir -p "$dir"
-    local tmp
-    tmp=$(mktemp -d "$dir/$name.XXXXXX")
+    mkdir -p "$dir" || return 1
+    local tmp got
+    tmp=$(mktemp -d "$dir/$name.XXXXXX") || return 1
     curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --connect-timeout 5 --max-time 60 -o "$tmp/$archive" \
-      "https://github.com/kaeawc/$name/releases/download/v$version/$archive"
-    echo "$want  $tmp/$archive" | sha256sum --check --quiet
-    tar -xzf "$tmp/$archive" -C "$tmp" "$name"
-    mv "$tmp/$name" "$bin"
+      "https://github.com/tinkworks/$name/releases/download/v$version/$archive" || { rm -rf "$tmp"; return 1; }
+    got=$(sha256sum "$tmp/$archive") || { rm -rf "$tmp"; return 1; }
+    got=${got%% *}
+    if [[ "$got" != "$want" ]]; then
+      echo "check-rules: $archive has SHA-256 '$got', pinned '$want'" >&2
+      rm -rf "$tmp"
+      return 1
+    fi
+    tar -xzf "$tmp/$archive" -C "$tmp" "$name" || { rm -rf "$tmp"; return 1; }
+    mv "$tmp/$name" "$bin" || { rm -rf "$tmp"; return 1; }
     rm -rf "$tmp"
   fi
   echo "$bin"
 }
 
-repo_rules=$(fetch repo-rules "$REPO_RULES_VERSION" "$REPO_RULES_SHA256")
-lock_rules=$(fetch lock-rules "$LOCK_RULES_VERSION" "$LOCK_RULES_SHA256")
+repo_rules=$(fetch repo-rules "$REPO_RULES_VERSION" "$REPO_RULES_SHA256") || exit 1
+lock_rules=$(fetch lock-rules "$LOCK_RULES_VERSION" "$LOCK_RULES_SHA256") || exit 1
 
 # Every check runs, so one run reports everything.
 failed=0

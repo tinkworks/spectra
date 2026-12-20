@@ -396,12 +396,12 @@ failure still fails the job immediately.
 `scripts/check-rules.sh` (a step of the `security` job, nothing compiles) runs two released
 binaries pinned by version and SHA-256 in the script:
 
-- [repo-rules](https://github.com/kaeawc/repo-rules) checks `repo-rules.toml`: facts that must
+- [repo-rules](https://github.com/tinkworks/repo-rules) checks `repo-rules.toml`: facts that must
   agree across files (MSRV, the workspace version, Rune and tear revisions, the Kani and fuzz
-  toolchain versions) and lines that must not appear (a dependency without
-  `default-features = false`, an action not pinned to a full commit SHA). Add a rule when
+  toolchain versions) and lines that must not appear (a workspace dependency in the root
+  `Cargo.toml` without `default-features = false`, an action not pinned to a full commit SHA). Add a rule when
   AGENTS.md or a doc states one; every rule must hold today.
-- [lock-rules](https://github.com/kaeawc/lock-rules) shows what a pull request did to
+- [lock-rules](https://github.com/tinkworks/lock-rules) shows what a pull request did to
   `Cargo.lock` and `desktop/Cargo.lock`, and fails when a checksum changed under the same
   version, or when `desktop/Cargo.lock` is out of step with `Cargo.lock` about this repository's
   own crates. A new duplicate or source only warns: `cargo deny` judges those.
