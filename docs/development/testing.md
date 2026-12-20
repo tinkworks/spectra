@@ -203,6 +203,7 @@ properties) and `MC<Name>.cfg` (which of them are checked, and the bounds):
 | Model | Properties | Bound |
 | --- | --- | --- |
 | `PublishCrates` (`scripts/publish-crates.sh` resume) | no crate uploaded twice or before its dependencies; a crate already on crates.io is never uploaded; a successful job published every crate; reruns end in a successful job | four crates, any already-published subset, up to two crashes or 429s, five cargo runs per job |
+| `DaemonLifecycle` (daemon start, requests, host-watch ticks, shutdown, `ensure_running` reconnect) | one daemon holds the lock and the socket at a time; no tick takes effect after shutdown or in a daemon refused the lock; shutdown always completes; a client without a connection eventually has a served one | four spawned daemons, two clients, one shutdown (requested or idle), two ticks |
 
 The PlusCal translation is not committed: `scripts/tlc.sh` copies the specs to a scratch
 directory, translates them there and checks every `MC*.cfg`, so the checked TLA+ always matches
@@ -228,6 +229,15 @@ protects.
 Before you change either version, compare it once with Java's TLC, by hand: translate each spec
 with `pcal.trans` and with `dive translate --compat=tlc`, and check that the definitions are the
 same and that TLC and tlx report the same verdict and distinct states.
+
+Trace validation keeps a model tied to the code. `DaemonLifecycleTrace.tla` replays recorded
+event sequences as steps of `DaemonLifecycle`, one event per step, so TLC reports a deadlock at
+the first event the model refuses. The daemon test
+`lifecycle::trace_tests::lifecycle_traces_match_the_recorded_model_input` runs the real server,
+its hooks, the host watch's tick loop and `ensure_running`, records every step in order, and
+compares the traces with `verification/tla/DaemonLifecycleTraces.tla`. When the daemon's behaviour
+changes, that test fails; rerun it with `SPECTRA_TRACE_UPDATE=1` to rewrite the file, then
+`scripts/tlc.sh MCDaemonLifecycleTraces` checks the model still allows the new traces.
 
 `tlc.yml` runs on pull requests and pushes to `main` that touch `verification/tla`, the
 scripts or the workflow, and on demand. It is not a required check yet.
