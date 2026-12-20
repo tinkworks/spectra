@@ -13,6 +13,9 @@ name = "spectra_base"
 doctest = false
 
 [dependencies]
+# wait4 for a job's exact CPU and peak resident set (the one unsafe call lives there).
+spectra-sys = { workspace = true }
+
 jiff = { workspace = true }
 plist = { workspace = true }
 # Go regexp filters (`goregexp`): RE2 syntax with Go's ASCII classes and errors.
