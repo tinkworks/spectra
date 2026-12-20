@@ -53,6 +53,6 @@ EvictsOldest ==
 OneChangeInFlight ==
     Cardinality({w \in Workers : pc[w] = "Act"}) <= 1
 
-\* TLC symmetry: uids and requests are interchangeable.
-Symmetry == Permutations(Uids) \cup Permutations(Workers)
+\* TLC symmetry: uids, targets and requests are interchangeable.
+Symmetry == Permutations(Uids) \cup Permutations(Workers) \cup Permutations(Pids)
 =============================================================================

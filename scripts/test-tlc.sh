@@ -115,6 +115,7 @@ mutant script-may-stop "$P" "$M" 'Temporal property EventuallyPublished was viol
 H=HelperTokens
 C=MCHelperTokens
 E=MCHelperTokensEviction
+U=MCHelperTokensEvictionUids
 mutant token-kept-in-store "$H" "$C" 'Invariant SingleUse is violated' \
   's/    store\[method\] := \{b \\in store\[method\] : b.id \/= reqId\};\n//'
 mutant take-after-rate-limit "$H" "$C" 'Invariant SingleUse is violated' \
@@ -133,6 +134,10 @@ mutant no-eviction "$H" "$E" 'Invariant AtMostFourLive is violated' \
   's/IF Cardinality\(mine\) >= MaxLive/IF Cardinality(mine) > MaxLive/'
 mutant binds-wrong-uid "$H" "$C" 'Invariant BoundToUid is violated' \
   's/(with b = \[id \|-> nextId, method \|-> m, uid \|-> )u,/${1}(CHOOSE x \\in Uids : TRUE),/'
+mutant binds-wrong-target "$H" "$C" 'Invariant NoActOnChangedTarget is violated' \
+  's/(with b = \[id \|-> nextId, method \|-> m, uid \|-> u, pid \|-> )p,/${1}(CHOOSE x \\in Pids : TRUE),/'
+mutant eviction-drops-other-uids "$H" "$U" 'Invariant EvictsOldest is violated' \
+  's/\(live \\ \{Oldest\(mine\)\}\)/(mine \\ {Oldest(mine)})/'
 mutant evicts-newest "$H" "$E" 'Invariant EvictsOldest is violated' \
   's/b.created < c.created \\\/ \(b.created = c.created/b.created > c.created \\\/ (b.created = c.created/'
 mutant busy-check-skipped "$H" "$C" 'Invariant OneChangeInFlight is violated' \
