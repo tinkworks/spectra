@@ -27,8 +27,24 @@ read-only.
 The command's standard output goes to this process's standard error, so the
 record on standard output is always parseable; its standard input and error are
 inherited. The exit status is the command's (128+N when signal N ended it), as
-`time(1)` does; with `--pid` it is 0. A command that does not start exits 127.
-A usage error exits 2, and an unknown pid or an unreadable process table exits 1.
+`time(1)` does; a command that was interrupted and left no status is 128+N for
+the signal that arrived (130 for Ctrl-C), never 0, so `spectra measure -- cargo
+test && deploy` stops. With `--pid` it is 0. A program that does not exist
+exits 127 and one that cannot be run 126. A usage error exits 2, and an unknown
+pid or an unreadable process table for `--pid` exits 1. A process table that
+cannot be read while a command runs does not stop the job: the record has
+`null` fields with the reason.
+
+### Signals
+
+With a command, SIGINT, SIGTERM and SIGHUP are passed on to every process of
+its tree, and the command is waited for until it exits, so the record is always
+written (the CI cancelling a job with SIGTERM gets a record and no orphan). A
+second signal kills the tree with SIGKILL. On a terminal, Ctrl-C already reaches
+the command, so a SIGINT is not repeated to it; without one (a script, CI) it is
+passed on. The record's `end` is `interrupted` and a note says which signal was
+passed on. With `--pid`, a signal only stops the measurement: the followed
+process is not this run's to signal.
 
 ## The record
 
@@ -37,7 +53,7 @@ A usage error exits 2, and an unknown pid or an unreadable process table exits 1
 | Field | Meaning |
 | --- | --- |
 | `mode`, `command`, `pid` | `command` or `pid`; the command line (or the followed process's name); the root pid. |
-| `end` | Why measuring stopped: `exited`, `gone` (the followed pid vanished), `timeout` or `interrupted` (Ctrl-C). |
+| `end` | Why measuring stopped: `exited`, `gone` (the followed pid vanished), `timeout` or `interrupted` (a signal; a command is still waited for). |
 | `exit_code`, `signal` | The command's exit code, or the signal that ended it. `null` when the job was not this run's child. |
 | `wall_ms` | Wall time. |
 | `peak_rss_kib` | The most resident memory the whole tree held at once, summed over its processes. Shared pages count once per process, so it over-counts a tree that shares memory. |
@@ -46,7 +62,7 @@ A usage error exits 2, and an unknown pid or an unreadable process table exits 1
 | `disk_write_bytes` | Bytes the tree caused to be written to storage (Linux: `write_bytes` in `/proc/<pid>/io`; macOS: `ri_diskio_byteswritten`). |
 | `processes_peak`, `processes_seen`, `survivors` | Most processes alive at one sample; distinct processes seen; tree members still running when measuring stopped. |
 | `samples`, `interval_ms`, `scans_failed` | How many scans of the process table were folded in, their interval, and how many failed. |
-| `precision` | Per field, `exact` or `sampled`. |
+| `precision` | Per field, `reaped`, `measured` or `sampled` (below). |
 | `unavailable` | Per field that is `null`, why it could not be read. |
 | `notes` | Fields read for only some processes, and other caveats. |
 
@@ -54,26 +70,33 @@ A field that could not be read is `null` with its reason under `unavailable`,
 never `0`: a disk reading denied by permissions, a job that ended before the
 first sample, an exit status that is not visible for a followed pid.
 
-## Which numbers are exact and which are samples
+## How each number was read
 
 In command mode the job is this process's child, so the kernel's accounting
-of its tree is available through `wait4`:
+of its tree is available through `wait4`. `reaped` means exactly that and no
+more: the kernel's total for every process the job's tree reaped, however
+short-lived. A descendant that was double-forked or reparented away, or whose
+parent ignores SIGCHLD (the kernel reaps it for the parent), is not in it; a
+note says when the samples suggest that happened.
 
 | Field | Command mode | `--pid` |
 | --- | --- | --- |
-| `wall_ms` | exact, to a 2 ms exit poll | sampled, to `--interval` |
-| `exit_code` | exact | `null` (not this run's child) |
-| `cpu_user_ms`, `cpu_system_ms` | exact for every process of the tree that was reaped inside it, however short-lived; processes that left the tree are added from samples (`precision` says `sampled` and a note explains) | sampled |
-| `peak_process_rss_kib` | exact (`ru_maxrss` of the largest process reaped in the tree) | sampled: the kernel's high-water mark (`VmHWM`) of each process, read while it was alive |
-| `peak_rss_kib` | sampled; a lower bound, and never below the largest single process | sampled |
-| `disk_write_bytes` | sampled | sampled |
+| `wall_ms` | `measured`: a thread waits for the exit and takes the time, so scanning does not lengthen it | `sampled`, to `--interval` |
+| `exit_code` | `measured` | `null` (not this run's child) |
+| `cpu_user_ms`, `cpu_system_ms` | `reaped`; processes that left the tree are added from samples, and then it says `sampled` with a note | `sampled` |
+| `peak_process_rss_kib` | `reaped` (`ru_maxrss` of the largest process reaped in the tree); `sampled` when a sample saw a process higher | `sampled`: the kernel's high-water mark (`VmHWM`) of each process, read while it was alive |
+| `peak_rss_kib` | `sampled`; a lower bound, and never below the largest single process | `sampled` |
+| `disk_write_bytes` | `sampled` | `sampled` |
 
 Sampled means a lower bound: a process that starts and exits between two
 samples is not seen, and what it wrote since the last sample that saw it is
 lost. Disk written is the weakest field for that reason, and it is not read at
 all for a process whose `/proc/<pid>/io` is not readable (another user's, or
 under `ptrace_scope` restrictions); the count of those processes is in `notes`.
-Raise accuracy with a smaller `--interval`.
+On Linux the kernel adds a reaped child's I/O to its parent's counter, so a
+parent's reading already holds the children it reaped: those are subtracted
+from it before the children's own readings are added, as CPU is. Raise
+accuracy with a smaller `--interval`.
 
 ## Which processes are in the tree
 
@@ -117,19 +140,34 @@ on a machine with no spare core. The exit poll (`wait4` with `WNOHANG` every
 ## Checked against `/usr/bin/time -v`
 
 `dd if=/dev/zero of=/dev/null bs=200M count=1` holds a 200 MiB buffer.
-`peak_process_rss_kib` (exact) and GNU time's "Maximum resident set size", three
+`peak_process_rss_kib` (`reaped`) and GNU time's "Maximum resident set size", three
 runs each on the Linux test host: 206 868, 206 868, 206 864 KiB against
 206 852, 206 856, 206 868 KiB. `cargo check -p kae-spectra-base`, two runs of
 a build tree of 8 to 11 processes: 285 192 and 285 112 KiB against 285 196 and
 285 332 KiB, with 30.5 s and 35.0 s of user CPU against 34.5 s and 32.8 s from
 two separate runs of the same build (the build's own run-to-run spread).
 
-## macOS
+## macOS and what ran where
 
 The macOS backend lists processes with `ps` and reads CPU time and disk bytes
-with `proc_pid_rusage`; `wait4` gives the exact fields in command mode as on
-Linux. It compiles and its `ps` parser is tested against a fixture on Linux, but
-it has not been run on a Mac: the resident-set high-water mark per process is
-not read (so `--pid` on macOS has no `VmHWM` equivalent), a followed pid's CPU
-is the sampled own time of each process (a child's reaped descendants are not
-visible), and descendants that leave the tree are not found.
+with `proc_pid_rusage`, whose times are in Mach ticks (125/3 ns on Apple
+silicon); they are converted with `mach_timebase_info`
+(`spectra_sys::mach_ticks_to_ns`). `wait4`, the exit-time thread and the signal
+handling are the same code as on Linux. Every macOS record carries a note that
+macOS cannot read another process's environment or a child's reaped
+descendants, so processes that left the job's tree are not seen and a followed
+pid's CPU is only what each process used while it was sampled; the resident-set
+high-water mark per process is not read, so `--pid` there has no `VmHWM`
+equivalent.
+
+What ran where:
+
+- Linux (the development host): the whole test suite, including real
+  processes for each hard case, the checks against `/usr/bin/time -v` above, and
+  the overhead numbers.
+- macOS: not run by the author. The conversions and the accounting are pure
+  functions with unit tests that run on any host (tick conversion, the `ps`
+  parser, the CPU and disk accounting), and CI's macOS job runs real
+  measurements: a busy loop of about a second must report 0.5 to 2 s of CPU,
+  and a signal must reach a real process tree. Those are the first live check
+  of `proc_pid_rusage`, `ps` and `ru_maxrss` (bytes on macOS) on a Mac.

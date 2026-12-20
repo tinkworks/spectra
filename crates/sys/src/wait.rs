@@ -22,13 +22,42 @@ pub struct Reaped {
 /// Reaps `pid` if it has exited: `Ok(None)` while it still runs. Once this returns `Some` the pid
 /// is gone, so a later `Child::wait` on it fails with ECHILD.
 pub fn try_wait4(pid: u32) -> io::Result<Option<Reaped>> {
+    wait4(pid, libc::WNOHANG)
+}
+
+/// Waits for `pid` to exit and reaps it, so the caller can take the time of the exit itself,
+/// not the time it noticed.
+pub fn wait4_blocking(pid: u32) -> io::Result<Reaped> {
+    wait4(pid, 0)?.ok_or_else(|| io::Error::other("wait4 returned without a child"))
+}
+
+/// Blocks until `pid` has exited, without reaping it: it stays a zombie, still listed and
+/// readable in the process table, until [`try_wait4`] or [`wait4_blocking`] collects it.
+pub fn wait_exit_without_reaping(pid: u32) -> io::Result<()> {
+    let id = libc::id_t::from(pid);
+    loop {
+        // SAFETY: an all-zero siginfo_t is a valid out-parameter.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        // SAFETY: `info` is a valid, writable siginfo_t for the call; WNOWAIT leaves the child to be reaped.
+        let rc = unsafe { libc::waitid(libc::P_PID, id, &mut info, libc::WEXITED | libc::WNOWAIT) };
+        if rc == 0 {
+            return Ok(());
+        }
+        let e = io::Error::last_os_error();
+        if e.kind() != io::ErrorKind::Interrupted {
+            return Err(e);
+        }
+    }
+}
+
+fn wait4(pid: u32, flags: libc::c_int) -> io::Result<Option<Reaped>> {
     let pid = libc::pid_t::try_from(pid).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     let mut status: libc::c_int = 0;
     // SAFETY: an all-zero rusage is a valid value to overwrite.
     let mut ru: libc::rusage = unsafe { std::mem::zeroed() };
     loop {
         // SAFETY: `status` and `ru` are valid, writable out-parameters for the call.
-        let got = unsafe { libc::wait4(pid, &mut status, libc::WNOHANG, &mut ru) };
+        let got = unsafe { libc::wait4(pid, &mut status, flags, &mut ru) };
         if got == 0 {
             return Ok(None);
         }
@@ -100,6 +129,14 @@ mod tests {
         child.kill().expect("kill");
         let r = reap(&child);
         assert_eq!(r.signal, Some(libc::SIGKILL));
+    }
+
+    #[test]
+    fn the_exit_can_be_awaited_without_reaping() {
+        let child = spawn("exit 3");
+        wait_exit_without_reaping(child.id()).expect("waitid");
+        // Still there to reap, with its status intact.
+        assert_eq!(reap(&child).code, Some(3));
     }
 
     #[test]

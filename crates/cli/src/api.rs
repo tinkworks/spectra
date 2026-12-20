@@ -93,6 +93,15 @@ pub trait Interrupt: Send + Sync {
     fn catch(&self);
     /// Whether Ctrl-C arrived since [`Interrupt::catch`].
     fn raised(&self) -> bool;
+    /// Starts catching SIGTERM and SIGHUP as well, for a command that passes them on to a child.
+    fn catch_terminating(&self) {
+        self.catch();
+    }
+    /// How many of SIGINT, SIGTERM and SIGHUP arrived since [`Interrupt::catch_terminating`], and
+    /// the number of the latest. Defaults to Ctrl-C alone.
+    fn signals(&self) -> (u32, i32) {
+        (u32::from(self.raised()), 2)
+    }
 }
 
 /// The real SIGINT.
@@ -107,6 +116,16 @@ impl Interrupt for HostInterrupt {
 
     #[cfg(not(unix))]
     fn catch(&self) {}
+
+    #[cfg(unix)]
+    fn catch_terminating(&self) {
+        spectra_sys::catch_terminating();
+    }
+
+    #[cfg(unix)]
+    fn signals(&self) -> (u32, i32) {
+        spectra_sys::signals_seen()
+    }
 
     #[cfg(unix)]
     fn raised(&self) -> bool {

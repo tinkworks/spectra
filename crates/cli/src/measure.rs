@@ -2,13 +2,14 @@
 //! its peak memory, CPU time, disk written and wall time, summed over the whole process tree.
 //! The sampling and the tree logic are in [`spectra_host::jobmeter`]; this is the command layer.
 
+use std::io::IsTerminal;
 use std::time::Duration;
 
 use spectra_base::gojson::{Encoder, GoDuration};
 use spectra_base::hostos::Kind;
 use spectra_base::proc::Cmd;
 use spectra_host::jobmeter::{
-    DEFAULT_INTERVAL, Error, LinuxSource, MIN_INTERVAL, MacSource, Mark, Params, Record, Source, run_command, run_pid,
+    DEFAULT_INTERVAL, Error, Interrupt, LinuxSource, MIN_INTERVAL, MacSource, Mark, Params, Record, Source, run_command, run_pid,
 };
 
 use crate::api::{Cli, Ctx};
@@ -37,10 +38,12 @@ fn with_source<R>(ctx: &Ctx, f: impl FnOnce(&dyn Source) -> R) -> R {
     }
 }
 
-/// Measures what `opts` names over `ctx`'s seams. `cancelled` asks to stop early.
-pub fn collect(ctx: &Ctx, opts: &Options, cancelled: &dyn Fn() -> bool) -> Result<Record, Error> {
+/// Measures what `opts` names over `ctx`'s seams. `interrupt` reports the signals that ask to
+/// stop; `forward_sigint` passes a SIGINT on to a command (a terminal's Ctrl-C already reached it).
+pub fn collect(ctx: &Ctx, opts: &Options, interrupt: &dyn Fn() -> Interrupt, forward_sigint: bool) -> Result<Record, Error> {
     with_source(ctx, |source| {
-        let params = Params { source, clock: ctx.clock.as_ref(), sleeper: ctx.sleeper.as_ref(), interval: opts.interval, cancelled };
+        let params =
+            Params { source, clock: ctx.clock.as_ref(), sleeper: ctx.sleeper.as_ref(), interval: opts.interval, interrupt, forward_sigint };
         if opts.pid > 0 {
             return run_pid(opts.pid, opts.limit, &params);
         }
@@ -60,11 +63,14 @@ peak memory, CPU time, disk written and wall time of its whole process tree.
 
 The command's standard output goes to this process's standard error, so the
 record on standard output stays parseable. The exit status is the command's
-(128+N for signal N), as time(1); with --pid it is 0.
+(128+N for signal N, 130 if interrupted with none), as time(1); 126 if it cannot
+be run, 127 if it does not exist; with --pid it is 0. SIGINT, SIGTERM and SIGHUP
+are passed to the command's processes and it is waited for; a second kills it.
 
-Each field says how it was read (precision in --json): exact fields come from
-the kernel's accounting of the command's tree (wait4), sampled fields are a
-lower bound from reads of the process table every --interval. A field that
+Each field says how it was read (precision in --json): reaped fields are the
+kernel's total for what the command's tree reaped (wait4), measured ones are
+read directly, sampled ones are a lower bound from reads of the process table
+every --interval. A field that
 could not be read is null with the reason under unavailable, never 0. See
 docs/operations/cli/measure.md.
 
@@ -100,13 +106,19 @@ pub fn run(cli: &mut Cli<'_>, args: &[String]) -> i32 {
         let _ = writeln!(cli.stderr, "measure: {e}\n{SHORT_USAGE}");
         return 2;
     }
-    cli.ctx.interrupt.catch();
+    cli.ctx.interrupt.catch_terminating();
     let ctx = cli.ctx;
-    let rec = match collect(ctx, &opts, &|| ctx.interrupt.raised()) {
+    let interrupt = || {
+        let (count, signal) = ctx.interrupt.signals();
+        Interrupt { count, signal }
+    };
+    let rec = match collect(ctx, &opts, &interrupt, !std::io::stdin().is_terminal()) {
         Ok(r) => r,
-        Err(Error::Spawn(e)) => {
-            let _ = writeln!(cli.stderr, "measure: {e}");
-            return 127;
+        Err(Error::Spawn { message, not_found }) => {
+            let _ = writeln!(cli.stderr, "measure: {message}");
+            // The shell's convention: 127 for a program that does not exist, 126 for one that
+            // cannot be run.
+            return if not_found { 127 } else { 126 };
         }
         Err(e) => {
             let _ = writeln!(cli.stderr, "measure: {e}");
@@ -122,7 +134,7 @@ pub fn run(cli: &mut Cli<'_>, args: &[String]) -> i32 {
         let _ = writeln!(cli.stderr, "measure: write output: {}", spectra_host::goerr::errno_text(&e));
         return 1;
     }
-    exit_status(&rec)
+    exit_status(&rec, ctx.interrupt.signals().1)
 }
 
 fn validate(opts: &Options, timeout: GoDuration) -> Result<(), String> {
@@ -138,11 +150,14 @@ fn validate(opts: &Options, timeout: GoDuration) -> Result<(), String> {
     Ok(())
 }
 
-/// The command's own exit status, as time(1) passes it on.
-fn exit_status(rec: &Record) -> i32 {
+/// The command's own exit status, as time(1) passes it on. A command that was interrupted and
+/// left none is never 0: it is 128+N for the signal N that arrived (130 for Ctrl-C).
+pub fn exit_status(rec: &Record, received: i32) -> i32 {
     match (rec.exit_code, rec.signal) {
         (Some(c), _) => i32::try_from(c).unwrap_or(1),
         (None, Some(s)) => 128 + i32::try_from(s).unwrap_or(0),
+        _ if rec.mode == "command" && rec.end == "interrupted" => 128 + if received > 0 { received } else { 2 },
+        _ if rec.mode == "command" => 1,
         _ => 0,
     }
 }

@@ -5,10 +5,11 @@
 //! ([`run_pid`]). Either way the tree is found by sampling a process table through a [`Source`],
 //! and each field says how it was obtained in [`Record::precision`]:
 //!
-//! - `exact`: read from the kernel's own accounting, not from samples. In command mode the CPU
-//!   time and the largest single process's peak resident set come from `wait4`, which covers every
-//!   descendant the job's tree reaped, however short-lived. Wall time is exact to the exit poll
-//!   ([`EXIT_POLL`]).
+//! - `reaped`: the kernel's own total for every process the job's tree reaped (`wait4`), however
+//!   short-lived: the CPU time and the largest single process's peak resident set of a command.
+//!   A descendant that was reparented away, or whose parent ignores SIGCHLD, is not in it.
+//! - `measured`: read directly: the wall time of a command (a thread waits for the exit, so
+//!   scanning does not lengthen it) and its exit status.
 //! - `sampled`: a lower bound, because a process that starts and ends between two samples is not
 //!   seen. The summed peak resident set, the disk written and, when following a pid, the CPU time.
 //!
@@ -26,9 +27,9 @@ use std::time::Duration;
 pub use linux::LinuxSource;
 pub use macos::MacSource;
 pub use record::{END_EXITED, END_GONE, END_INTERRUPTED, END_TIMEOUT, MODE_COMMAND, MODE_PID, Precision, Record};
-pub use run::{Error, Params, run_command, run_pid};
+pub use run::{Error, Interrupt, Params, run_command, run_pid};
 
-/// How often a running command is checked for exit: the resolution of its wall time.
+/// How often a command whose job cannot block is checked for exit.
 pub const EXIT_POLL: Duration = Duration::from_millis(2);
 
 /// The default sampling interval.
@@ -91,6 +92,11 @@ pub trait Source: Send + Sync {
     /// Whether `pid` carries `mark` in its environment. `None` when this OS cannot read it, so
     /// the tree is found by parentage alone.
     fn marked(&self, pid: i64, mark: &Mark) -> Option<bool>;
+
+    /// What this OS cannot see, for a note on every record.
+    fn caveats(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 #[cfg(test)]

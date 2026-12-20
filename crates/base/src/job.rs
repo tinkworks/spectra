@@ -6,8 +6,16 @@
 use std::fmt;
 use std::io;
 use std::process::Stdio;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::Duration;
 
 use crate::proc::Cmd;
+
+/// Signal numbers, which are the same on Linux and macOS.
+pub const SIGHUP: i32 = 1;
+pub const SIGINT: i32 = 2;
+pub const SIGKILL: i32 = 9;
+pub const SIGTERM: i32 = 15;
 
 /// How a job ended.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -16,12 +24,16 @@ pub struct Exit {
     pub code: Option<i32>,
     /// The terminating signal; `None` for a normal exit.
     pub signal: Option<i32>,
-    /// What the kernel kept for the job and every descendant waited for inside its tree.
+    /// What the kernel kept for the job and every descendant that was reaped inside its tree.
     pub usage: Option<Usage>,
+    /// Start to exit, taken by a thread that waits for the exit and nothing else, so scanning
+    /// or sleeping does not lengthen it. `None` from a source that cannot time it.
+    pub elapsed: Option<Duration>,
 }
 
-/// Resource usage from `wait4`: exact for the job's tree, but blind to a descendant that was
-/// reparented and reaped by someone else.
+/// Resource usage from `wait4`: it covers the job and every descendant that was reaped inside its
+/// tree. A descendant that was reparented away, or whose parent ignores SIGCHLD (the kernel
+/// reaps it for the parent), is not in it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Usage {
     pub user_micros: u64,
@@ -36,6 +48,19 @@ pub trait Job: Send {
 
     /// `Some` once the job has exited (and is reaped); `None` while it runs.
     fn poll(&mut self) -> io::Result<Option<Exit>>;
+
+    /// Like [`Job::poll`], but waits up to `d` for the exit when [`Job::blocks`].
+    fn wait_timeout(&mut self, _d: Duration) -> io::Result<Option<Exit>> {
+        self.poll()
+    }
+
+    /// Whether [`Job::wait_timeout`] really waits, so the caller need not sleep.
+    fn blocks(&self) -> bool {
+        false
+    }
+
+    /// Sends `sig` to each of `pids` (the job's tree); a pid that is gone is ignored.
+    fn signal(&mut self, _pids: &[i64], _sig: i32) {}
 }
 
 /// Why a job did not start.
@@ -68,7 +93,7 @@ pub struct OsSpawner;
 
 #[cfg(unix)]
 impl Spawner for OsSpawner {
-    #[allow(clippy::disallowed_methods)] // with `proc::OsRunner`, the place real processes are started
+    #[allow(clippy::disallowed_methods)] // with `proc::OsRunner`, the place real processes are started and timed
     fn spawn(&self, cmd: &Cmd, mark: Option<(&str, &str)>) -> Result<Box<dyn Job>, SpawnError> {
         let mut c = std::process::Command::new(&cmd.name);
         c.args(&cmd.args).stdin(Stdio::inherit()).stdout(Stdio::from(io::stderr())).stderr(Stdio::inherit());
@@ -81,8 +106,19 @@ impl Spawner for OsSpawner {
         if let Some((k, v)) = mark {
             c.env(k, v);
         }
+        let started = std::time::Instant::now();
         let child = c.spawn().map_err(|source| SpawnError { cmd: cmd.display(), source })?;
-        Ok(Box::new(OsJob { pid: child.id(), child: Some(child) }))
+        let pid = child.id();
+        // Dropping a `Child` neither waits nor kills: the waiter thread below reaps it.
+        drop(child);
+        let (tx, rx) = std::sync::mpsc::channel();
+        // The thread notes the instant of the exit and leaves the corpse: the job stays listed in
+        // the process table, so the first scan of a job that ends at once still finds its root.
+        std::thread::spawn(move || {
+            let waited = spectra_sys::wait::wait_exit_without_reaping(pid);
+            let _ = tx.send((waited, started.elapsed()));
+        });
+        Ok(Box::new(OsJob { pid, rx, done: false }))
     }
 }
 
@@ -94,10 +130,29 @@ impl Spawner for OsSpawner {
 }
 
 #[cfg(unix)]
+type Reaping = (io::Result<()>, Duration);
+
+#[cfg(unix)]
 struct OsJob {
     pid: u32,
-    /// Dropped (without waiting, which std never does) once reaped.
-    child: Option<std::process::Child>,
+    rx: Receiver<Reaping>,
+    done: bool,
+}
+
+#[cfg(unix)]
+impl OsJob {
+    fn finish(&mut self, got: Reaping) -> io::Result<Option<Exit>> {
+        self.done = true;
+        let (waited, elapsed) = got;
+        waited?;
+        let r = spectra_sys::wait::wait4_blocking(self.pid)?;
+        Ok(Some(Exit {
+            code: r.code,
+            signal: r.signal,
+            usage: Some(Usage { user_micros: r.user_micros, system_micros: r.system_micros, max_rss_kib: r.max_rss_kib }),
+            elapsed: Some(elapsed),
+        }))
+    }
 }
 
 #[cfg(unix)]
@@ -107,35 +162,57 @@ impl Job for OsJob {
     }
 
     fn poll(&mut self) -> io::Result<Option<Exit>> {
-        if self.child.is_none() {
+        self.wait_timeout(Duration::ZERO)
+    }
+
+    fn wait_timeout(&mut self, d: Duration) -> io::Result<Option<Exit>> {
+        if self.done {
             return Err(io::Error::other("job already reaped"));
         }
-        let Some(r) = spectra_sys::wait::try_wait4(self.pid)? else { return Ok(None) };
-        self.child = None;
-        Ok(Some(Exit {
-            code: r.code,
-            signal: r.signal,
-            usage: Some(Usage { user_micros: r.user_micros, system_micros: r.system_micros, max_rss_kib: r.max_rss_kib }),
-        }))
+        match self.rx.recv_timeout(d) {
+            Ok(got) => self.finish(got),
+            Err(RecvTimeoutError::Timeout) => Ok(None),
+            Err(RecvTimeoutError::Disconnected) => Err(io::Error::other("the thread waiting for the job ended")),
+        }
+    }
+
+    fn blocks(&self) -> bool {
+        true
+    }
+
+    fn signal(&mut self, pids: &[i64], sig: i32) {
+        for pid in pids {
+            let _ = spectra_sys::peercred::kill(*pid, sig);
+        }
     }
 }
 
 #[cfg(unix)]
 impl Drop for OsJob {
-    /// A job still running when its owner gives up is killed and reaped, as `proc::OsRunner`'s.
+    /// A job still running when its owner gives up is killed; the waiter thread reaps it.
     fn drop(&mut self) {
-        if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+        if !self.done {
+            let _ = spectra_sys::peercred::kill(i64::from(self.pid), SIGKILL);
         }
     }
 }
 
+/// What a [`FakeJob`] was sent: the pids and the signal, in order.
+pub type SentSignals = std::sync::Arc<std::sync::Mutex<Vec<(Vec<i64>, i32)>>>;
+
 /// A scripted job for tests: runs for `polls` calls of [`Job::poll`], then exits with `exit`.
+/// It records the signals sent to it.
 pub struct FakeJob {
     pub pid: i64,
     pub polls: usize,
     pub exit: Exit,
+    pub signals: SentSignals,
+}
+
+impl FakeJob {
+    pub fn new(pid: i64, polls: usize, exit: Exit) -> FakeJob {
+        FakeJob { pid, polls, exit, signals: std::sync::Arc::default() }
+    }
 }
 
 impl Job for FakeJob {
@@ -149,5 +226,14 @@ impl Job for FakeJob {
         }
         self.polls -= 1;
         Ok(None)
+    }
+
+    fn signal(&mut self, pids: &[i64], sig: i32) {
+        self.signals.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((pids.to_vec(), sig));
+        // Only SIGKILL ends the fake job: the next poll finds it exited.
+        if sig == SIGKILL {
+            self.polls = 0;
+            self.exit = Exit { code: None, signal: Some(sig), ..self.exit };
+        }
     }
 }

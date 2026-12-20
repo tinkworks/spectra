@@ -5,12 +5,12 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use spectra_base::clock::{Clock, FakeClock, Sleeper};
-use spectra_base::job::{Exit, FakeJob, Job, SpawnError, Spawner, Usage};
+use spectra_base::job::{Exit, FakeJob, Job, SIGINT, SIGKILL, SIGTERM, SpawnError, Spawner, Usage};
 use spectra_base::proc::Cmd;
 
 use super::linux::{io_write_bytes, parse_stat, status_kib};
 use super::record::Precision;
-use super::{Cpu, Detail, Mark, Params, Row, Source, run_command, run_pid};
+use super::{Cpu, Detail, Interrupt, Mark, Params, Row, Source, run_command, run_pid};
 use crate::jobmeter::{END_EXITED, END_GONE, END_INTERRUPTED, END_TIMEOUT};
 use crate::testfs::MapFs;
 
@@ -35,21 +35,23 @@ impl Sleeper for Sim {
     }
 }
 
+type DetailFn = Box<dyn Fn(&Row, usize) -> Detail + Send + Sync>;
+
 /// A process table that answers the n-th scan with the n-th frame (the last one after that).
 struct Frames {
     frames: Vec<Vec<Row>>,
     n: Mutex<usize>,
-    detail: Box<dyn Fn(&Row) -> Detail + Send + Sync>,
+    detail: DetailFn,
     marked: HashMap<i64, bool>,
     can_mark: bool,
 }
 
 impl Frames {
     fn new(frames: Vec<Vec<Row>>) -> Frames {
-        Frames { frames, n: Mutex::new(0), detail: Box::new(|_| Detail::default()), marked: HashMap::new(), can_mark: true }
+        Frames { frames, n: Mutex::new(0), detail: Box::new(|_, _| Detail::default()), marked: HashMap::new(), can_mark: true }
     }
 
-    fn detail(mut self, f: impl Fn(&Row) -> Detail + Send + Sync + 'static) -> Frames {
+    fn detail(mut self, f: impl Fn(&Row, usize) -> Detail + Send + Sync + 'static) -> Frames {
         self.detail = Box::new(f);
         self
     }
@@ -64,7 +66,8 @@ impl Source for Frames {
     }
 
     fn detail(&self, row: &Row) -> Detail {
-        (self.detail)(row)
+        let n = *self.n.lock().expect("lock");
+        (self.detail)(row, n.saturating_sub(1))
     }
 
     fn marked(&self, pid: i64, _mark: &Mark) -> Option<bool> {
@@ -97,19 +100,19 @@ impl Spawner for OneJob {
 }
 
 fn job(pid: i64, polls: usize, usage: Option<Usage>) -> OneJob {
-    OneJob(Mutex::new(Some(Box::new(FakeJob { pid, polls, exit: Exit { code: Some(0), signal: None, usage } }))))
+    OneJob(Mutex::new(Some(Box::new(FakeJob::new(pid, polls, Exit { code: Some(0), signal: None, usage, elapsed: None })))))
 }
 
 fn mark() -> Mark {
     Mark { key: "SPECTRA_MEASURE".into(), value: "x".into() }
 }
 
-fn never() -> bool {
-    false
+fn never() -> Interrupt {
+    Interrupt::default()
 }
 
-fn params<'a>(source: &'a dyn Source, sim: &'a Sim, cancelled: &'a dyn Fn() -> bool) -> Params<'a> {
-    Params { source, clock: sim, sleeper: sim, interval: Duration::from_millis(10), cancelled }
+fn params<'a>(source: &'a dyn Source, sim: &'a Sim, interrupt: &'a dyn Fn() -> Interrupt) -> Params<'a> {
+    Params { source, clock: sim, sleeper: sim, interval: Duration::from_millis(10), interrupt, forward_sigint: true }
 }
 
 fn cmd() -> Cmd {
@@ -126,11 +129,21 @@ fn a_child_that_exits_before_the_parent_still_counts() {
         vec![row(10, 1, 100, 1000, (100, 0, 0, 0))],
         vec![row(10, 1, 100, 1000, (100, 0, 500, 0))],
     ])
-    .detail(|r| write_bytes(r.pid as u64 * 1000));
+    .detail(|r, frame| {
+        write_bytes(match (r.pid, frame) {
+            (10, 0) => 10_000,
+            (10, _) => 21_000, // its own, and the child it reaped
+            _ => 11_000,
+        })
+    });
     let rec = run_pid(10, Some(Duration::from_millis(25)), &params(&src, &sim, &never)).expect("record");
     assert_eq!(rec.cpu_user_ms, Some(600), "100 own + 500 reaped child, not 1000");
     assert_eq!(rec.peak_rss_kib, Some(4000), "parent and child were alive together at the first scan");
-    assert_eq!(rec.disk_write_bytes, Some(10_000 + 11_000), "the child's writes stay after it exited");
+    assert_eq!(
+        rec.disk_write_bytes,
+        Some(21_000),
+        "the child's writes stay after it exited, and are not added to the parent's reading of them"
+    );
     assert_eq!((rec.processes_seen, rec.processes_peak), (2, 2));
 }
 
@@ -156,7 +169,7 @@ fn a_grandchild_that_outlives_the_job_is_followed_and_counted() {
         // the job exits, its child with it; the grandchild is reparented to pid 1 and runs on
         vec![row(12, 1, 102, 900, (300, 40, 0, 0))],
     ])
-    .detail(|r| write_bytes(if r.pid == 12 { 4096 } else { 0 }));
+    .detail(|r, _| write_bytes(if r.pid == 12 { 4096 } else { 0 }));
     let rec = run_command(&job(10, 12, Some(usage)), &cmd(), mark(), &params(&src, &sim, &never)).expect("record");
     assert_eq!(rec.survivors, 1);
     assert_eq!(rec.end, END_EXITED);
@@ -205,15 +218,15 @@ fn a_very_short_job_gets_exact_numbers_and_says_what_it_could_not_read() {
     // read, which must say so rather than report zero.
     let sim = Sim::new();
     let src = Frames::new(vec![vec![row(10, 1, 100, 0, (0, 0, 0, 0))]])
-        .detail(|_| Detail { write_bytes: Some(Err("/proc/10/io: Permission denied (os error 13)".into())), ..Detail::default() });
+        .detail(|_, _| Detail { write_bytes: Some(Err("/proc/10/io: Permission denied (os error 13)".into())), ..Detail::default() });
     let usage = Usage { user_micros: 1_500, system_micros: 2_500, max_rss_kib: 1536 };
     let rec = run_command(&job(10, 0, Some(usage)), &cmd(), mark(), &params(&src, &sim, &never)).expect("record");
     assert_eq!((rec.cpu_user_ms, rec.cpu_system_ms), (Some(1), Some(2)));
     assert_eq!(rec.peak_process_rss_kib, Some(1536));
     assert_eq!(rec.peak_rss_kib, Some(1536), "the tree held at least its largest process");
-    assert_eq!(rec.precision.get("peak_process_rss_kib").map(String::as_str), Some(Precision::EXACT));
+    assert_eq!(rec.precision.get("peak_process_rss_kib").map(String::as_str), Some(Precision::REAPED));
     assert_eq!(rec.precision.get("peak_rss_kib").map(String::as_str), Some(Precision::SAMPLED));
-    assert_eq!(rec.precision.get("cpu_user_ms").map(String::as_str), Some(Precision::EXACT));
+    assert_eq!(rec.precision.get("cpu_user_ms").map(String::as_str), Some(Precision::REAPED));
     assert_eq!(rec.disk_write_bytes, None);
     assert!(rec.unavailable["disk_write_bytes"].contains("Permission denied"));
     assert_eq!(rec.exit_code, Some(0));
@@ -240,7 +253,7 @@ fn many_processes_are_all_followed_whatever_order_the_table_lists_them() {
     rows.push(row(10, 1, 100, 1, (1, 0, 0, 0)));
     rows.extend((0..1000).map(|i| row(20_000 + i, 1, 100 + i as u64, 999, (1, 0, 0, 0))));
     rows.reverse();
-    let src = Frames::new(vec![rows]).detail(|_| write_bytes(1));
+    let src = Frames::new(vec![rows]).detail(|_, _| write_bytes(1));
     let rec = run_pid(10, Some(Duration::from_millis(20)), &params(&src, &sim, &never)).expect("record");
     assert_eq!(rec.processes_seen, 1 + 3000 + 2000);
     assert_eq!(rec.peak_rss_kib, Some(1 + 3000 * 10 + 2000 * 20));
@@ -266,13 +279,14 @@ fn disk_written_is_null_when_no_process_could_be_read_and_noted_when_some_could_
     let sim = Sim::new();
     let frames = vec![vec![row(10, 1, 100, 10, (1, 0, 0, 0)), row(11, 10, 101, 10, (1, 0, 0, 0))]];
     let denied = Frames::new(frames.clone())
-        .detail(|_| Detail { write_bytes: Some(Err("/proc/x/io: Permission denied".into())), ..Detail::default() });
+        .detail(|_, _| Detail { write_bytes: Some(Err("/proc/x/io: Permission denied".into())), ..Detail::default() });
     let rec = run_pid(10, Some(Duration::from_millis(20)), &params(&denied, &sim, &never)).expect("record");
     assert_eq!(rec.disk_write_bytes, None);
     assert!(rec.unavailable["disk_write_bytes"].contains("Permission denied"));
 
-    let some = Frames::new(frames)
-        .detail(|r| if r.pid == 10 { write_bytes(300) } else { Detail { write_bytes: Some(Err("denied".into())), ..Detail::default() } });
+    let some = Frames::new(frames).detail(|r, _| {
+        if r.pid == 10 { write_bytes(300) } else { Detail { write_bytes: Some(Err("denied".into())), ..Detail::default() } }
+    });
     let rec = run_pid(10, Some(Duration::from_millis(20)), &params(&some, &sim, &never)).expect("record");
     assert_eq!(rec.disk_write_bytes, Some(300));
     assert!(rec.notes.iter().any(|n| n.contains("1 of 2 processes")), "{:?}", rec.notes);
@@ -313,31 +327,189 @@ fn the_limit_and_cancellation_end_a_follow() {
     assert_eq!(rec.end, END_TIMEOUT);
     assert_eq!(rec.wall_ms, 35);
 
-    let calls = Cell::new(0);
-    let cancel = || {
-        calls.set(calls.get() + 1);
-        calls.get() > 2
-    };
+    let cancel = signals(&[(3, 1)], SIGTERM);
     let rec = run_pid(10, None, &params(&src, &sim, &cancel)).expect("record");
     assert_eq!(rec.end, END_INTERRUPTED);
 }
 
-#[test]
-fn an_interrupted_command_gets_a_grace_period_then_is_given_up_on() {
-    let sim = Sim::new();
-    let src = Frames::new(vec![vec![row(10, 1, 100, 10, (1, 0, 0, 0))]]);
-    let rec = run_command(&job(10, usize::MAX, None), &cmd(), mark(), &params(&src, &sim, &|| true)).expect("record");
-    assert_eq!(rec.end, END_INTERRUPTED);
-    assert!(rec.wall_ms >= 1000 && rec.wall_ms < 1100, "{}", rec.wall_ms);
-    assert!(rec.unavailable.contains_key("exit_code"));
+type Sent = std::sync::Arc<Mutex<Vec<(Vec<i64>, i32)>>>;
+
+fn job_with_signals(pid: i64, polls: usize) -> (OneJob, Sent) {
+    let fake = FakeJob::new(pid, polls, Exit { code: Some(0), signal: None, usage: None, elapsed: None });
+    let sent = std::sync::Arc::clone(&fake.signals);
+    (OneJob(Mutex::new(Some(Box::new(fake)))), sent)
+}
+
+/// An interrupt state that starts at `first` signals after the `after`th look and reaches
+/// `second` after `later`.
+fn signals(steps: &'static [(usize, u32)], signal: i32) -> impl Fn() -> Interrupt {
+    let looks = Cell::new(0usize);
+    move || {
+        looks.set(looks.get() + 1);
+        let count = steps.iter().rev().find(|(at, _)| looks.get() >= *at).map_or(0, |(_, c)| *c);
+        Interrupt { count, signal }
+    }
 }
 
 #[test]
-fn a_command_that_exits_within_the_grace_keeps_its_exit() {
+fn the_first_signal_is_passed_on_and_the_job_is_waited_for_to_its_end() {
+    let sim = Sim::new();
+    let src = Frames::new(vec![vec![row(10, 1, 100, 10, (1, 0, 0, 0)), row(11, 10, 101, 10, (1, 0, 0, 0))]]);
+    let (j, sent) = job_with_signals(10, 3000);
+    let irq = signals(&[(5, 1)], SIGINT);
+    let rec = run_command(&j, &cmd(), mark(), &params(&src, &sim, &irq)).expect("record");
+    assert_eq!(*sent.lock().expect("lock"), [(vec![10, 11], SIGINT)], "once, to the whole tree");
+    assert_eq!((rec.end.as_str(), rec.exit_code), ("interrupted", Some(0)), "waited for the job and kept its exit");
+    assert!(rec.wall_ms > 5000, "not given up after a grace period: {}", rec.wall_ms);
+    assert!(rec.notes.iter().any(|n| n.contains("signal 2 was passed on")), "{:?}", rec.notes);
+}
+
+#[test]
+fn a_second_signal_kills_the_tree() {
+    let sim = Sim::new();
+    let src = Frames::new(vec![vec![row(10, 1, 100, 10, (1, 0, 0, 0)), row(11, 10, 101, 10, (1, 0, 0, 0))]]);
+    let (j, sent) = job_with_signals(10, usize::MAX);
+    let irq = signals(&[(5, 1), (9, 2)], SIGTERM);
+    let rec = run_command(&j, &cmd(), mark(), &params(&src, &sim, &irq)).expect("record");
+    assert_eq!(*sent.lock().expect("lock"), [(vec![10, 11], SIGTERM), (vec![10, 11], SIGKILL)]);
+    assert_eq!((rec.end.as_str(), rec.signal), ("interrupted", Some(i64::from(SIGKILL))));
+}
+
+#[test]
+fn a_sigint_is_not_repeated_to_a_job_a_terminal_already_reached() {
     let sim = Sim::new();
     let src = Frames::new(vec![vec![row(10, 1, 100, 10, (1, 0, 0, 0))]]);
-    let rec = run_command(&job(10, 20, None), &cmd(), mark(), &params(&src, &sim, &|| true)).expect("record");
+    let (j, sent) = job_with_signals(10, 30);
+    let irq = signals(&[(5, 1)], SIGINT);
+    let mut p = params(&src, &sim, &irq);
+    p.forward_sigint = false;
+    let rec = run_command(&j, &cmd(), mark(), &p).expect("record");
+    assert!(sent.lock().expect("lock").is_empty());
+    assert_eq!(rec.end, END_INTERRUPTED, "still recorded as interrupted");
+}
+
+#[test]
+fn a_job_that_ends_before_any_signal_is_not_interrupted() {
+    let sim = Sim::new();
+    let src = Frames::new(vec![vec![row(10, 1, 100, 10, (1, 0, 0, 0))]]);
+    let rec = run_command(&job(10, 20, None), &cmd(), mark(), &params(&src, &sim, &never)).expect("record");
     assert_eq!((rec.end.as_str(), rec.exit_code), (END_EXITED, Some(0)));
+}
+
+#[test]
+fn a_failed_first_scan_does_not_cost_the_job_and_reports_nulls() {
+    struct Dead;
+    impl Source for Dead {
+        fn scan(&self) -> Result<Vec<Row>, String> {
+            Err("/proc: Permission denied".into())
+        }
+        fn detail(&self, _: &Row) -> Detail {
+            Detail::default()
+        }
+        fn marked(&self, _: i64, _: &Mark) -> Option<bool> {
+            None
+        }
+    }
+    let sim = Sim::new();
+    let usage = Usage { user_micros: 9_000, system_micros: 1_000, max_rss_kib: 5000 };
+    let rec = run_command(&job(10, 4, Some(usage)), &cmd(), mark(), &params(&Dead, &sim, &never)).expect("the job still ran");
+    assert_eq!((rec.end.as_str(), rec.exit_code), (END_EXITED, Some(0)));
+    assert_eq!((rec.cpu_user_ms, rec.cpu_system_ms, rec.peak_process_rss_kib), (Some(9), Some(1), Some(5000)), "wait4 needs no scan");
+    assert_eq!(rec.disk_write_bytes, None);
+    assert!(rec.unavailable["disk_write_bytes"].contains("Permission denied"), "{:?}", rec.unavailable);
+    assert!(rec.scans_failed >= 1);
+}
+
+#[test]
+fn the_wall_time_is_the_exit_threads_not_the_loops() {
+    let sim = Sim::new();
+    let src = Frames::new(vec![vec![row(10, 1, 100, 10, (1, 0, 0, 0))]]);
+    let exit = Exit { code: Some(0), signal: None, usage: None, elapsed: Some(Duration::from_millis(7)) };
+    let j = OneJob(Mutex::new(Some(Box::new(FakeJob::new(10, 50, exit)))));
+    let rec = run_command(&j, &cmd(), mark(), &params(&src, &sim, &never)).expect("record");
+    assert_eq!(rec.wall_ms, 7);
+    assert_eq!(rec.precision["wall_ms"], Precision::MEASURED);
+}
+
+#[test]
+fn disk_the_parent_reaped_is_not_counted_twice() {
+    // The kernel adds a reaped child's I/O to its parent's counter: at frame 1 the parent reads its
+    // own 10_000 plus the child's 11_000.
+    let sim = Sim::new();
+    let src = Frames::new(vec![
+        vec![row(10, 1, 100, 10, (1, 0, 0, 0)), row(11, 10, 101, 10, (1, 0, 0, 0))],
+        vec![row(10, 1, 100, 10, (1, 0, 0, 0))],
+    ])
+    .detail(|r, frame| {
+        write_bytes(match (r.pid, frame) {
+            (10, 0) => 10_000,
+            (10, _) => 21_000,
+            _ => 11_000,
+        })
+    });
+    let rec = run_pid(10, Some(Duration::from_millis(25)), &params(&src, &sim, &never)).expect("record");
+    assert_eq!(rec.disk_write_bytes, Some(21_000), "not 32_000");
+}
+
+#[test]
+fn disk_of_a_child_the_parent_has_not_yet_reaped_is_still_counted() {
+    let sim = Sim::new();
+    let src = Frames::new(vec![
+        vec![row(10, 1, 100, 10, (1, 0, 0, 0)), row(11, 10, 101, 10, (1, 0, 0, 0))],
+        vec![row(10, 1, 100, 10, (1, 0, 0, 0))],
+    ])
+    .detail(|r, _| write_bytes(if r.pid == 10 { 10_000 } else { 11_000 }));
+    let rec = run_pid(10, Some(Duration::from_millis(25)), &params(&src, &sim, &never)).expect("record");
+    assert!(rec.disk_write_bytes.is_some_and(|b| b >= 11_000), "{rec:?}");
+}
+
+#[test]
+fn a_child_its_parent_did_not_reap_is_noted() {
+    // The child used 400ms and is gone, but the parent's reaped-children time stays 0: the parent
+    // ignores SIGCHLD, or the child was double-forked.
+    let sim = Sim::new();
+    let src = Frames::new(vec![
+        vec![row(10, 1, 100, 10, (100, 0, 0, 0)), row(11, 10, 101, 10, (400, 0, 0, 0))],
+        vec![row(10, 1, 100, 10, (100, 0, 0, 0))],
+    ]);
+    let usage = Usage { user_micros: 100_000, system_micros: 0, max_rss_kib: 1 };
+    let rec = run_command(&job(10, 6, Some(usage)), &cmd(), mark(), &params(&src, &sim, &never)).expect("record");
+    assert!(rec.notes.iter().any(|n| n.contains("ignores SIGCHLD")), "{:?}", rec.notes);
+}
+
+#[test]
+fn a_sample_that_beat_the_reaped_peak_is_marked_sampled() {
+    let sim = Sim::new();
+    let src = Frames::new(vec![vec![row(10, 1, 100, 9000, (1, 0, 0, 0)), row(20, 1, 110, 50_000, (1, 0, 0, 0))]]);
+    let mut m = mark();
+    m.value = "y".into();
+    let usage = Usage { user_micros: 1000, system_micros: 0, max_rss_kib: 100 };
+    let mut src = src;
+    src.marked.insert(20, true);
+    let rec = run_command(&job(10, 6, Some(usage)), &cmd(), m, &params(&src, &sim, &never)).expect("record");
+    assert_eq!(rec.peak_process_rss_kib, Some(50_000));
+    assert_eq!(rec.precision["peak_process_rss_kib"], Precision::SAMPLED);
+}
+
+#[test]
+fn macos_cpu_comes_from_nanoseconds_into_milliseconds() {
+    assert_eq!(
+        super::macos::cpu_from_ns(1_500_000_000, 250_999_999),
+        Cpu { user_ms: 1500, system_ms: 250, child_user_ms: 0, child_system_ms: 0 }
+    );
+}
+
+#[test]
+fn the_macos_source_says_what_it_cannot_see() {
+    struct NoRunner;
+    impl spectra_base::proc::Runner for NoRunner {
+        fn run(&self, c: &Cmd) -> Result<spectra_base::proc::Output, spectra_base::proc::RunError> {
+            Err(spectra_base::proc::RunError::Unmatched { cmd: c.display() })
+        }
+    }
+    let rusage = crate::sysinfo::rusage::FixedRusage::default();
+    let src = super::MacSource { runner: &NoRunner, rusage: &rusage };
+    assert!(src.caveats().iter().any(|c| c.contains("left the job's tree are not seen")));
 }
 
 #[test]

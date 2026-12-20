@@ -85,6 +85,7 @@ pub(super) struct Totals {
     pub cpu_system_ms: u64,
     /// `None` when no member's CPU could be read.
     pub cpu_read: bool,
+    /// `None` when no member's disk reading could be read.
     pub write_bytes: Option<u64>,
     /// Members with a disk reading, and those without; the last error for the latter.
     pub write_readable: usize,
@@ -238,29 +239,56 @@ impl Tracker {
     pub fn totals(&self) -> Totals {
         let mut t = Totals { peak_process_rss_kib: self.members.iter().map(|m| m.peak_rss_kib).max().unwrap_or(0), ..Totals::default() };
         for m in &self.members {
-            match (m.write_bytes, &m.write_error) {
-                (Some(n), _) => {
-                    t.write_bytes = Some(t.write_bytes.unwrap_or(0) + n);
-                    t.write_readable += 1;
-                }
-                (None, e) => {
-                    t.write_unreadable += 1;
-                    t.write_error = e.clone().or(t.write_error.take());
-                }
+            if m.write_bytes.is_some() {
+                t.write_readable += 1;
+            } else {
+                t.write_unreadable += 1;
+                t.write_error = m.write_error.clone().or(t.write_error.take());
             }
             t.cpu_read |= m.cpu_read;
         }
+        t.write_bytes = (t.write_readable > 0).then(|| self.disk_bytes());
         t
+    }
+
+    /// Bytes written by the whole tree. The kernel adds a reaped child's I/O to its parent's
+    /// `/proc/<pid>/io`, so a parent's reading already holds the children it reaped: those are
+    /// subtracted from it before the children's own readings are added back, as CPU is.
+    fn disk_bytes(&self) -> u64 {
+        let n = self.members.len();
+        let mut children = vec![0u64; n];
+        let mut gone_children = vec![0u64; n];
+        let mut out = 0u64;
+        for i in (0..n).rev() {
+            let m = &self.members[i];
+            let total = m.write_bytes.unwrap_or(0).saturating_sub(gone_children[i]) + children[i];
+            match self.attached_to(i) {
+                Some(p) => {
+                    children[p] += total;
+                    if m.gone {
+                        gone_children[p] += total;
+                    }
+                }
+                None => out += total,
+            }
+        }
+        out
+    }
+
+    /// Alive members, the root first when it is one: the processes a signal for the job goes to.
+    pub fn alive_pids(&self) -> Vec<i64> {
+        self.members.iter().filter(|m| m.alive).map(|m| m.pid).collect()
     }
 
     /// CPU time of the members that the root's own `wait4` cannot have counted: those no longer
     /// attached to a tracked parent, with everything beneath them. In follow mode (no `wait4`)
     /// pass `include_root`.
-    pub fn cpu_ms(&self, include_root: bool) -> [u64; 2] {
+    pub fn cpu_ms(&self, include_root: bool) -> ([u64; 2], usize) {
         let n = self.members.len();
         let mut child_sum = vec![[0u64; 2]; n];
         let mut reaped_incl = vec![[0u64; 2]; n];
         let mut out = [0u64; 2];
+        let mut unaccounted = 0;
         // A child joins after its parent, so walking backwards finishes every child first.
         for i in (0..n).rev() {
             let m = &self.members[i];
@@ -268,6 +296,11 @@ impl Tracker {
             let reaped_children = [m.cpu.child_user_ms, m.cpu.child_system_ms];
             // What its reaped children used and the scans did not see them use.
             let unseen = [0, 1].map(|k| reaped_children[k].saturating_sub(reaped_incl[i][k]));
+            // Children that exited and used CPU, with their parent's reaped time short of it: the
+            // parent did not reap them (a double fork, or SIGCHLD ignored).
+            if (0..2).any(|k| reaped_incl[i][k] > reaped_children[k]) {
+                unaccounted += 1;
+            }
             let total = [0, 1].map(|k| own[k] + unseen[k] + child_sum[i][k]);
             match self.attached_to(i) {
                 Some(p) => {
@@ -286,7 +319,7 @@ impl Tracker {
                 }
             }
         }
-        out
+        (out, unaccounted)
     }
 
     /// The tracked parent of member `i`, while that parent is still the one that reaps it.

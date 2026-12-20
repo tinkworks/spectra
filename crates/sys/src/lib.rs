@@ -52,6 +52,52 @@ pub fn catch_sigint() -> &'static std::sync::atomic::AtomicBool {
     &SIGINT_SEEN
 }
 
+static SIGNALS_SEEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static LAST_SIGNAL: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+#[cfg(unix)]
+extern "C" fn on_terminating(sig: libc::c_int) {
+    LAST_SIGNAL.store(sig, std::sync::atomic::Ordering::SeqCst);
+    SIGNALS_SEEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    if sig == libc::SIGINT {
+        SIGINT_SEEN.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Starts catching SIGINT, SIGTERM and SIGHUP for a command that passes them on to a child it
+/// waits for. Idempotent. Read what arrived with [`signals_seen`].
+#[cfg(unix)]
+pub fn catch_terminating() {
+    static INSTALL: std::sync::Once = std::sync::Once::new();
+    INSTALL.call_once(|| {
+        for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+            // SAFETY: an all-zero sigaction is valid; the handler only stores to atomics, which is
+            // async-signal-safe; the pointers are valid for the calls.
+            unsafe {
+                let mut act: libc::sigaction = std::mem::zeroed();
+                act.sa_sigaction = on_terminating as extern "C" fn(libc::c_int) as libc::sighandler_t;
+                libc::sigemptyset(&mut act.sa_mask);
+                libc::sigaction(sig, &act, std::ptr::null_mut());
+            }
+        }
+    });
+}
+
+/// How many signals [`catch_terminating`] caught, and the number of the latest (0 when none).
+#[cfg(unix)]
+pub fn signals_seen() -> (u32, i32) {
+    (SIGNALS_SEEN.load(std::sync::atomic::Ordering::SeqCst), LAST_SIGNAL.load(std::sync::atomic::Ordering::SeqCst))
+}
+
+/// Mach absolute time ticks as nanoseconds: `ticks * numer / denom`, the `mach_timebase_info`
+/// ratio (125/3 on Apple silicon, 1/1 on Intel). `proc_pid_rusage` times are in these ticks.
+pub fn mach_ticks_to_ns(ticks: u64, numer: u32, denom: u32) -> u64 {
+    if denom == 0 {
+        return ticks;
+    }
+    u64::try_from(u128::from(ticks) * u128::from(numer) / u128::from(denom)).unwrap_or(u64::MAX)
+}
+
 /// Whether Ctrl-C arrived since a command started catching it with [`catch_sigint`]. A plain read:
 /// unlike `catch_sigint` it never installs the handler, so a command that did not ask to catch
 /// SIGINT keeps the default (the process dies, as Go's does).
@@ -193,6 +239,14 @@ pub fn num_cpus() -> usize {
 
 #[cfg(all(test, unix))]
 mod tests {
+    #[test]
+    fn mach_ticks_convert_by_the_timebase_ratio() {
+        assert_eq!(super::mach_ticks_to_ns(3_000_000, 125, 3), 125_000_000);
+        assert_eq!(super::mach_ticks_to_ns(42, 1, 1), 42);
+        assert_eq!(super::mach_ticks_to_ns(42, 125, 0), 42, "a zero denominator leaves the ticks alone");
+        assert_eq!(super::mach_ticks_to_ns(u64::MAX, 125, 3), u64::MAX, "saturates");
+    }
+
     #[test]
     fn at_least_one_cpu() {
         assert!(super::num_cpus() >= 1);

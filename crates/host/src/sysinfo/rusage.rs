@@ -72,6 +72,7 @@ impl RusageSource for HostRusage {
     fn read(&self, pid: i64) -> Result<ProcRusage, RusageError> {
         use spectra_sys::darwin::{self, RusageError as Sys};
         let raw = i32::try_from(pid).map_err(|_| RusageError::Other(format!("proc_pid_rusage({pid}): pid out of range")))?;
+        let (numer, denom) = darwin::timebase();
         match darwin::proc_pid_rusage(raw) {
             Ok(r) => Ok(ProcRusage {
                 pid,
@@ -81,8 +82,8 @@ impl RusageSource for HostRusage {
                 p_energy_nj: r.p_energy_nj,
                 interrupt_wakeups: r.interrupt_wakeups,
                 pkg_idle_wakeups: r.pkg_idle_wakeups,
-                user_ns: r.user_ns,
-                system_ns: r.system_ns,
+                user_ns: spectra_sys::mach_ticks_to_ns(r.user_mach_ticks, numer, denom),
+                system_ns: spectra_sys::mach_ticks_to_ns(r.system_mach_ticks, numer, denom),
                 disk_bytes_read: r.disk_bytes_read,
                 disk_bytes_written: r.disk_bytes_written,
             }),

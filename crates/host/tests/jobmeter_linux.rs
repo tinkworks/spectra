@@ -9,14 +9,20 @@ use spectra_base::clock::{Clock, SystemClock, SystemSleeper};
 use spectra_base::fs::{Fs, OsFs};
 use spectra_base::job::OsSpawner;
 use spectra_base::proc::Cmd;
-use spectra_host::jobmeter::{LinuxSource, Mark, Params, Record, run_command};
+use spectra_host::jobmeter::{Interrupt, LinuxSource, Mark, Params, Record, run_command};
 
 fn measure(script: &str) -> Record {
     let fs = OsFs;
     let source = LinuxSource { fs: &fs, page_size: spectra_sys::page_size() };
-    let never = || false;
-    let params =
-        Params { source: &source, clock: &SystemClock, sleeper: &SystemSleeper, interval: Duration::from_millis(20), cancelled: &never };
+    let never = Interrupt::default;
+    let params = Params {
+        source: &source,
+        clock: &SystemClock,
+        sleeper: &SystemSleeper,
+        interval: Duration::from_millis(20),
+        interrupt: &never,
+        forward_sigint: true,
+    };
     let nonce = SystemClock.now().as_nanosecond();
     let mark = Mark { key: "SPECTRA_MEASURE_TEST".into(), value: format!("{}-{nonce}", std::process::id()) };
     let cmd = Cmd::new("sh", ["-c", script]);
@@ -37,11 +43,12 @@ fn the_exit_status_and_signal_are_reported() {
 }
 
 #[test]
-fn a_very_short_job_still_has_exact_cpu_and_peak_memory() {
+fn a_very_short_job_still_has_reaped_cpu_and_peak_memory() {
     let r = measure("true");
-    assert!(r.wall_ms < 200, "{r:?}");
+    assert!(r.wall_ms < 40, "wall is the exit thread's, not the scan loop's: {r:?}");
+    assert_eq!(r.precision["wall_ms"], "measured");
     assert!(r.peak_process_rss_kib.is_some_and(|k| k > 0), "{r:?}");
-    assert_eq!(r.precision["peak_process_rss_kib"], "exact");
+    assert_eq!(r.precision["peak_process_rss_kib"], "reaped");
     assert!(r.cpu_user_ms.is_some() && r.cpu_system_ms.is_some(), "{r:?}");
 }
 
@@ -88,12 +95,12 @@ fn many_processes_are_followed() {
 }
 
 #[test]
-fn cpu_is_exact_for_the_tree() {
+fn cpu_is_the_reaped_total_for_the_tree() {
     let r = measure("i=0; while [ $i -lt 300000 ]; do i=$((i+1)); done");
     let cpu = r.cpu_user_ms.unwrap_or(0) + r.cpu_system_ms.unwrap_or(0);
     assert!(cpu > 20, "{r:?}");
     assert!(cpu <= r.wall_ms + 50, "one busy shell cannot use more CPU than wall time: {r:?}");
-    assert_eq!(r.precision["cpu_user_ms"], "exact");
+    assert_eq!(r.precision["cpu_user_ms"], "reaped");
 }
 
 #[test]

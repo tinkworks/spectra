@@ -20,8 +20,12 @@ pub const END_INTERRUPTED: &str = "interrupted";
 pub struct Precision;
 
 impl Precision {
-    /// From the kernel's accounting, not from samples.
-    pub const EXACT: &'static str = "exact";
+    /// The kernel's total for every process the job's tree reaped (`wait4`). A process that left
+    /// the tree, or whose parent ignores SIGCHLD, is not in it.
+    pub const REAPED: &'static str = "reaped";
+    /// Read directly, not summed from samples: the wall time (a thread waits for the exit) and
+    /// the exit status.
+    pub const MEASURED: &'static str = "measured";
     /// A lower bound from samples: what was seen at the sample times.
     pub const SAMPLED: &'static str = "sampled";
 }
@@ -63,7 +67,7 @@ pub struct Record {
     pub interval_ms: i64,
     /// Scans of the process table that failed.
     pub scans_failed: i64,
-    /// Per field: `exact` or `sampled`.
+    /// Per field: `reaped`, `measured` or `sampled`.
     pub precision: BTreeMap<String, String>,
     /// Per field that is `null`: why it could not be read.
     pub unavailable: BTreeMap<String, String>,

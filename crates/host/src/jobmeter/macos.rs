@@ -34,10 +34,7 @@ impl Source for MacSource<'_> {
 
     fn detail(&self, row: &Row) -> Detail {
         let (cpu, write_bytes) = match self.rusage.read(row.pid) {
-            Ok(r) => (
-                Some(Cpu { user_ms: r.user_ns / 1_000_000, system_ms: r.system_ns / 1_000_000, ..Cpu::default() }),
-                Some(Ok(r.disk_bytes_written)),
-            ),
+            Ok(r) => (Some(cpu_from_ns(r.user_ns, r.system_ns)), Some(Ok(r.disk_bytes_written))),
             Err(e) => (None, Some(Err(format!("proc_pid_rusage({}): {e}", row.pid)))),
         };
         Detail { cpu, peak_rss_kib: None, write_bytes }
@@ -46,6 +43,18 @@ impl Source for MacSource<'_> {
     fn marked(&self, _pid: i64, _mark: &Mark) -> Option<bool> {
         None
     }
+
+    fn caveats(&self) -> Vec<String> {
+        vec![
+            "macOS cannot read another process's environment or a child's reaped descendants: processes that left the job's tree are not seen, and a followed pid's CPU is only what each process used while it was sampled"
+                .to_string(),
+        ]
+    }
+}
+
+/// `proc_pid_rusage` times, already in nanoseconds, as the milliseconds a [`Cpu`] holds.
+pub(super) fn cpu_from_ns(user_ns: u64, system_ns: u64) -> Cpu {
+    Cpu { user_ms: user_ns / 1_000_000, system_ms: system_ns / 1_000_000, ..Cpu::default() }
 }
 
 /// `pid ppid stat rss lstart(5 words) comm`: the start is `Mon Jan  2 15:04:05 2006`.

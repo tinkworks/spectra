@@ -3,7 +3,7 @@
     "idempotentHint": false,
     "readOnlyHint": true
   },
-  "description": "Measure one running job: peak memory, CPU seconds, disk written and wall time of a pid's whole process tree, followed until it exits or duration_seconds passes. Same JSON as `spectra measure --pid <pid> --json`. Each field says in precision whether it is exact or a sampled lower bound; a field that could not be read is null with the reason under unavailable. It only observes: to run a command and measure it, use `spectra measure -- <command>`. Ask: \"How much memory and CPU did the build under PID 123 use?\"",
+  "description": "Measure one running job: peak memory, CPU seconds, disk written and wall time of a pid's whole process tree, followed until it exits or duration_seconds passes. Same JSON as `spectra measure --pid <pid> --json`. Each field says in precision whether it is `reaped` (the kernel's total for what the tree reaped), `measured` or a `sampled` lower bound; a field that could not be read is null with the reason under unavailable. It only observes: to run a command and measure it, use `spectra measure -- <command>`. Ask: \"How much memory and CPU did the build under PID 123 use?\"",
   "inputSchema": {
     "properties": {
       "duration_seconds": {

@@ -416,7 +416,8 @@ fn measure(deps: &Deps, call: &CallCtx, raw: Option<&RawValue>) -> ToolResult {
         Err(e) => return tool_error(e),
     };
     let ctx = seams::for_call(&deps.cli, call, false);
-    match measure::collect(&ctx, &opts, &|| call.is_cancelled()) {
+    let interrupt = || spectra_host::jobmeter::Interrupt { count: u32::from(call.is_cancelled()), signal: 15 };
+    match measure::collect(&ctx, &opts, &interrupt, false) {
         Ok(rec) => tool_text(&rec),
         Err(e) => tool_error(format!("measure: {e}")),
     }
