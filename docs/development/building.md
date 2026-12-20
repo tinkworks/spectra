@@ -163,3 +163,10 @@ declare `none`. `scripts/check-cache-save.sh`, run by the `validate-workflows` j
 when a `Swatinem/rust-cache` step has no `save-if` limited to main or tags, when an
 `actions/cache/save` step has no `if:` limited the same way, or when a step uses the
 combined `actions/cache`.
+
+The `tear` job in `ci.yml` owns two cache entries, saved only from main: the `tear` rust-cache key
+(`cache-mode: write`; without it `save-if` never saved one) and the installed `tear` binary, keyed
+by the `rev` of `tear-host` in the root `Cargo.toml` (`tear-cli-<rev>-<toolchain hash>`).
+`pbt-nightly.yml` restores the binary by the same key. The key moves when the rev does. No
+prebuilt `tear` is checksummed for a rev unless that rev's `install.sh` pins one, so a miss builds
+it from the checkout (about 95 s).

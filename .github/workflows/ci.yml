@@ -227,6 +227,9 @@ jobs:
   # required check.
   tear:
     runs-on: ubuntu-latest
+    # This job owns the `tear` key (pbt-nightly.yml restores it): without `write`, save-if never
+    # saved one, so every run built tear-cli and both model hosts cold (175 of the job's 205 s).
+    cache-mode: write
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -238,8 +241,23 @@ jobs:
           shared-key: tear
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # The installed CLI is cached on its own, by the pinned rev: no prebuilt tear is checksummed
+      # for that rev (its install.sh pins none for linux-gnu), so the install builds tear-cli, 95 s.
+      - id: tear-rev
+        run: echo "rev=$(sed -n 's/^tear-host = .*rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
+      - id: tear-bin
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/tear
+          key: tear-cli-${{ steps.tear-rev.outputs.rev }}-${{ hashFiles('rust-toolchain.toml') }}
       - name: Install tear
+        if: steps.tear-bin.outputs.cache-hit != 'true'
         run: ./scripts/tear-install.sh
+      - if: steps.tear-bin.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/tear
+          key: ${{ steps.tear-bin.outputs.cache-primary-key }}
       - name: tear test
         run: make tear
 

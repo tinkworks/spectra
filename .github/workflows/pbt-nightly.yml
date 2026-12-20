@@ -89,7 +89,16 @@ jobs:
           shared-key: tear
           cache-on-failure: true
           save-if: false
+      # The CLI ci.yml's `tear` job saves from main, by the same key; this job only restores it.
+      - id: tear-rev
+        run: echo "rev=$(sed -n 's/^tear-host = .*rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
+      - id: tear-bin
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/tear
+          key: tear-cli-${{ steps.tear-rev.outputs.rev }}-${{ hashFiles('rust-toolchain.toml') }}
       - name: Install tear
+        if: steps.tear-bin.outputs.cache-hit != 'true'
         run: ./scripts/tear-install.sh
       - name: tear test (PCT schedule)
         env:
