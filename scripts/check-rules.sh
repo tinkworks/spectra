@@ -15,15 +15,18 @@ REPO_RULES_SHA256=eaaaac62b469f3a46f3ceaaac3c157759e1b890a04fffde8d20faee6f6a971
 LOCK_RULES_VERSION=0.5.1
 LOCK_RULES_SHA256=ca8f4272f9975f0fc5211da7e0541620d40ee366d385a8897f75157799539d74
 
-dir=${RULES_TOOLS_DIR:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}/spectra-rules-tools}
-
 case "$(uname -s) $(uname -m)" in
   "Linux x86_64") ;;
   *) echo "check-rules: only Linux x86_64 binaries are pinned; run it in CI or a Linux VM" >&2; exit 2 ;;
 esac
 
+# The trap comes first so a signal between the folder's creation and the trap cannot leave it.
+work=
+trap 'rm -rf "${work:-}"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 work=$(mktemp -d) || exit 1
-trap 'rm -rf "$work"' EXIT
 
 # sum <file>: prints the file's SHA-256, or fails.
 sum() {
@@ -32,36 +35,24 @@ sum() {
   echo "${out%% *}"
 }
 
-# fetch <name> <version> <sha256>: prints the path of a verified binary, unpacked into the private
-# $work. The cache folder only keeps archives, and an archive is never trusted because it is there:
-# it is copied into $work, checked there (so it cannot change after the check) and unpacked from
-# that copy. A cached archive with a wrong sum is downloaded again once; a second miss is an error.
-# Run as $(...), where set -e is off, so every step returns explicitly and callers exit on failure.
+# fetch <name> <version> <sha256>: downloads the archive into the private $work, checks it and
+# unpacks it there, then prints the binary's path. Nothing is cached between runs: a folder
+# outside $work could hold anything. Run as $(...), where set -e is off, so every step returns
+# explicitly and callers exit on failure.
 fetch() {
-  local name=$1 version=$2 want=$3
+  local name=$1 version=$2 want=$3 got
   local archive="$name-x86_64-unknown-linux-musl-v$version.tar.gz"
-  local cached="$dir/$archive" copy="$work/$name.tar.gz" got try
-  mkdir -p "$dir" || return 1
-  for try in cached download; do
-    if [[ $try == cached ]]; then
-      [[ -f "$cached" && ! -L "$cached" ]] || continue
-      cp -- "$cached" "$copy" || continue
-    else
-      curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --connect-timeout 5 --max-time 60 -o "$copy" \
-        "https://github.com/tinkworks/$name/releases/download/v$version/$archive" || return 1
-    fi
-    got=$(sum "$copy") || return 1
-    if [[ "$got" == "$want" ]]; then
-      mkdir "$work/$name" || return 1
-      tar -xzf "$copy" -C "$work/$name" "$name" || return 1
-      # Best effort: a cache that cannot be written only costs the next run a download.
-      [[ $try == download ]] && { cp -f -- "$copy" "$cached.$$" && mv -f -- "$cached.$$" "$cached"; } 2>/dev/null
-      echo "$work/$name/$name"
-      return 0
-    fi
-    echo "check-rules: $archive ($try) has SHA-256 '$got', pinned '$want'" >&2
-  done
-  return 1
+  local copy="$work/$archive"
+  curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --connect-timeout 5 --max-time 60 -o "$copy" \
+    "https://github.com/tinkworks/$name/releases/download/v$version/$archive" || return 1
+  got=$(sum "$copy") || return 1
+  if [[ "$got" != "$want" ]]; then
+    echo "check-rules: $archive has SHA-256 '$got', pinned '$want'" >&2
+    return 1
+  fi
+  mkdir "$work/$name" || return 1
+  tar -xzf "$copy" -C "$work/$name" "$name" || return 1
+  echo "$work/$name/$name"
 }
 
 repo_rules=$(fetch repo-rules "$REPO_RULES_VERSION" "$REPO_RULES_SHA256") || exit 1
