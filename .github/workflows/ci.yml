@@ -531,6 +531,9 @@ jobs:
       - run: cargo deny --locked check licenses
 
   # RustSec advisories, plus the bans (one version per crate, no aws-lc/OpenSSL) and sources.
+  # The same job runs repo-rules (repo-rules.toml) and lock-rules: what a pull request did to
+  # Cargo.lock, which cargo deny doesn't look at. Released binaries pinned by SHA-256
+  # (scripts/check-rules.sh); nothing compiles.
   security:
     runs-on: ubuntu-latest
     cache-mode: none
@@ -539,6 +542,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2 # a pull request's merge commit, and the main it was merged into
+      - name: Written rules and Cargo.lock changes
+        run: ./scripts/check-rules.sh ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
       - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
         with:
           tool: cargo-deny
