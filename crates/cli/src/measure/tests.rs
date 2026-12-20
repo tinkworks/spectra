@@ -182,8 +182,10 @@ fn a_signal_is_passed_to_the_whole_tree_and_the_record_is_written() {
 #[test]
 fn a_one_second_busy_loop_reports_about_a_second_of_cpu() {
     let ctx = system_ctx();
+    // Core perl only: minimal distro perls lack Time::HiRes. `times` is read every 100k iterations so
+    // the loop burns user time rather than a syscall per step.
     let opts = Options {
-        command: ["perl", "-MTime::HiRes=time", "-e", "$e = time + 1; 1 while time < $e"].map(String::from).to_vec(),
+        command: ["perl", "-e", "my $t = (times)[0]; until ((times)[0] - $t >= 1) { 1 for 1 .. 100_000 }"].map(String::from).to_vec(),
         interval: Duration::from_millis(50),
         ..Options::default()
     };
