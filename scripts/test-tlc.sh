@@ -1,69 +1,139 @@
 #!/usr/bin/env bash
-# Tests that the TLA+ models in verification/tla are not vacuous (#1226): each mutant breaks one
-# rule of the helper's token flow, and TLC must report the invariant that rule protects. A mutant
-# that passes means the model or a property no longer checks it.
-# Needs what scripts/tlc.sh needs (Java, and tla2tools.jar, which it fetches and checks).
-# The mutants' perl substitutions keep their `$1` in single quotes.
+# Tests scripts/tlc.sh: a check that could not run must fail, and each property of a model must
+# catch the mutant that breaks the rule it protects (a mutant that passes means the property, or
+# the checker, no longer checks it).
+# Needs what scripts/tlc.sh needs. The mutants' perl substitutions keep `$` in single quotes.
 # shellcheck disable=SC2016
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 MODELS="$HERE/../verification/tla"
+work=
+trap 'rm -rf "${work:-}"' EXIT
 work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/test-tlc.XXXXXX")
-trap 'rm -rf "$work"' EXIT
 failures=0
 
-# mutant <name> <model> <invariant> <perl substitution on the PlusCal in HelperTokens.tla>
-mutant() {
-  local name=$1 model=$2 invariant=$3 subst=$4 dir="$work/$1"
-  mkdir -p "$dir"
-  cp "$MODELS"/*.tla "$MODELS"/*.cfg "$dir/"
-  perl -0pi -e "$subst" "$dir/HelperTokens.tla"
-  if cmp -s "$MODELS/HelperTokens.tla" "$dir/HelperTokens.tla"; then
-    echo "FAIL $name: the substitution matched nothing" >&2
-    failures=$((failures + 1))
-    return
-  fi
-  if ! (cd "$dir" && java -cp "$JAR" pcal.trans -nocfg HelperTokens.tla >"$dir.pcal.log" 2>&1); then
-    echo "FAIL $name: the PlusCal translation failed:" >&2
-    tail -20 "$dir.pcal.log" >&2
-    failures=$((failures + 1))
-    return
-  fi
-  if (cd "$dir" && java -XX:+UseParallelGC -cp "$JAR" tlc2.TLC -workers auto -cleanup \
-    -metadir "$dir/states" -config "$model.cfg" "$model.tla") >"$dir.log" 2>&1; then
-    echo "FAIL $name: TLC passed" >&2
-    failures=$((failures + 1))
-  elif grep -q "Invariant $invariant is violated" "$dir.log"; then
-    echo "ok   $name: $invariant violated"
+# copy <name>: a fresh copy of the models in $work/<name>.
+copy() {
+  mkdir -p "$work/$1"
+  cp "$MODELS"/*.tla "$MODELS"/*.cfg "$work/$1/"
+}
+
+# edit <file> <perl substitution>: fails when it changes nothing.
+edit() {
+  cp "$1" "$work/before"
+  perl -0pi -e "$2" "$1"
+  ! cmp -s "$work/before" "$1"
+}
+
+# expect <name> <exit code> <text> [model...]: tlc.sh on the copy must end so and say so.
+expect() {
+  local name=$1 want=$2 text=$3 rc=0
+  shift 3
+  TLA_SPECS_DIR="$work/$name" "$HERE/tlc.sh" "$@" >"$work/$name.log" 2>&1 || rc=$?
+  if [ "$rc" -eq "$want" ] && grep -qF -- "$text" "$work/$name.log"; then
+    echo "ok   $name: $text"
   else
-    echo "FAIL $name: TLC failed without violating $invariant:" >&2
-    grep -v '^Picked up' "$dir.log" | tail -20 >&2
+    echo "FAIL $name: exit $rc, expected $want and \"$text\":" >&2
+    tail -20 "$work/$name.log" >&2
     failures=$((failures + 1))
   fi
 }
 
-# The unmutated models must pass; this also fetches and checks the pinned jar.
-"$HERE/tlc.sh" MCHelperTokens MCHelperTokensEviction >"$work/baseline.log" 2>&1 || {
-  grep -v '^Picked up' "$work/baseline.log" | tail -40 >&2
-  echo "the unmutated models fail" >&2
-  exit 1
+# mutant <name> <spec> <model> <text the checker must print> <perl substitution on the PlusCal>
+mutant() {
+  copy "$1"
+  if edit "$work/$1/$2.tla" "$5"; then
+    expect "$1" 1 "$4" "$3"
+  else
+    echo "FAIL $1: the substitution matched nothing" >&2
+    failures=$((failures + 1))
+  fi
 }
-JAR="${TLA2TOOLS_DIR:-$HOME/.cache/spectra/tla2tools}/tla2tools-$(sed -n 's/^TLA2TOOLS_VERSION=//p' "$HERE/tlc.sh").jar"
 
+# broken <name> <exit code> <text> <file> <perl substitution>: MCPublishCrates with one file broken.
+broken() {
+  copy "$1"
+  if edit "$work/$1/$4" "$5"; then
+    expect "$1" "$2" "$3" MCPublishCrates
+  else
+    echo "FAIL $1: the substitution matched nothing" >&2
+    failures=$((failures + 1))
+  fi
+}
+
+copy unchanged
+expect unchanged 0 'No error has been found.' MCPublishCrates
+
+# What could not be checked fails.
+P=PublishCrates
+M=MCPublishCrates
+broken config-empty 1 'names no invariant and no property' "$M.cfg" 's/.*//s'
+broken config-no-properties 1 'names no invariant and no property' "$M.cfg" 's/INVARIANTS.*//s'
+broken config-commented-out 1 'names no invariant and no property' "$M.cfg" 's/INVARIANTS(.*)/INVARIANTS (*$1*)/s'
+broken config-no-spec 1 "tlc model failed: $M" "$M.cfg" 's/SPECIFICATION Spec//'
+broken unknown-invariant 1 'NoSuchInvariant' "$M.cfg" 's/AtMostOnce/NoSuchInvariant/'
+broken unknown-property 1 'NoSuchProperty' "$M.cfg" 's/EventuallyPublished/NoSuchProperty/'
+broken properties-do-not-parse 1 "tlc model failed: $M" "$M.tla" 's/AtMostOnce ==/AtMostOnce == (/'
+broken pluscal-does-not-parse 2 'does not translate' "$P.tla" 's/end while;/end whle;/'
+broken no-translation-markers 2 'does not translate' "$P.tla" 's/end algorithm;//'
+broken no-initial-state 1 "tlc model failed: $M" "$P.tla" 's/pre \\in Closed,/pre \\in {},/'
+copy unknown-model
+expect unknown-model 1 'no MCNoSuchModel.cfg' MCNoSuchModel
+mkdir "$work/no-models"
+expect no-models 2 'no MC*.cfg'
+
+# Downloads that fail or differ from the pins, from an empty tools directory.
+copy tool-missing
+mkdir "$work/fake"
+printf '#!/bin/sh\nexit 22\n' >"$work/fake/curl"
+chmod +x "$work/fake/curl"
+PATH="$work/fake:$PATH" RETRY_DELAYS=0 TLA_TOOLS_DIR="$work/tools" \
+  expect tool-missing 2 'no tlx: tlx 0.3.2 could not be fetched' MCPublishCrates
+copy tool-replaced
+printf '#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done\necho other >"$2"\n' >"$work/fake/curl"
+PATH="$work/fake:$PATH" RETRY_DELAYS=0 TLA_TOOLS_DIR="$work/tools" \
+  expect tool-replaced 2 'could not be fetched' MCPublishCrates
+
+# PublishCrates: one mutant per invariant and property.
+mutant fault-budget-ignored "$P" "$M" 'Invariant TypeOK is violated' \
+  's/await faults < MaxFaults;/await faults <= MaxFaults;/'
+mutant uploads-again "$P" "$M" 'Invariant AtMostOnce is violated' \
+  's/if cur \\in registry then/if cur \\in pre then/'
+mutant uploads-published "$P" "$M" 'Invariant PrePublishedUntouched is violated' \
+  's/todo \\cap index = \{\}/todo \\cap (index \\ pre) = {}/; s/if cur \\in registry then/if cur \\in registry \\ pre then/'
+mutant any-order "$P" "$M" 'Invariant DependenciesFirst is violated' \
+  's/Ready\(left\) == .*?\n/Ready(left) == left\n/; s/await Deps\[cur\] \\subseteq index;/await TRUE;/'
+mutant index-ahead "$P" "$M" 'Invariant IndexFollowsRegistry is violated' \
+  's/with c \\in registry \\ index do/with c \\in Crates \\ index do/'
+mutant succeeds-early "$P" "$M" 'Invariant SuccessMeansComplete is violated' \
+  's/elsif excludes \\cup \{named\} = Crates then/elsif TRUE then/'
+mutant script-may-stop "$P" "$M" 'Temporal property EventuallyPublished was violated' \
+  's/fair process Script/process Script/'
+
+# HelperTokens: one mutant per rule of the token flow.
+H=HelperTokens
 C=MCHelperTokens
 E=MCHelperTokensEviction
-mutant token-kept-in-store "$C" SingleUse 's/    store\[method\] := \{b \\in store\[method\] : b.id \/= reqId\};\n//'
-mutant take-after-rate-limit "$C" SingleUse 's/(RateLimit:\n    either\n        )Done\(\);/${1}store[method] := store[method] \\cup (IF tok = NoToken THEN {} ELSE {tok});\n        Done();/'
-mutant take-after-busy "$C" SingleUse 's/(if mutex \/= "free" then\n        )Done\(\);/${1}store[method] := store[method] \\cup (IF tok = NoToken THEN {} ELSE {tok});\n        Done();/'
-mutant no-fact-check "$C" NoActOnChangedTarget 's/ \/\\ gen\[tok.pid\] = tok.gen then/ then/'
-mutant no-expiry-check "$C" NoExpiredToken 's/ \/\\ at < tok.expires//'
-mutant no-uid-check "$C" BoundToUid 's/ \/\\ tok.uid = uid//'
-mutant one-store "$C" NoCrossMethodToken 's/store\[m\] := Put\(store\[m\], b\);/store["terminate"] := Put(store["terminate"], b);/'
-mutant no-eviction "$E" AtMostFourLive 's/IF Cardinality\(mine\) >= MaxLive/IF Cardinality(mine) > MaxLive/'
+mutant token-kept-in-store "$H" "$C" 'Invariant SingleUse is violated' \
+  's/    store\[method\] := \{b \\in store\[method\] : b.id \/= reqId\};\n//'
+mutant take-after-rate-limit "$H" "$C" 'Invariant SingleUse is violated' \
+  's/(RateLimit:\n    either\n        )Done\(\);/${1}store[method] := store[method] \\cup (IF tok = NoToken THEN {} ELSE {tok});\n        Done();/'
+mutant take-after-busy "$H" "$C" 'Invariant SingleUse is violated' \
+  's/(if mutex \/= "free" then\n        )Done\(\);/${1}store[method] := store[method] \\cup (IF tok = NoToken THEN {} ELSE {tok});\n        Done();/'
+mutant no-fact-check "$H" "$C" 'Invariant NoActOnChangedTarget is violated' \
+  's/ \/\\ gen\[tok.pid\] = tok.gen then/ then/'
+mutant no-expiry-check "$H" "$C" 'Invariant NoExpiredToken is violated' \
+  's/ \/\\ at < tok.expires//'
+mutant no-uid-check "$H" "$C" 'Invariant BoundToUid is violated' \
+  's/ \/\\ tok.uid = uid//'
+mutant one-store "$H" "$C" 'Invariant NoCrossMethodToken is violated' \
+  's/store\[m\] := Put\(store\[m\], b\);/store["terminate"] := Put(store["terminate"], b);/'
+mutant no-eviction "$H" "$E" 'Invariant AtMostFourLive is violated' \
+  's/IF Cardinality\(mine\) >= MaxLive/IF Cardinality(mine) > MaxLive/'
 
 if [ "$failures" -gt 0 ]; then
-  echo "$failures mutant(s) not caught" >&2
+  echo "$failures test(s) failed" >&2
   exit 1
 fi
-echo "every mutant caught"
+echo "scripts/tlc.sh: all tests passed"

@@ -1,8 +1,8 @@
 # Startup items
 
 `spectra startup` answers "what launches at login or boot, who put it there,
-and is it running?" with one row per item. It is macOS only; on Linux it
-exits with an unsupported-OS error.
+and is it running?" with one row per item. On macOS the items are launchd
+jobs and Login Items; on Linux they are systemd units ([Linux](#linux)).
 
 ```bash
 spectra startup                      # same as: spectra startup list
@@ -164,3 +164,76 @@ modes](../design/helper-launchd-mutation.md#failure-modes).
 - Two plists that define the same label in the same domain are two rows, each
   with `duplicate_of` naming the other plist; the table prints a
   `duplicate label` line under each.
+
+## Linux
+
+On Linux the items are the service and timer units systemd starts at boot or
+login: those `systemctl list-unit-files --type=service,timer` reports as
+`enabled`, `disabled`, `masked` or `linked` (and their `-runtime` forms).
+`static`, `indirect`, `generated`, `transient` and `alias` units are started
+by something else and are left out, as are templates (`name@.service`). One
+`systemctl show` per manager supplies the rest. `--scope system` reads the
+system manager (`systemctl`), `user` the user manager (`systemctl --user`),
+`all` both; each is one entry in `sources`, and a manager that cannot be
+reached (no user bus under `sudo`, say) is an `error` source, not a failure.
+`--include-apple` has no effect.
+
+| Field | From |
+|---|---|
+| `label` | the unit name (`Id`) |
+| `kind` | `service` or `timer` |
+| `plist_path` | `FragmentPath`, the unit file |
+| `program`, `program_arguments` | the first `ExecStart` |
+| `trigger`, `triggers` | `keep_alive` (`Restart=` other than `no`), `login` (an enabled user unit), `boot` (an enabled system unit), `interval` (a timer's `OnUnitActiveSec`/`OnUnitInactiveSec`), `calendar` (a timer's `OnCalendar`), else `on_demand` |
+| `disabled`, `disabled_by` | `UnitFileState` `disabled` or `masked` |
+| `run_at_load` | `UnitFileState` `enabled` |
+| `loaded` | `ActiveState` `active`, `activating` or `reloading` (a waiting timer is active) |
+| `running`, `pid` | `MainPID` |
+| `last_exit` | a non-zero `ExecMainStatus` |
+
+`spectra startup disable <unit>` runs `systemctl --user disable --now --
+<unit>`, which removes the unit's `[Install]` links and stops it; `enable`
+runs `systemctl --user enable --now -- <unit>`, which links and starts it.
+Both re-read the state afterwards: `mismatch` is set when a disabled unit is
+still enabled or active, or an enabled one still disabled. Without `--scope
+system`, a system unit is refused (`system_scope`, exit `3`) with the `sudo
+systemctl disable|enable --now -- <unit>` command to run. An unknown unit is
+`unknown_label`, and a `--scope` other than `user` or `system` is
+`unsupported_scope`.
+
+### System units (`--scope system`)
+
+```bash
+spectra startup disable docker.service --scope system
+spectra startup enable  apt-daily.timer --scope system --yes --json
+```
+
+With `--scope system` on Linux, the privileged helper changes one system
+unit, in the same steps as a launch daemon on macOS (above): the helper
+verifies the unit and returns the plan and a single-use token, Spectra prints
+the unit file (with its SHA-256), the program, the state and the exact
+command, asks `Disable <unit> for all users? [y/N]` on a terminal (or takes
+`--yes`), and the helper checks everything again before it runs `systemctl
+disable|enable --now -- <unit>` and re-reads the state. Only uid 0 or a
+member of `sudo`, `wheel` or `admin` can do this. The helper refuses:
+
+| Reason | When |
+|---|---|
+| `not_admin` | the caller is not root and in none of those groups |
+| `denylisted` | the unit is the helper's own, systemd's (`systemd-*`), D-Bus, a login (`getty@`, `user@`), remote access (`ssh`, `sshd`), network setup, a firewall, AppArmor, SELinux relabelling or auditd |
+| `unknown_label` | systemd has no such unit |
+| `alias` | the name is an alias; name the unit itself |
+| `masked`, `not_loaded` | the unit is masked, or not loaded |
+| `no_install` | the unit file state is not `enabled` or `disabled` (`static`, `indirect`, `generated`, a `-runtime` state, ...) |
+| `system_path` | the unit file is not directly in `/etc/systemd/system`, `/usr/lib/systemd/system` or `/lib/systemd/system` (or a drop-in is not under a system unit directory) |
+| `unit_permissions` | the unit file or a drop-in is a link, not a regular file, not root's, or writable by group or others, or a directory above it is |
+| `unreadable_unit` | the unit file could not be read |
+| `program_writable` | for `enable`: the program the unit (or the service a timer triggers) starts as root is not root's, or a non-root user could replace it or a directory above it |
+| `token_invalid`, `token_expired`, `target_changed` | as on macOS; the unit's run state alone is not a change |
+
+The limits, the 60-second token and the audit log
+(`/var/log/spectra-helper.log`, events `systemd.system.prepare`,
+`.disable` and `.enable`) are the launchd methods'. Without the helper, or
+when its socket refuses the connection (only root and the `spectra` group can
+open it), the `sudo systemctl` command is printed with the hint `sudo spectra
+install-helper`, and the exit is `3`.

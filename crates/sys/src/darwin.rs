@@ -111,6 +111,23 @@ pub fn vm_statistics64() -> Result<VmStatistics64, i32> {
     Ok(unsafe { stats.assume_init() })
 }
 
+/// Reads the host's `host_statistics(HOST_CPU_LOAD_INFO)` ticks since boot, summed over every
+/// logical core, indexed by `CPU_STATE_USER`, `_SYSTEM`, `_IDLE` and `_NICE`. They are 32-bit
+/// and wrap. The error carries the Mach `kern_return_t`.
+// `mach_host_self` is deprecated in libc only; see `vm_statistics64`.
+#[allow(deprecated)]
+pub fn host_cpu_load_ticks() -> Result<[u32; 4], i32> {
+    let mut info = MaybeUninit::<libc::host_cpu_load_info>::zeroed();
+    let mut count = libc::HOST_CPU_LOAD_INFO_COUNT;
+    // SAFETY: as in `vm_statistics64`; `info` has room for HOST_CPU_LOAD_INFO_COUNT integers.
+    let kr = unsafe { libc::host_statistics(libc::mach_host_self(), libc::HOST_CPU_LOAD_INFO, info.as_mut_ptr().cast(), &mut count) };
+    if kr != libc::KERN_SUCCESS {
+        return Err(kr);
+    }
+    // SAFETY: the call succeeded and filled the struct, which holds only integers.
+    Ok(unsafe { info.assume_init() }.cpu_ticks)
+}
+
 /// Energy, wakeups, CPU time and disk I/O for one process (`proc_pid_rusage`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rusage {
@@ -258,6 +275,29 @@ pub fn proc_pidpath(pid: i32) -> io::Result<String> {
     }
     buf.truncate(n as usize);
     String::from_utf8(buf).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+/// The current working directory of `pid` (`PROC_PIDVNODEPATHINFO`'s `pvi_cdir`); empty when the
+/// kernel reports no path. Unlike `lsof -d cwd` it forks nothing and walks no other process.
+pub fn proc_cwd(pid: i32) -> io::Result<String> {
+    let mut info = MaybeUninit::<libc::proc_vnodepathinfo>::zeroed();
+    let size = size_of::<libc::proc_vnodepathinfo>() as c_int;
+    // SAFETY: `info` is a zeroed `proc_vnodepathinfo` of `size` bytes, the struct this flavor fills.
+    let n = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDVNODEPATHINFO, 0, info.as_mut_ptr().cast::<c_void>(), size) };
+    if n != size {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the call filled the whole struct (n == size), which holds only integers and arrays.
+    let info = unsafe { info.assume_init() };
+    let path: Vec<u8> = info.pvi_cdir.vip_path.iter().flatten().map(|&c| c as u8).collect();
+    Ok(cwd_path_string(&path))
+}
+
+/// Decodes a NUL-terminated cwd path lossily, as the `lsof` parsing this replaced did, so one
+/// non-UTF-8 byte does not drop the whole pid.
+fn cwd_path_string(raw: &[u8]) -> String {
+    let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
+    String::from_utf8_lossy(&raw[..end]).into_owned()
 }
 
 /// What `PROC_PIDTASKALLINFO` says about a process that `spectra process` reports.
@@ -458,6 +498,8 @@ mod tests {
         assert!(swap.used <= swap.total);
         let vm = vm_statistics64().expect("host_statistics64");
         assert!(vm.free_count > 0 || vm.active_count > 0);
+        let ticks = host_cpu_load_ticks().expect("host_statistics");
+        assert!(ticks.iter().any(|&t| t > 0), "{ticks:?}");
         assert!(page_size() >= 4096);
     }
 
@@ -486,7 +528,23 @@ mod tests {
     }
 
     #[test]
+    fn own_cwd_matches_the_current_dir() {
+        let cwd = proc_cwd(own_pid()).expect("own cwd");
+        let want = std::env::current_dir().expect("current dir").canonicalize().expect("canonical");
+        assert_eq!(std::path::Path::new(&cwd).canonicalize().expect("canonical cwd"), want);
+    }
+
+    #[test]
+    fn a_non_utf8_cwd_is_decoded_lossily() {
+        assert_eq!(cwd_path_string(b"/tmp/\xff\xfe/dir\0ignored"), "/tmp/\u{fffd}\u{fffd}/dir");
+        assert_eq!(cwd_path_string(b"/plain\0"), "/plain");
+        assert_eq!(cwd_path_string(b"\0"), "");
+        assert_eq!(cwd_path_string(b""), "");
+    }
+
+    #[test]
     fn missing_process_is_an_error() {
+        assert!(proc_cwd(i32::MAX).is_err());
         assert!(proc_pidpath(i32::MAX).is_err());
         assert!(matches!(proc_pid_rusage(i32::MAX), Err(RusageError::Other(_))));
     }

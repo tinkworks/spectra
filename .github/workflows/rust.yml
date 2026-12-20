@@ -288,17 +288,20 @@ jobs:
         run: |
           # shellcheck disable=SC2086 # one target per word
           rustup target add $TARGETS
-      # Built from source at a pinned version, as cargo-fuzz is above.
-      - name: Install cargo-ndk and point at the NDK
+      - name: Point at the NDK
         if: matrix.platform == 'android'
-        run: |
-          cargo install cargo-ndk --locked --version 4.1.2
-          echo "ANDROID_NDK_HOME=${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:?no Android NDK on this runner}}" >> "$GITHUB_ENV"
+        run: echo "ANDROID_NDK_HOME=${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:?no Android NDK on this runner}}" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: mobile-bindings-${{ matrix.platform }}
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' && env.CARGO_COLD_RETRY != 'true' }}
+      # Built from source at a pinned version (no prebuilt binary is checksummed for it), after
+      # the cache step: rust-cache restores and saves ~/.cargo/bin, so a run that finds cargo-ndk
+      # there, cargo install returns at once instead of building it (30 s).
+      - name: Install cargo-ndk
+        if: matrix.platform == 'android'
+        run: cargo install cargo-ndk --locked --version 4.1.2
       - env:
           PLATFORM: ${{ matrix.platform }}
         run: ./scripts/cargo-cold-retry.sh bash scripts/mobile-bindings.sh "$PLATFORM"
@@ -347,12 +350,12 @@ jobs:
       # Only kae-spectra's dependency closure is publishable (the release workflow's
       # publish-crates job); the rest keep the workspace's `publish = false`, and cargo won't
       # resolve one unpublishable workspace crate from another. So this job lifts that default in
-      # its own throwaway checkout to package every crate; spectra-contract (test-only, never
-      # published) stays out.
+      # its own throwaway checkout to package every crate; spectra-contract and the tear model-test
+      # hosts (test-only, never published; the hosts' tear-host is a git dependency) stay out.
       # kae-spectra-jvm embeds the agent jar from inside its own directory so it packages; the
       # copy must stay identical to the one agent/ builds.
       - name: The jvm crate's agent jar matches agent/
         run: cmp agent/spectra-agent.jar crates/jvm/agent/spectra-agent.jar
       - name: Allow packaging in this checkout only
         run: sed -i 's/^publish = false$/publish = true/' Cargo.toml
-      - run: ./scripts/cargo-cold-retry.sh cargo package --workspace --locked --allow-dirty --exclude spectra-contract
+      - run: ./scripts/cargo-cold-retry.sh cargo package --workspace --locked --allow-dirty --exclude spectra-contract --exclude spectra-daemon-tear --exclude spectra-mcp-tear
