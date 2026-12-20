@@ -112,7 +112,7 @@ mod tests {
     #[test]
     fn reports_the_resident_set_of_a_reaped_descendant() {
         // The shell is small; the `dd` it waits for holds a 64 MiB buffer and is gone by then.
-        let r = reap(&spawn("dd if=/dev/zero of=/dev/null bs=64M count=1 2>/dev/null"));
+        let r = reap(&spawn("dd if=/dev/zero of=/dev/null bs=67108864 count=1 2>/dev/null"));
         assert!((64 * 1024..96 * 1024).contains(&r.max_rss_kib), "{r:?}");
     }
 }

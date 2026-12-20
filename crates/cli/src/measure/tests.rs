@@ -1,20 +1,26 @@
+#[cfg(target_os = "linux")]
 use std::sync::Mutex;
 
 use spectra_base::hostos::Kind;
+#[cfg(target_os = "linux")]
 use spectra_base::job::{Exit, FakeJob, Job, SpawnError, Spawner};
+#[cfg(target_os = "linux")]
 use spectra_host::jobmeter::END_GONE;
 
 use super::*;
 
 /// Hands out one scripted job whose pid is this test process, so `/proc` has a row for it.
+#[cfg(target_os = "linux")]
 struct Scripted(Mutex<Option<FakeJob>>);
 
+#[cfg(target_os = "linux")]
 impl Spawner for Scripted {
     fn spawn(&self, _: &Cmd, _: Option<(&str, &str)>) -> Result<Box<dyn Job>, SpawnError> {
         Ok(Box::new(self.0.lock().expect("lock").take().expect("one job")))
     }
 }
 
+#[cfg(target_os = "linux")]
 fn scripted(exit: Exit) -> Ctx {
     let job = FakeJob { pid: i64::from(std::process::id()), polls: 3, exit };
     Ctx { os: Kind::Linux, spawner: std::sync::Arc::new(Scripted(Mutex::new(Some(job)))), ..Ctx::system("test") }
@@ -42,6 +48,7 @@ fn usage_errors_exit_2_and_say_how_to_ask() {
     }
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn the_commands_exit_status_is_passed_on() {
     let (code, out, _) = measure(&scripted(Exit { code: Some(5), signal: None, usage: None }), &["--json", "--", "job"]);
@@ -59,6 +66,7 @@ fn a_command_that_does_not_start_is_127() {
     assert!(out.is_empty() && err.starts_with("measure: /nonexistent/spectra-measure-test"), "{err}");
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn json_is_one_object_with_the_precision_of_each_field() {
     let usage = spectra_base::job::Usage { user_micros: 1_250_000, system_micros: 500_000, max_rss_kib: 40_960_000 };
@@ -74,6 +82,7 @@ fn json_is_one_object_with_the_precision_of_each_field() {
     assert_eq!(v["precision"]["peak_rss_kib"], "sampled");
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn text_says_how_each_number_was_read_and_what_it_could_not() {
     let (_, out, _) = measure(&scripted(Exit::default()), &["--", "job"]);
@@ -109,6 +118,7 @@ fn a_followed_pid_is_measured_until_it_exits() {
     assert!(v["wall_ms"].as_i64().is_some_and(|ms| ms >= 200), "{out}");
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn an_unknown_pid_exits_1() {
     let (code, out, err) = measure(&linux(), &["--pid", "2147483000"]);
