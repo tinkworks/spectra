@@ -128,11 +128,23 @@ pub fn host_cpu_load_ticks() -> Result<[u32; 4], i32> {
     Ok(unsafe { info.assume_init() }.cpu_ticks)
 }
 
+/// `mach_timebase_info_data_t`. libc deprecates its copy of the call for `mach2`, which this crate
+/// does not depend on, so the stable Mach ABI is declared here.
+#[repr(C)]
+struct MachTimebaseInfo {
+    numer: u32,
+    denom: u32,
+}
+
+unsafe extern "C" {
+    fn mach_timebase_info(info: *mut MachTimebaseInfo) -> c_int;
+}
+
 /// The `(numer, denom)` that turns Mach ticks into nanoseconds (`mach_timebase_info`).
 pub fn timebase() -> (u32, u32) {
-    let mut info = libc::mach_timebase_info { numer: 0, denom: 0 };
+    let mut info = MachTimebaseInfo { numer: 0, denom: 0 };
     // SAFETY: `info` is a valid, writable mach_timebase_info for the call.
-    let kr = unsafe { libc::mach_timebase_info(&mut info) };
+    let kr = unsafe { mach_timebase_info(&mut info) };
     if kr != libc::KERN_SUCCESS || info.denom == 0 { (1, 1) } else { (info.numer, info.denom) }
 }
 
