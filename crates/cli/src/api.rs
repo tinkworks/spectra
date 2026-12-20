@@ -93,6 +93,15 @@ pub trait Interrupt: Send + Sync {
     fn catch(&self);
     /// Whether Ctrl-C arrived since [`Interrupt::catch`].
     fn raised(&self) -> bool;
+    /// Starts catching SIGTERM and SIGHUP as well, for a command that passes them on to a child.
+    fn catch_terminating(&self) {
+        self.catch();
+    }
+    /// How many of SIGINT, SIGTERM and SIGHUP arrived since [`Interrupt::catch_terminating`], and
+    /// the number of the latest. Defaults to Ctrl-C alone.
+    fn signals(&self) -> (u32, i32) {
+        (u32::from(self.raised()), 2)
+    }
 }
 
 /// The real SIGINT.
@@ -107,6 +116,16 @@ impl Interrupt for HostInterrupt {
 
     #[cfg(not(unix))]
     fn catch(&self) {}
+
+    #[cfg(unix)]
+    fn catch_terminating(&self) {
+        spectra_sys::catch_terminating();
+    }
+
+    #[cfg(unix)]
+    fn signals(&self) -> (u32, i32) {
+        spectra_sys::signals_seen()
+    }
 
     #[cfg(unix)]
     fn raised(&self) -> bool {
@@ -261,6 +280,9 @@ pub struct Ctx {
     /// The Apple Silicon SoC energy sampler (IOReport) for `spectra power --joules`; recorded
     /// cases replay a [`spectra_host::sysinfo::ioreport::FixedSoc`].
     pub soc: Arc<dyn SocSource>,
+    /// Starts the job `spectra measure` runs and reaps it with its resource usage; tests replay a
+    /// [`spectra_base::job::FakeJob`].
+    pub spawner: Arc<dyn spectra_base::job::Spawner>,
     /// Standard input.
     pub stdin: Arc<dyn Stdin>,
     /// Who is running (Go's `os.Getuid`); recorded cases replay a
@@ -329,6 +351,7 @@ impl Ctx {
             sleeper: Arc::new(InterruptibleSleeper { inner: Arc::new(SystemSleeper), interrupt }),
             snapshot_host: Arc::new(spectra_store::snapshot::host::LiveHost),
             soc: Arc::new(HostSoc),
+            spawner: Arc::new(spectra_base::job::OsSpawner),
             stdin: Arc::new(HostStdin),
             system: Arc::new(HostSystem),
             tz: spectra_host::localtz::local(&SystemEnv, &OsFs),

@@ -187,7 +187,7 @@ mod tests {
     fn table_includes_aliases() {
         assert!(find("list").is_some());
         assert!(find("baseline").is_some());
-        assert_eq!(command::COMMANDS.len(), 66, "Go's subcommandList has 66 entries");
+        assert_eq!(command::COMMANDS.len(), 67, "Go's 66 subcommands plus measure");
     }
 
     // Go: TestListInspectArgsPrependsAll.

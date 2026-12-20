@@ -63,6 +63,7 @@ Subcommands:
   timeline   Chronological incident timeline: process starts, unified-log errors, and installs
   spawns     Trace process starts and exits live to catch short-lived children (polling; misses processes shorter than --interval)
   memtrace   Sample a process's RSS over time (optionally its whole subtree) and say whether it is growing
+  measure    Run a command or follow a pid and report its process tree's peak memory, CPU, disk written and wall time
   runtime    Identify a live PID's language runtime and the diagnostics available for it
   xattr-inspect Show quarantine, provenance, where-froms, and AppleDouble state of files [macOS only]
   core       Inspect crashed-process core files and suggest offline analyzers

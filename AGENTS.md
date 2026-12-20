@@ -23,7 +23,8 @@ same PR, and the PR body lists every changed case and why.
   choices), not ad-hoc `serde_json` formatting.
 - **Injected seams.** Time, environment, subprocesses and the filesystem go through
   `spectra_base::{clock::Clock, env::Env, proc::Runner, fs::Fs}`, carried by the command's
-  `Ctx`. `clippy.toml` denies the direct std calls (`SystemTime::now`, `std::env::var`,
+  `Ctx`; a command that needs a running child's pid (`spectra measure`) starts it through
+  `spectra_base::job::Spawner`, whose `wait4` call lives in `kae-spectra-sys`. `clippy.toml` denies the direct std calls (`SystemTime::now`, `std::env::var`,
   `Command::new`, `std::fs::*`, `thread::sleep`, ...); only the real implementations in
   `spectra-base` allow them locally.
 - **`unsafe` only in `kae-spectra-sys`** (`crates/sys`: Mach, sysctl, libproc, IOReport FFI).

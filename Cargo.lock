@@ -908,6 +908,7 @@ version = "0.3.0"
 dependencies = [
  "bolero",
  "jiff",
+ "kae-spectra-sys",
  "plist",
  "regex",
  "ryu",

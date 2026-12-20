@@ -128,11 +128,32 @@ pub fn host_cpu_load_ticks() -> Result<[u32; 4], i32> {
     Ok(unsafe { info.assume_init() }.cpu_ticks)
 }
 
+/// `mach_timebase_info_data_t`. libc deprecates its copy of the call for `mach2`, which this crate
+/// does not depend on, so the stable Mach ABI is declared here.
+#[repr(C)]
+struct MachTimebaseInfo {
+    numer: u32,
+    denom: u32,
+}
+
+unsafe extern "C" {
+    fn mach_timebase_info(info: *mut MachTimebaseInfo) -> c_int;
+}
+
+/// The `(numer, denom)` that turns Mach ticks into nanoseconds (`mach_timebase_info`).
+pub fn timebase() -> (u32, u32) {
+    let mut info = MachTimebaseInfo { numer: 0, denom: 0 };
+    // SAFETY: `info` is a valid, writable mach_timebase_info for the call.
+    let kr = unsafe { mach_timebase_info(&mut info) };
+    if kr != libc::KERN_SUCCESS || info.denom == 0 { (1, 1) } else { (info.numer, info.denom) }
+}
+
 /// Energy, wakeups, CPU time and disk I/O for one process (`proc_pid_rusage`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rusage {
-    pub user_ns: u64,
-    pub system_ns: u64,
+    /// CPU time in Mach ticks, not nanoseconds: [`timebase`] converts them.
+    pub user_mach_ticks: u64,
+    pub system_mach_ticks: u64,
     pub pkg_idle_wakeups: u64,
     pub interrupt_wakeups: u64,
     pub disk_bytes_read: u64,
@@ -230,8 +251,8 @@ pub fn proc_pid_rusage(pid: i32) -> Result<Rusage, RusageError> {
     match pid_rusage::<RusageInfoV6>(pid, RUSAGE_INFO_V6) {
         Ok(v6) => {
             return Ok(Rusage {
-                user_ns: v6.ri_user_time,
-                system_ns: v6.ri_system_time,
+                user_mach_ticks: v6.ri_user_time,
+                system_mach_ticks: v6.ri_system_time,
                 pkg_idle_wakeups: v6.ri_pkg_idle_wkups,
                 interrupt_wakeups: v6.ri_interrupt_wkups,
                 disk_bytes_read: v6.ri_diskio_bytesread,
@@ -248,8 +269,8 @@ pub fn proc_pid_rusage(pid: i32) -> Result<Rusage, RusageError> {
     }
     match pid_rusage::<libc::rusage_info_v4>(pid, RUSAGE_INFO_V4) {
         Ok(v4) => Ok(Rusage {
-            user_ns: v4.ri_user_time,
-            system_ns: v4.ri_system_time,
+            user_mach_ticks: v4.ri_user_time,
+            system_mach_ticks: v4.ri_system_time,
             pkg_idle_wakeups: v4.ri_pkg_idle_wkups,
             interrupt_wakeups: v4.ri_interrupt_wkups,
             disk_bytes_read: v4.ri_diskio_bytesread,
@@ -507,7 +528,7 @@ mod tests {
     fn own_process_rusage_path_and_name() {
         let r = proc_pid_rusage(own_pid()).expect("own rusage");
         assert!(r.flavor == 6 || r.flavor == 4);
-        assert!(r.user_ns + r.system_ns > 0);
+        assert!(r.user_mach_ticks + r.system_mach_ticks > 0);
         let path = proc_pidpath(own_pid()).expect("own path");
         assert!(path.starts_with('/'), "{path}");
         let name = proc_bsd_name(own_pid()).expect("own name");
