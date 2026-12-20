@@ -88,6 +88,15 @@ jobs:
       - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
         with:
           tool: cargo-nextest
+      - name: TEMP measure hardware and test build timings
+        run: |
+          sysctl -n hw.ncpu hw.memsize
+          cargo test --locked --profile ci --workspace --no-run --timings
+          mkdir -p timings && cp target/cargo-timings/cargo-timing.html timings/macos-test.html
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: timings-macos
+          path: timings
       - name: cargo nextest (with JUnit)
         run: ./scripts/cargo-cold-retry.sh cargo nextest run --locked --cargo-profile ci --profile ci --hide-progress-bar --no-tests=warn
       # Every run of the ci profile writes target/nextest/ci/junit.xml: move each report aside
@@ -184,6 +193,15 @@ jobs:
       - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
         with:
           tool: cargo-nextest
+      - name: TEMP measure hardware and test build timings
+        run: |
+          nproc; free -g | head -2
+          cargo test --locked --profile ci --workspace --no-run --timings
+          mkdir -p timings && cp target/cargo-timings/cargo-timing.html timings/linux-test.html
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: timings-linux
+          path: timings
       - name: cargo nextest
         run: ./scripts/cargo-cold-retry.sh cargo nextest run --locked --cargo-profile ci --profile ci --hide-progress-bar --no-tests=warn
       # Every run of the ci profile writes target/nextest/ci/junit.xml: move each report aside
@@ -227,6 +245,9 @@ jobs:
   # required check.
   tear:
     runs-on: ubuntu-latest
+    # This job owns the `tear` key (pbt-nightly.yml restores it): without `write`, save-if never
+    # saved one, so every run built tear-cli and both model hosts cold (175 of the job's 205 s).
+    cache-mode: write
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -238,8 +259,23 @@ jobs:
           shared-key: tear
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # The installed CLI is cached on its own, by the pinned rev: no prebuilt tear is checksummed
+      # for that rev (its install.sh pins none for linux-gnu), so the install builds tear-cli, 95 s.
+      - id: tear-rev
+        run: echo "rev=$(sed -n 's/^tear-host = .*rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
+      - id: tear-bin
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/tear
+          key: tear-cli-${{ steps.tear-rev.outputs.rev }}-${{ hashFiles('rust-toolchain.toml') }}
       - name: Install tear
+        if: steps.tear-bin.outputs.cache-hit != 'true'
         run: ./scripts/tear-install.sh
+      - if: steps.tear-bin.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/tear
+          key: ${{ steps.tear-bin.outputs.cache-primary-key }}
       - name: tear test
         run: make tear
 
