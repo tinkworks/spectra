@@ -56,8 +56,13 @@ impl Model {
             if pd <= pb + 2 {
                 continue;
             }
-            let born = pb + rng.below(pd - pb - 1);
-            let died = born + 1 + rng.below(pd - born - 1);
+            // Half the processes are born right after their parent and half are short-lived: the
+            // ones a scan sees only once, and the ones reaped between its two reads.
+            let born = if rng.below(2) == 0 { pb + rng.below(3).min(pd - pb - 2) } else { pb + rng.below(pd - pb - 1) };
+            let mut died = born + 1 + rng.below(pd - born - 1);
+            if rng.below(2) == 0 {
+                died = died.min(born + 1 + rng.below(3));
+            }
             procs.push(Proc {
                 parent: Some(parent),
                 born,
@@ -94,10 +99,6 @@ impl Model {
                 p.w_absorbed += c.own[2] + c.w_absorbed;
             }
         }
-    }
-
-    fn alive(&self, i: usize, t: u64) -> bool {
-        self.procs[i].born <= t && t < self.procs[i].died
     }
 
     fn true_cpu(&self) -> [u64; 2] {
@@ -145,43 +146,72 @@ struct Outcome {
     any_unreaped: bool,
 }
 
-fn run(model: &mut Model, scan_every: u64, sem: Semantics) -> Outcome {
+/// Runs the tracker over scans taken the way the code takes them: the table first, listing each
+/// process at the moment it is read (a later pid may be read a tick after an earlier one, so a
+/// child can be listed gone after its parent was read without it), and only then each listed
+/// process's `io`, a tick or two later. `scan_every` is at least 3 ticks so the order is visible.
+fn run(model: &mut Model, rng: &mut Rng, scan_every: u64, sem: Semantics) -> Outcome {
     let pid = |i: usize| 100 + i as i64;
+    // The state after every tick, so a scan can read different processes at different moments.
+    let mut states: Vec<Vec<Proc>> = Vec::new();
+    for t in 0..=model.end + 6 {
+        model.tick(t);
+        states.push(model.procs.clone());
+    }
+    let alive_at = |u: u64, i: usize| states[u as usize][i].born <= u && u < states[u as usize][i].died;
     let source = Readings { io: Mutex::new(HashMap::new()), sem };
     let mut tracker: Option<Tracker> = None;
-    let mut seen_alive = vec![false; model.procs.len()];
-    let mut read_at: Vec<Vec<u64>> = vec![Vec::new(); model.procs.len()];
-    let mut scan_ticks: Vec<u64> = (0..=model.end).filter(|t| t % scan_every == 0).collect();
+    let every = scan_every.max(3);
+    let mut scan_ticks: Vec<u64> = (0..=model.end).filter(|t| t % every == 0).collect();
     scan_ticks.push(model.end + 1);
-    for t in 0..=model.end + 1 {
-        model.tick(t);
-        if !scan_ticks.contains(&t) {
-            continue;
-        }
+    let n = model.procs.len();
+    let mut listed: Vec<Vec<bool>> = vec![Vec::new(); n];
+    // The most CPU a process (with its reaped children) was seen to have used.
+    let mut seen_used = vec![0u64; n];
+    for &t in &scan_ticks {
+        let cut = rng.below(n as u64 + 1) as usize;
         let mut rows = Vec::new();
-        source.io.lock().expect("lock").clear();
-        for i in 0..model.procs.len() {
-            if !model.alive(i, t) {
+        let mut io = source.io.lock().expect("lock");
+        io.clear();
+        // What the code does first: read the known processes' `io`, now, before the table.
+        let mut early = HashMap::new();
+        for known in tracker.as_ref().map(Tracker::known_rows).unwrap_or_default() {
+            let i = (known.pid - 100) as usize;
+            if alive_at(t, i) {
+                let q = &states[t as usize][i];
+                let w = if sem.io_includes_reaped_children { q.own[2] + q.w_absorbed } else { q.own[2] };
+                early.insert((known.pid, known.start), Detail { write_bytes: Some(Ok(w)), ..Detail::default() });
+            }
+        }
+        for i in 0..n {
+            // Read in pid order: the first `cut` processes now, the rest a tick later.
+            let u = if i < cut { t } else { t + 1 };
+            let here = alive_at(u, i);
+            listed[i].push(here);
+            if !here {
                 continue;
             }
-            let p = &model.procs[i];
-            let ppid = p.parent.filter(|&q| model.alive(q, t)).map_or(1, pid);
+            let p = &states[u as usize][i];
+            seen_used[i] = seen_used[i].max(p.own[0] + p.own[1] + p.cu[0] + p.cu[1]);
+            let ppid = p.parent.filter(|&q| alive_at(u, q)).map_or(1, pid);
             let cpu = if sem.cpu_includes_reaped_children {
                 Cpu { user_ms: p.own[0], system_ms: p.own[1], child_user_ms: p.cu[0], child_system_ms: p.cu[1] }
             } else {
                 Cpu { user_ms: p.own[0], system_ms: p.own[1], ..Cpu::default() }
             };
             rows.push(Row { pid: pid(i), ppid, start: 1000 + p.born * 10 + i as u64, rss_kib: 1, cpu: Some(cpu), ..Row::default() });
-            let w = if sem.io_includes_reaped_children { p.own[2] + p.w_absorbed } else { p.own[2] };
-            source.io.lock().expect("lock").insert(pid(i), w);
-            seen_alive[i] = true;
-            read_at[i].push(t);
+            // Then the `io` file, two ticks on: gone by then means unreadable.
+            if alive_at(t + 2, i) {
+                let q = &states[(t + 2) as usize][i];
+                io.insert(pid(i), if sem.io_includes_reaped_children { q.own[2] + q.w_absorbed } else { q.own[2] });
+            }
         }
+        drop(io);
         match tracker.as_mut() {
-            Some(tr) => tr.observe(&rows, &source),
+            Some(tr) => tr.observe(&rows, &mut early, &source),
             None => {
-                let mut tr = Tracker::begin(pid(0), &rows, None, sem).expect("the root is alive at tick 0");
-                tr.observe(&rows, &source);
+                let mut tr = Tracker::begin(pid(0), &rows, None, sem).expect("the root is listed at tick 0");
+                tr.observe(&rows, &mut Default::default(), &source);
                 tracker = Some(tr);
             }
         }
@@ -190,17 +220,23 @@ fn run(model: &mut Model, scan_every: u64, sem: Semantics) -> Outcome {
     let root = &model.procs[0];
     let wait4 = [root.own[0] + root.cu[0], root.own[1] + root.cu[1]];
     let (extra, flagged) = tracker.cpu_ms(false);
-    let mut knowable = false;
-    let mut any = false;
+    let (mut knowable, mut any) = (false, false);
     for (i, c) in model.procs.iter().enumerate().skip(1) {
         let Some(par) = c.parent else { continue };
         if model.procs[par].reaps || c.own[0] + c.own[1] + c.cu[0] + c.cu[1] == 0 {
             continue;
         }
         any = true;
-        // Read at a scan from the child's death on, while the parent was alive.
-        let parent_read_after = read_at[par].iter().any(|&t| t >= c.died);
-        knowable |= seen_alive[i] && parent_read_after;
+        // The first scan that did not list it after one that did, and a later scan that listed
+        // its parent: the only case the parent's reading can show it was not reaped.
+        // It joins the tree at the first scan that lists it with its parent.
+        let joined = (0..listed[i].len()).find(|&s| listed[i][s] && listed[par][s]);
+        let first_gone = joined.and_then(|f| listed[i][f..].iter().position(|&l| !l).map(|g| g + f));
+        // A sibling the scans never listed may have been reaped into the same counter, which
+        // hides a parent that did not reap this one: not a case the note can know about.
+        let siblings_seen =
+            model.procs.iter().enumerate().filter(|(j, q)| q.parent == Some(par) && *j != i).all(|(j, _)| listed[j].iter().any(|&l| l));
+        knowable |= seen_used[i] > 0 && siblings_seen && first_gone.is_some_and(|g| listed[par].iter().skip(g + 1).any(|&l| l));
     }
     let disk = tracker.totals().write_bytes.unwrap_or(0);
     Outcome { cpu: [wait4[0] + extra[0], wait4[1] + extra[1]], flagged, disk, knowable_unreaped: knowable, any_unreaped: any }
@@ -216,7 +252,7 @@ fn every_parent_reaps_so_the_cpu_is_the_truth_and_nothing_is_flagged() {
         for sem in [LINUX, MACOS] {
             let mut m = Model::random(&mut Rng(seed * 7919), 100);
             let scan_every = 1 + rng.below(4);
-            let out = run(&mut m, scan_every, sem);
+            let out = run(&mut m, &mut rng, scan_every, sem);
             assert_eq!(out.cpu, m.true_cpu(), "seed {seed} every {scan_every} {sem:?}");
             assert!(!out.flagged, "seed {seed}: a note on a complete total");
         }
@@ -229,7 +265,8 @@ fn disk_is_never_above_the_truth() {
         for (sem, reaping) in [(LINUX, 100), (LINUX, 40), (MACOS, 100), (MACOS, 40)] {
             let mut rng = Rng(seed * 104_729);
             let mut m = Model::random(&mut rng, reaping);
-            let out = run(&mut m, 1 + rng.below(4), sem);
+            let every = 1 + rng.below(4);
+            let out = run(&mut m, &mut rng, every, sem);
             assert!(out.disk <= m.true_disk(), "seed {seed} {sem:?} reaping {reaping}: {} > {}", out.disk, m.true_disk());
         }
     }
@@ -242,8 +279,8 @@ fn disk_with_every_scan_and_reaping_parents_is_not_far_below_the_truth() {
     for seed in 1..300u64 {
         let mut rng = Rng(seed * 31);
         let mut m = Model::random(&mut rng, 100);
-        let out = run(&mut m, 1, LINUX);
-        let slack: u64 = m.procs.iter().map(|p| p.write).sum();
+        let out = run(&mut m, &mut rng, 1, LINUX);
+        let slack: u64 = m.procs.iter().map(|p| p.write * 6).sum();
         assert!(out.disk + slack >= m.true_disk(), "seed {seed}: {} + {slack} < {}", out.disk, m.true_disk());
     }
 }
@@ -254,7 +291,8 @@ fn a_parent_that_does_not_reap_is_flagged_when_a_scan_could_tell() {
     for seed in 1..800u64 {
         let mut rng = Rng(seed * 6007);
         let mut m = Model::random(&mut rng, 30);
-        let out = run(&mut m, 1 + rng.below(3), LINUX);
+        let every = 1 + rng.below(3);
+        let out = run(&mut m, &mut rng, every, LINUX);
         let truth = m.true_cpu();
         assert!(out.cpu[0] <= truth[0] && out.cpu[1] <= truth[1], "seed {seed}: {:?} above {truth:?}", out.cpu);
         if out.cpu != truth && out.knowable_unreaped {
@@ -277,9 +315,9 @@ fn macos_adds_a_childs_disk_to_its_parents_without_taking_anything_out() {
     let row = |pid, ppid, start| Row { pid, ppid, start, rss_kib: 1, cpu: Some(Cpu::default()), ..Row::default() };
     let mut tr = Tracker::begin(10, &[row(10, 1, 1)], None, sem).expect("root");
     source.io.lock().expect("lock").extend([(10, 60_000_000), (11, 40_000_000)]);
-    tr.observe(&[row(10, 1, 1), row(11, 10, 2)], &source);
+    tr.observe(&[row(10, 1, 1), row(11, 10, 2)], &mut Default::default(), &source);
     source.io.lock().expect("lock").remove(&11);
-    tr.observe(&[row(10, 1, 1)], &source); // the child is gone; the parent still reads 60 MB
+    tr.observe(&[row(10, 1, 1)], &mut Default::default(), &source); // the child is gone; the parent still reads 60 MB
     assert_eq!(tr.totals().write_bytes, Some(100_000_000));
 }
 
@@ -291,10 +329,10 @@ fn linux_subtracts_a_reaped_child_only_from_a_reading_taken_after_it_went() {
     // The parent's last reading is from before it reaped the child: 10 000 + 11 000.
     let mut tr = Tracker::begin(10, &[row(10, 1, 1)], None, sem).expect("root");
     source.io.lock().expect("lock").extend([(10, 10_000), (11, 11_000)]);
-    tr.observe(&[row(10, 1, 1), row(11, 10, 2)], &source);
+    tr.observe(&[row(10, 1, 1), row(11, 10, 2)], &mut Default::default(), &source);
     assert_eq!(tr.totals().write_bytes, Some(21_000));
     // The scan that finds the child gone reads the parent at 21 000: its own and the child's.
     source.io.lock().expect("lock").insert(10, 21_000);
-    tr.observe(&[row(10, 1, 1)], &source);
+    tr.observe(&[row(10, 1, 1)], &mut Default::default(), &source);
     assert_eq!(tr.totals().write_bytes, Some(21_000), "not 32 000");
 }

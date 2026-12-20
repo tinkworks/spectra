@@ -29,6 +29,8 @@ use std::collections::{HashMap, HashSet};
 
 use super::{Cpu, Detail, Mark, Row, Semantics, Source};
 
+type Early = HashMap<(i64, u64), Detail>;
+
 /// A process in the tree, with the most each reading has been.
 #[derive(Debug)]
 pub(super) struct Member {
@@ -49,7 +51,13 @@ pub(super) struct Member {
     cpu: Cpu,
     cpu_read: bool,
     write_bytes: Option<u64>,
+    /// The reading before `write_bytes`: from an earlier scan.
+    w_prev: Option<u64>,
+    /// Whether the latest reading was taken before its scan's table (see [`super::Scan::early`]).
+    w_early: bool,
     write_error: Option<String>,
+    /// The row of the last scan that listed it.
+    last_row: Row,
     /// The scan that last read this process.
     read_scan: u32,
     /// The first scan that did not list it.
@@ -73,15 +81,19 @@ impl Member {
             cpu: Cpu::default(),
             cpu_read: false,
             write_bytes: None,
+            w_prev: None,
+            w_early: false,
             write_error: None,
+            last_row: row.clone(),
             read_scan: 0,
             gone_scan: None,
             parent_w_before: None,
         }
     }
 
-    fn take(&mut self, row: &Row, d: Detail, scan: u32) {
+    fn take(&mut self, row: &Row, d: Detail, scan: u32, early: bool) {
         self.read_scan = scan;
+        self.last_row = row.clone();
         self.last_ppid = row.ppid;
         self.rss_kib = if row.zombie { 0 } else { row.rss_kib };
         self.peak_rss_kib = self.peak_rss_kib.max(d.peak_rss_kib.unwrap_or(0)).max(self.rss_kib);
@@ -96,7 +108,11 @@ impl Member {
             self.cpu_read = true;
         }
         match d.write_bytes {
-            Some(Ok(n)) => self.write_bytes = Some(self.write_bytes.unwrap_or(0).max(n)),
+            Some(Ok(n)) => {
+                self.w_prev = self.write_bytes;
+                self.w_early = early;
+                self.write_bytes = Some(self.write_bytes.unwrap_or(0).max(n));
+            }
             Some(Err(e)) => self.write_error = Some(e),
             None => {}
         }
@@ -181,7 +197,12 @@ impl Tracker {
     }
 
     /// Folds one scan in: who is alive, who joined, what each has read.
-    pub fn observe(&mut self, rows: &[Row], source: &dyn Source) {
+    /// The tree's live processes as the last scan listed them: what to read before the next table.
+    pub fn known_rows(&self) -> Vec<Row> {
+        self.members.iter().filter(|m| m.alive).map(|m| m.last_row.clone()).collect()
+    }
+
+    pub fn observe(&mut self, rows: &[Row], early: &mut Early, source: &dyn Source) {
         self.scan += 1;
         let by_pid: HashMap<i64, &Row> = rows.iter().map(|r| (r.pid, r)).collect();
         self.refresh_liveness(&by_pid);
@@ -190,8 +211,10 @@ impl Tracker {
         let mut alive = 0;
         for m in &mut self.members {
             let Some(row) = by_pid.get(&m.pid).filter(|r| r.start == m.start) else { continue };
-            let detail = if row.zombie { Detail::default() } else { source.detail(row) };
-            m.take(row, detail, self.scan);
+            let pre = if row.zombie { None } else { early.remove(&(row.pid, row.start)) };
+            let was_early = pre.is_some();
+            let detail = if row.zombie { Detail::default() } else { pre.unwrap_or_else(|| source.detail(row)) };
+            m.take(row, detail, self.scan, was_early);
             if m.alive {
                 sum += m.rss_kib;
                 alive += 1;
@@ -218,9 +241,15 @@ impl Tracker {
                 newly_gone.push(i);
             }
         }
-        // The parent's reading as it stood before this scan: the baseline for what it absorbed.
+        // The baseline for what the parent absorbed: a reading that cannot hold the child, which
+        // the last scan that listed it was alive in. The parent's reading of that scan qualifies
+        // when it was taken before the table; one taken after it may already hold a child that went
+        // in between, and then the reading before that one is used (none: zero).
         for i in newly_gone {
-            let before = self.members[i].parent.and_then(|p| self.members[p].write_bytes);
+            let before = self.members[i].parent.and_then(|p| {
+                let m = &self.members[p];
+                m.write_bytes.map(|w| if m.w_early { w } else { m.w_prev.unwrap_or(0) })
+            });
             self.members[i].parent_w_before = before;
         }
     }
@@ -372,7 +401,9 @@ impl Tracker {
             }
             match self.attached_to(i) {
                 Some(p) => {
-                    let after_read = m.gone_scan.is_some_and(|g| g <= self.members[p].read_scan);
+                    // Its `stat` is read in the table pass, which can take a parent before a child's exit
+                    // and list the child as gone: only a later scan is certain to be after it.
+                    let after_read = m.gone_scan.is_some_and(|g| g < self.members[p].read_scan);
                     for k in 0..2 {
                         child_sum[p][k] += total[k];
                         if m.gone {

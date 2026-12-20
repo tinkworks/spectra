@@ -10,7 +10,7 @@ use spectra_base::proc::Cmd;
 
 use super::record::{END_EXITED, END_GONE, END_INTERRUPTED, END_TIMEOUT, MODE_COMMAND, MODE_PID, Precision, Record};
 use super::tracker::{RootState, Totals, Tracker};
-use super::{EXIT_POLL, Mark, Row, Semantics, Source};
+use super::{EXIT_POLL, Mark, Row, Scan, Semantics, Source};
 
 /// The longest a running command is waited for in one go, so a signal is acted on within it.
 const SLICE: Duration = Duration::from_millis(20);
@@ -101,8 +101,9 @@ impl Meter {
     }
 
     fn sample(&mut self, p: &Params<'_>) {
-        let rows = match p.source.scan() {
-            Ok(rows) => rows,
+        let known = if self.ready { self.tree.known_rows() } else { Vec::new() };
+        let Scan { rows, mut early } = match p.source.scan_with(&known) {
+            Ok(scan) => scan,
             Err(e) => {
                 self.failed += 1;
                 self.last_error = Some(e);
@@ -117,7 +118,7 @@ impl Meter {
             };
             (self.tree, self.ready) = (tree, true);
         }
-        self.tree.observe(&rows, p.source);
+        self.tree.observe(&rows, &mut early, p.source);
         self.samples += 1;
     }
 }
@@ -205,7 +206,7 @@ pub fn run_pid(pid: i64, limit: Option<Duration>, p: &Params<'_>) -> Result<Reco
     if rows.iter().any(|r| r.pid == pid && r.zombie) {
         return Err(Error::NotFound(pid));
     }
-    tree.observe(&rows, p.source);
+    tree.observe(&rows, &mut Default::default(), p.source);
     let mut meter = Meter { tree, pid, mark: None, ready: true, sem, samples: 1, failed: 0, last_error: None };
     let mut last_alive = p.clock.now();
     let reason = loop {

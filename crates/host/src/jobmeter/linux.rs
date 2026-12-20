@@ -4,7 +4,7 @@ use std::path::Path;
 
 use spectra_base::fs::Fs;
 
-use super::{Cpu, Detail, Mark, Row, Semantics, Source};
+use super::{Cpu, Detail, Mark, Row, Scan, Semantics, Source};
 use crate::process::LINUX_CLK_TCK;
 
 /// `/proc` as a [`Source`].
@@ -29,6 +29,13 @@ impl Source for LinuxSource<'_> {
             return Err("/proc lists no readable process".to_string());
         }
         Ok(rows)
+    }
+
+    fn scan_with(&self, known: &[Row]) -> Result<Scan, String> {
+        // The tree's own processes first, so that nothing the table lists as alive can already be
+        // inside one of these readings.
+        let early = known.iter().filter(|r| !r.zombie).map(|r| ((r.pid, r.start), self.detail(r))).collect();
+        Ok(Scan { rows: self.scan()?, early })
     }
 
     fn detail(&self, row: &Row) -> Detail {

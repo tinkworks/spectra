@@ -90,10 +90,26 @@ pub struct Semantics {
     pub io_includes_reaped_children: bool,
 }
 
+/// A scan: the table, and readings taken *before* it.
+#[derive(Debug, Default)]
+pub struct Scan {
+    pub rows: Vec<Row>,
+    /// Readings of processes known from earlier scans, by (pid, start), taken before the table was
+    /// listed. A parent's disk reading taken before the table cannot hold a child the table then
+    /// lists as alive, which is what makes the baseline for what it absorbed safe.
+    pub early: std::collections::HashMap<(i64, u64), Detail>,
+}
+
 /// A process table, per OS.
 pub trait Source: Send + Sync {
     /// Every process now; an error is a scan that failed (counted, not fatal).
     fn scan(&self) -> Result<Vec<Row>, String>;
+
+    /// The table, with `known` (processes of the tree from earlier scans) read first where the OS
+    /// allows; by default the table alone, and the caller reads each process after it.
+    fn scan_with(&self, _known: &[Row]) -> Result<Scan, String> {
+        Ok(Scan { rows: self.scan()?, early: std::collections::HashMap::new() })
+    }
 
     /// Extra readings for a process in the tree.
     fn detail(&self, row: &Row) -> Detail;

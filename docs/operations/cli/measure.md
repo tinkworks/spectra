@@ -118,9 +118,15 @@ What follows:
   child when the parent reaped it, and one taken *before* does not. A gone child
   is taken out of its parent's reading (and added back as its own reading)
   only from a reading taken after it was gone, and by no more than that reading
-  grew since before it went. So a parent that did not reap it keeps all of its
-  own, and a reading from before the reap is not reduced: 10 000 own plus a
-  child's 11 000 is 21 000 either way. The figure is a lower bound.
+  grew since a baseline that cannot hold the child. The baseline is why each
+  scan reads the `io` of the tree's known processes *before* it lists the
+  process table: a child the table then lists alive was not yet reaped when that
+  reading was taken, so the reading cannot hold it. (Read after the table, a
+  child reaped in between would already be inside its parent's reading and be
+  counted twice.) A process that joined in that very scan has only a reading
+  from after the table, so the one before it, or zero, is the baseline. A parent
+  that did not reap the child keeps all of its own: 10 000 own plus a child's
+  11 000 is 21 000 either way. The figure is a lower bound.
 - **CPU, Linux, command:** `wait4` gives the total of what the tree reaped. A
   parent whose `cutime`/`cstime`, read after a child was gone, is *below* what
   that child was seen to use did not reap it: the child's CPU is added from
@@ -132,7 +138,10 @@ What follows:
 
 These rules are checked by a small model (`jobmeter/model.rs`): random process
 trees with a known true total, run through the tracker with each OS's counter
-semantics. The result is never above the truth; it is the truth when every
+semantics and in the order the code reads (known processes' `io` first, then the
+table, with a later pid read a tick after an earlier one, then the `io` of new
+processes). Read in the old order, with the old baseline, it finds the double
+count. The result is never above the truth; it is the truth when every
 parent reaps (and carries no note); and when a parent does not reap, it is the
 truth or carries the note, unless no scan could have told.
 

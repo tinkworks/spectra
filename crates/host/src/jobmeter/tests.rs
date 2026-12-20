@@ -45,6 +45,8 @@ struct Frames {
     marked: HashMap<i64, bool>,
     can_mark: bool,
     sem: super::Semantics,
+    /// Read the known processes before the table, as Linux does; otherwise after it.
+    early_reads: bool,
 }
 
 impl Frames {
@@ -55,6 +57,7 @@ impl Frames {
             detail: Box::new(|_, _| Detail::default()),
             marked: HashMap::new(),
             can_mark: true,
+            early_reads: true,
             sem: super::Semantics { cpu_includes_reaped_children: true, io_includes_reaped_children: true },
         }
     }
@@ -71,6 +74,15 @@ impl Source for Frames {
         let frame = self.frames.get(*n).or(self.frames.last()).cloned().ok_or("no frames")?;
         *n += 1;
         Ok(frame)
+    }
+
+    fn scan_with(&self, known: &[Row]) -> Result<super::Scan, String> {
+        if !self.early_reads {
+            return Ok(super::Scan { rows: self.scan()?, early: HashMap::new() });
+        }
+        let n = *self.n.lock().expect("lock");
+        let early = known.iter().filter(|r| !r.zombie).map(|r| ((r.pid, r.start), (self.detail)(r, n))).collect();
+        Ok(super::Scan { rows: self.scan()?, early })
     }
 
     fn detail(&self, row: &Row) -> Detail {
@@ -469,6 +481,7 @@ fn disk_the_parent_reaped_is_not_counted_twice() {
 fn disk_of_a_child_the_parent_did_not_absorb_is_still_counted() {
     let sim = Sim::new();
     let src = Frames::new(vec![
+        vec![row(10, 1, 100, 10, (1, 0, 0, 0))],
         vec![row(10, 1, 100, 10, (1, 0, 0, 0)), row(11, 10, 101, 10, (1, 0, 0, 0))],
         vec![row(10, 1, 100, 10, (1, 0, 0, 0))],
     ])
@@ -626,4 +639,45 @@ fn ps_output_is_parsed_on_macos() {
     assert_eq!(rows[0].command, "/sbin/launchd");
     assert!(rows[1].zombie);
     assert_eq!(rows[1].start - rows[0].start, 309);
+}
+
+#[test]
+fn a_child_reaped_between_the_table_and_the_parents_io_is_not_counted_twice() {
+    // The old order: the table lists the child alive, then the parent's `io` is read and already
+    // holds the child's 40 000 (it was reaped in between), and the child's own `io` is gone. At the
+    // next scan the child is gone and the parent still reads 40 000.
+    let sim = Sim::new();
+    let mut src = Frames::new(vec![
+        vec![row(10, 1, 100, 10, (1, 0, 0, 0)), row(11, 10, 101, 10, (1, 0, 0, 0))],
+        vec![row(10, 1, 100, 10, (1, 0, 0, 0)), row(11, 10, 101, 10, (1, 0, 0, 0))],
+        vec![row(10, 1, 100, 10, (1, 0, 0, 0))],
+    ])
+    .detail(|r, frame| match (r.pid, frame) {
+        (10, 0) => write_bytes(0),
+        (10, _) => write_bytes(40_000),
+        (_, 0) => write_bytes(40_000),
+        _ => Detail { write_bytes: Some(Err("gone".into())), ..Detail::default() },
+    });
+    src.early_reads = false;
+    let rec = run_pid(10, Some(Duration::from_millis(35)), &params(&src, &sim, &never)).expect("record");
+    assert_eq!(rec.disk_write_bytes, Some(40_000));
+}
+
+#[test]
+fn with_the_known_processes_read_first_the_reading_before_the_child_went_is_the_baseline() {
+    // Linux's order: the parent's reading of the scan that last listed the child was taken before
+    // the table, so it cannot hold the child; the next reading, after the reap, does.
+    let sim = Sim::new();
+    let src = Frames::new(vec![
+        vec![row(10, 1, 100, 10, (1, 0, 0, 0))],
+        vec![row(10, 1, 100, 10, (1, 0, 0, 0)), row(11, 10, 101, 10, (1, 0, 0, 0))],
+        vec![row(10, 1, 100, 10, (1, 0, 0, 0))],
+    ])
+    .detail(|r, frame| match (r.pid, frame) {
+        (10, 0 | 1) => write_bytes(10_000),
+        (10, _) => write_bytes(21_000),
+        _ => write_bytes(11_000),
+    });
+    let rec = run_pid(10, Some(Duration::from_millis(35)), &params(&src, &sim, &never)).expect("record");
+    assert_eq!(rec.disk_write_bytes, Some(21_000), "not 32 000");
 }
