@@ -10,7 +10,7 @@ use spectra_base::proc::Cmd;
 
 use super::record::{END_EXITED, END_GONE, END_INTERRUPTED, END_TIMEOUT, MODE_COMMAND, MODE_PID, Precision, Record};
 use super::tracker::{RootState, Totals, Tracker};
-use super::{EXIT_POLL, Mark, Row, Source};
+use super::{EXIT_POLL, Mark, Row, Semantics, Source};
 
 /// The longest a running command is waited for in one go, so a signal is acted on within it.
 const SLICE: Duration = Duration::from_millis(20);
@@ -65,8 +65,10 @@ impl std::error::Error for Error {}
 struct Ended {
     reason: &'static str,
     exit: Option<Exit>,
-    /// A signal was passed on to the tree, and which.
-    signalled: Option<i32>,
+    /// The signal that asked to stop, if one did.
+    interrupted: Option<i32>,
+    /// The signal that was passed on to the tree, if one was.
+    forwarded: Option<i32>,
 }
 
 /// Elapsed milliseconds from `from` to `to` on the clock.
@@ -85,16 +87,17 @@ struct Meter {
     pid: i64,
     mark: Option<Mark>,
     ready: bool,
+    sem: Semantics,
     samples: i64,
     failed: i64,
     last_error: Option<String>,
 }
 
 impl Meter {
-    fn new(pid: i64, mark: Option<Mark>) -> Meter {
+    fn new(pid: i64, mark: Option<Mark>, sem: Semantics) -> Meter {
         let placeholder = Row { pid, ..Row::default() };
-        let tree = Tracker::begin(pid, &[placeholder], None).expect("the placeholder row is the root");
-        Meter { tree, pid, mark, ready: false, samples: 0, failed: 0, last_error: None }
+        let tree = Tracker::begin(pid, &[placeholder], None, Semantics::default()).expect("the placeholder row is the root");
+        Meter { tree, pid, mark, ready: false, sem, samples: 0, failed: 0, last_error: None }
     }
 
     fn sample(&mut self, p: &Params<'_>) {
@@ -107,7 +110,7 @@ impl Meter {
             }
         };
         if !self.ready {
-            let Some(tree) = Tracker::begin(self.pid, &rows, self.mark.clone()) else {
+            let Some(tree) = Tracker::begin(self.pid, &rows, self.mark.clone(), self.sem) else {
                 self.failed += 1;
                 self.last_error = Some(format!("pid {} is not in the process table", self.pid));
                 return;
@@ -126,7 +129,7 @@ pub fn run_command(spawner: &dyn Spawner, cmd: &Cmd, mark: Mark, p: &Params<'_>)
     let mut job = spawner
         .spawn(cmd, Some((&mark.key, &mark.value)))
         .map_err(|e| Error::Spawn { not_found: e.source.kind() == std::io::ErrorKind::NotFound, message: e.to_string() })?;
-    let mut meter = Meter::new(job.pid(), Some(mark));
+    let mut meter = Meter::new(job.pid(), Some(mark), p.source.semantics());
     meter.sample(p);
     let ended = wait_for_job(job.as_mut(), &mut meter, cmd, p)?;
     let wall = ended
@@ -143,7 +146,7 @@ pub fn run_command(spawner: &dyn Spawner, cmd: &Cmd, mark: Mark, p: &Params<'_>)
 /// the job is waited for, the second kills the tree. Always returns what was seen.
 fn wait_for_job(job: &mut dyn Job, meter: &mut Meter, cmd: &Cmd, p: &Params<'_>) -> Result<Ended, Error> {
     let mut next = p.clock.now() + p.interval;
-    let (mut handled, mut signalled) = (0, None);
+    let (mut handled, mut interrupted, mut forwarded) = (0, None, None);
     loop {
         let until_sample = Duration::from_millis(u64::try_from(ms_between(p.clock.now(), next).max(1)).unwrap_or(1));
         let slice = SLICE.min(until_sample);
@@ -157,12 +160,13 @@ fn wait_for_job(job: &mut dyn Job, meter: &mut Meter, cmd: &Cmd, p: &Params<'_>)
             exit
         };
         if let Some(exit) = exit.map_err(|e| Error::Wait(format!("wait for {}: {e}", cmd.display())))? {
-            let reason = if signalled.is_some() { END_INTERRUPTED } else { END_EXITED };
-            return Ok(Ended { reason, exit: Some(exit), signalled });
+            let reason = if interrupted.is_some() { END_INTERRUPTED } else { END_EXITED };
+            return Ok(Ended { reason, exit: Some(exit), interrupted, forwarded });
         }
         let irq = (p.interrupt)();
         if irq.count > handled {
-            signalled = pass_on(job, meter, irq, handled, p).or(signalled).or(Some(irq.signal));
+            interrupted = interrupted.or(Some(irq.signal));
+            forwarded = pass_on(job, meter, irq, handled, p).or(forwarded);
             handled = irq.count;
         }
         let now = p.clock.now();
@@ -194,14 +198,15 @@ fn pass_on(job: &mut dyn Job, meter: &Meter, irq: Interrupt, handled: u32, p: &P
 pub fn run_pid(pid: i64, limit: Option<Duration>, p: &Params<'_>) -> Result<Record, Error> {
     let began = p.clock.now();
     let rows = p.source.scan().map_err(Error::Scan)?;
-    let Some(mut tree) = Tracker::begin(pid, &rows, None) else {
+    let sem = p.source.semantics();
+    let Some(mut tree) = Tracker::begin(pid, &rows, None, sem) else {
         return Err(Error::NotFound(pid));
     };
     if rows.iter().any(|r| r.pid == pid && r.zombie) {
         return Err(Error::NotFound(pid));
     }
     tree.observe(&rows, p.source);
-    let mut meter = Meter { tree, pid, mark: None, ready: true, samples: 1, failed: 0, last_error: None };
+    let mut meter = Meter { tree, pid, mark: None, ready: true, sem, samples: 1, failed: 0, last_error: None };
     let mut last_alive = p.clock.now();
     let reason = loop {
         if (p.interrupt)().count > 0 {
@@ -222,7 +227,7 @@ pub fn run_pid(pid: i64, limit: Option<Duration>, p: &Params<'_>) -> Result<Reco
     let end = if reason == END_GONE { last_alive } else { p.clock.now() };
     let wall = ms_between(began, end);
     let name = meter.tree.root().command.clone();
-    Ok(finish(&meter, MODE_PID, &name, wall, &Ended { reason, exit: None, signalled: None }, p))
+    Ok(finish(&meter, MODE_PID, &name, wall, &Ended { reason, exit: None, interrupted: None, forwarded: None }, p))
 }
 
 /// Folds the tree and the kernel's own accounting into the record.
@@ -280,12 +285,16 @@ fn notes(rec: &mut Record, meter: &Meter, ended: &Ended, p: &Params<'_>, unaccou
     if rec.survivors > 0 {
         rec.notes.push(format!("{} process(es) of the tree were still running when measuring stopped", rec.survivors));
     }
-    if let Some(sig) = ended.signalled {
-        rec.notes.push(format!("signal {sig} was passed on to the job's processes, and the job was waited for"));
+    match (ended.forwarded, ended.interrupted) {
+        (Some(sig), _) => rec.notes.push(format!("signal {sig} was passed on to the job's processes, and the job was waited for")),
+        (None, Some(sig)) => {
+            rec.notes.push(format!("signal {sig} arrived and was not passed on: the terminal delivers it to the job itself"))
+        }
+        (None, None) => {}
     }
     if unaccounted {
         rec.notes.push(
-            "cpu: some processes of the tree exited without their parent's reaped-children time covering them (a double fork, or a parent that ignores SIGCHLD); their time may be missing from the reaped totals"
+            "cpu: some processes of the tree exited without their parent's reaped-children time covering them (a double fork, or a parent that ignores SIGCHLD); their time is added from samples, as a lower bound"
                 .into(),
         );
     }
@@ -325,7 +334,7 @@ fn fill_memory(rec: &mut Record, tree: &Tracker, usage: Option<Usage>, totals: &
 
 /// Whether some process of the tree was not covered by its parent's reaped-children time.
 fn fill_cpu(rec: &mut Record, tree: &Tracker, usage: Option<Usage>, read: bool) -> bool {
-    let (sampled, unaccounted) = tree.cpu_ms(usage.is_none());
+    let (sampled, unreaped) = tree.cpu_ms(usage.is_none());
     if usage.is_none() && !read {
         for f in ["cpu_user_ms", "cpu_system_ms"] {
             rec.unavailable.insert(f.into(), "the process table gave no CPU time".into());
@@ -345,7 +354,7 @@ fn fill_cpu(rec: &mut Record, tree: &Tracker, usage: Option<Usage>, read: bool) 
     if usage.is_some() && sampled != [0, 0] {
         rec.notes.push("cpu: the job's tree is the kernel's reaped total (wait4); processes that left it are added from samples".into());
     }
-    unaccounted > 0
+    unreaped
 }
 
 fn fill_disk(rec: &mut Record, totals: &Totals, samples: i64) {

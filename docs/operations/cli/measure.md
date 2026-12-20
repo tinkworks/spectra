@@ -40,10 +40,14 @@ cannot be read while a command runs does not stop the job: the record has
 With a command, SIGINT, SIGTERM and SIGHUP are passed on to every process of
 its tree, and the command is waited for until it exits, so the record is always
 written (the CI cancelling a job with SIGTERM gets a record and no orphan). A
-second signal kills the tree with SIGKILL. On a terminal, Ctrl-C already reaches
-the command, so a SIGINT is not repeated to it; without one (a script, CI) it is
-passed on. The record's `end` is `interrupted` and a note says which signal was
-passed on. With `--pid`, a signal only stops the measurement: the followed
+second signal kills the tree with SIGKILL. A signal the caller ignores stays
+ignored (`nohup spectra measure -- job &` keeps the job alive at hangup, as it
+would without `measure`; a job started with `&` ignores SIGINT likewise). When
+`measure` is in the foreground process group of its controlling terminal
+(whatever stdin is redirected to), Ctrl-C already reaches the command, so a
+SIGINT is not repeated to it; otherwise (a script, CI, a background job) it is
+passed on. The record's `end` is `interrupted`, and a note says which signal was
+passed on, or that it arrived and was not. With `--pid`, a signal only stops the measurement: the followed
 process is not this run's to signal.
 
 ## The record
@@ -88,15 +92,49 @@ note says when the samples suggest that happened.
 | `peak_rss_kib` | `sampled`; a lower bound, and never below the largest single process | `sampled` |
 | `disk_write_bytes` | `sampled` | `sampled` |
 
-Sampled means a lower bound: a process that starts and exits between two
-samples is not seen, and what it wrote since the last sample that saw it is
-lost. Disk written is the weakest field for that reason, and it is not read at
-all for a process whose `/proc/<pid>/io` is not readable (another user's, or
-under `ptrace_scope` restrictions); the count of those processes is in `notes`.
-On Linux the kernel adds a reaped child's I/O to its parent's counter, so a
-parent's reading already holds the children it reaped: those are subtracted
-from it before the children's own readings are added, as CPU is. Raise
+Sampled means "at least": a process that starts and exits between two samples
+is not seen, and what it wrote since the last sample that saw it is lost. Disk
+written is the weakest field for that reason, and it is not read at all for a
+process whose `/proc/<pid>/io` is not readable (another user's, or under
+`ptrace_scope` restrictions); the count of those processes is in `notes`. Raise
 accuracy with a smaller `--interval`.
+
+### What each counter holds
+
+The rules for CPU and disk follow from this table and from nothing else:
+
+| Counter | Linux | macOS |
+| --- | --- | --- |
+| CPU of the process (`utime`/`stime`; `ri_user_time`/`ri_system_time`) | its own, all threads | its own |
+| CPU of its children (`cutime`/`cstime`) | children it has *waited for*, each with its reaped descendants, added at the moment of the wait; a zombie child, or a child of a parent that ignores SIGCHLD (the kernel reaps it and adds nothing), is not in it | not read |
+| Disk written (`write_bytes`; `ri_diskio_byteswritten`) | its own **plus** the same counter of every child it has waited for, one merged number, added at the moment of the wait | its own only |
+
+What follows:
+
+- **Disk, macOS:** readings are own, so the tree's total is their sum; nothing is
+  taken out. A parent that wrote 60 MB and then a child that wrote 40 MB is
+  100 MB.
+- **Disk, Linux:** a parent's reading taken *after* a child was gone holds that
+  child when the parent reaped it, and one taken *before* does not. A gone child
+  is taken out of its parent's reading (and added back as its own reading)
+  only from a reading taken after it was gone, and by no more than that reading
+  grew since before it went. So a parent that did not reap it keeps all of its
+  own, and a reading from before the reap is not reduced: 10 000 own plus a
+  child's 11 000 is 21 000 either way. The figure is a lower bound.
+- **CPU, Linux, command:** `wait4` gives the total of what the tree reaped. A
+  parent whose `cutime`/`cstime`, read after a child was gone, is *below* what
+  that child was seen to use did not reap it: the child's CPU is added from
+  its samples (at least), the field becomes `sampled`, and a note says so. A
+  parent read only before the child went is never judged. No note is made when
+  the total is complete.
+- **CPU, macOS:** children's times are not read, so no such note is derived;
+  the note that every macOS record carries says what cannot be seen.
+
+These rules are checked by a small model (`jobmeter/model.rs`): random process
+trees with a known true total, run through the tracker with each OS's counter
+semantics. The result is never above the truth; it is the truth when every
+parent reaps (and carries no note); and when a parent does not reap, it is the
+truth or carries the note, unless no scan could have told.
 
 ## Which processes are in the tree
 
@@ -134,8 +172,9 @@ x86-64 release build, measuring `sleep 5` costs the measuring process:
 
 Its resident set is about 8 MiB. The measured job is not slowed by sampling
 (the reads are of `/proc`, not of the job), only by the CPU the sampler takes
-on a machine with no spare core. The exit poll (`wait4` with `WNOHANG` every
-2 ms) is negligible.
+on a machine with no spare core. Waiting for the exit costs nothing: a thread
+blocks in `waitid` and the main thread wakes at most every 20 ms to look for a
+signal or a sample that is due.
 
 ## Checked against `/usr/bin/time -v`
 

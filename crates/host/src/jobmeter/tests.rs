@@ -44,11 +44,19 @@ struct Frames {
     detail: DetailFn,
     marked: HashMap<i64, bool>,
     can_mark: bool,
+    sem: super::Semantics,
 }
 
 impl Frames {
     fn new(frames: Vec<Vec<Row>>) -> Frames {
-        Frames { frames, n: Mutex::new(0), detail: Box::new(|_, _| Detail::default()), marked: HashMap::new(), can_mark: true }
+        Frames {
+            frames,
+            n: Mutex::new(0),
+            detail: Box::new(|_, _| Detail::default()),
+            marked: HashMap::new(),
+            can_mark: true,
+            sem: super::Semantics { cpu_includes_reaped_children: true, io_includes_reaped_children: true },
+        }
     }
 
     fn detail(mut self, f: impl Fn(&Row, usize) -> Detail + Send + Sync + 'static) -> Frames {
@@ -68,6 +76,10 @@ impl Source for Frames {
     fn detail(&self, row: &Row) -> Detail {
         let n = *self.n.lock().expect("lock");
         (self.detail)(row, n.saturating_sub(1))
+    }
+
+    fn semantics(&self) -> super::Semantics {
+        self.sem
     }
 
     fn marked(&self, pid: i64, _mark: &Mark) -> Option<bool> {
@@ -386,6 +398,8 @@ fn a_sigint_is_not_repeated_to_a_job_a_terminal_already_reached() {
     let rec = run_command(&j, &cmd(), mark(), &p).expect("record");
     assert!(sent.lock().expect("lock").is_empty());
     assert_eq!(rec.end, END_INTERRUPTED, "still recorded as interrupted");
+    assert!(rec.notes.iter().any(|n| n.contains("not passed on")), "{:?}", rec.notes);
+    assert!(!rec.notes.iter().any(|n| n.contains("was passed on")), "{:?}", rec.notes);
 }
 
 #[test]
@@ -452,7 +466,7 @@ fn disk_the_parent_reaped_is_not_counted_twice() {
 }
 
 #[test]
-fn disk_of_a_child_the_parent_has_not_yet_reaped_is_still_counted() {
+fn disk_of_a_child_the_parent_did_not_absorb_is_still_counted() {
     let sim = Sim::new();
     let src = Frames::new(vec![
         vec![row(10, 1, 100, 10, (1, 0, 0, 0)), row(11, 10, 101, 10, (1, 0, 0, 0))],
@@ -460,7 +474,7 @@ fn disk_of_a_child_the_parent_has_not_yet_reaped_is_still_counted() {
     ])
     .detail(|r, _| write_bytes(if r.pid == 10 { 10_000 } else { 11_000 }));
     let rec = run_pid(10, Some(Duration::from_millis(25)), &params(&src, &sim, &never)).expect("record");
-    assert!(rec.disk_write_bytes.is_some_and(|b| b >= 11_000), "{rec:?}");
+    assert_eq!(rec.disk_write_bytes, Some(21_000), "the parent's reading did not grow, so it holds nothing of the child");
 }
 
 #[test]

@@ -81,6 +81,15 @@ pub struct Mark {
     pub value: String,
 }
 
+/// What a source's counters hold, which decides what may be subtracted (see `tracker`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Semantics {
+    /// A process's `child_*` CPU holds the time of the children it has waited for.
+    pub cpu_includes_reaped_children: bool,
+    /// A process's disk reading holds that of the children it has waited for.
+    pub io_includes_reaped_children: bool,
+}
+
 /// A process table, per OS.
 pub trait Source: Send + Sync {
     /// Every process now; an error is a scan that failed (counted, not fatal).
@@ -93,11 +102,18 @@ pub trait Source: Send + Sync {
     /// the tree is found by parentage alone.
     fn marked(&self, pid: i64, mark: &Mark) -> Option<bool>;
 
+    /// What its counters hold.
+    fn semantics(&self) -> Semantics {
+        Semantics::default()
+    }
+
     /// What this OS cannot see, for a note on every record.
     fn caveats(&self) -> Vec<String> {
         Vec::new()
     }
 }
 
+#[cfg(test)]
+mod model;
 #[cfg(test)]
 mod tests;

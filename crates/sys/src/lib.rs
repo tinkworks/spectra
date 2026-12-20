@@ -74,6 +74,12 @@ pub fn catch_terminating() {
             // SAFETY: an all-zero sigaction is valid; the handler only stores to atomics, which is
             // async-signal-safe; the pointers are valid for the calls.
             unsafe {
+                // A signal the caller ignores (`nohup`, a job started with `&`) stays ignored, and
+                // so does the job we start, which inherits it.
+                let mut old: libc::sigaction = std::mem::zeroed();
+                if libc::sigaction(sig, std::ptr::null(), &mut old) == 0 && is_ignored(old.sa_sigaction) {
+                    continue;
+                }
                 let mut act: libc::sigaction = std::mem::zeroed();
                 act.sa_sigaction = on_terminating as extern "C" fn(libc::c_int) as libc::sighandler_t;
                 libc::sigemptyset(&mut act.sa_mask);
@@ -81,6 +87,35 @@ pub fn catch_terminating() {
             }
         }
     });
+}
+
+/// Whether a `sa_sigaction` value is `SIG_IGN`.
+#[cfg(unix)]
+fn is_ignored(handler: libc::sighandler_t) -> bool {
+    handler == libc::SIG_IGN
+}
+
+/// Whether this process is in the foreground process group of its controlling terminal, so that
+/// the terminal's Ctrl-C reaches it and every process in its group. False when there is no
+/// controlling terminal (a daemon, CI) or this is a background job.
+#[cfg(unix)]
+pub fn in_terminal_foreground() -> bool {
+    // SAFETY: open with a constant NUL-terminated path; a failure is a negative fd.
+    let fd = unsafe { libc::open(c"/dev/tty".as_ptr(), libc::O_RDONLY | libc::O_NOCTTY | libc::O_CLOEXEC) };
+    if fd < 0 {
+        return false;
+    }
+    // SAFETY: `fd` is the open descriptor from above; tcgetpgrp and getpgrp have no other preconditions.
+    let foreground = unsafe { libc::tcgetpgrp(fd) == libc::getpgrp() };
+    // SAFETY: `fd` is open and owned here.
+    unsafe { libc::close(fd) };
+    foreground
+}
+
+/// Not a Unix host: no terminal group to ask.
+#[cfg(not(unix))]
+pub fn in_terminal_foreground() -> bool {
+    false
 }
 
 /// How many signals [`catch_terminating`] caught, and the number of the latest (0 when none).
@@ -245,6 +280,12 @@ mod tests {
         assert_eq!(super::mach_ticks_to_ns(42, 1, 1), 42);
         assert_eq!(super::mach_ticks_to_ns(42, 125, 0), 42, "a zero denominator leaves the ticks alone");
         assert_eq!(super::mach_ticks_to_ns(u64::MAX, 125, 3), u64::MAX, "saturates");
+    }
+
+    #[test]
+    fn an_ignored_signal_is_recognised() {
+        assert!(super::is_ignored(libc::SIG_IGN));
+        assert!(!super::is_ignored(libc::SIG_DFL));
     }
 
     #[test]

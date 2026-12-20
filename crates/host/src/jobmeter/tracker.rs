@@ -4,10 +4,30 @@
 //! job's environment mark. It stays a member after it exits or is reparented, so a child that
 //! exits before its parent keeps its CPU and disk in the totals, and a grandchild that outlives
 //! the job (or leaves its session) is still followed.
+//!
+//! What each counter holds, and when (the rules below are derived from this, nothing else):
+//!
+//! - Linux `/proc/<pid>/stat` `utime`/`stime`: the process's own CPU time, all its threads.
+//!   `cutime`/`cstime`: the CPU time of children the process has *waited for*, each child's own time
+//!   plus its reaped descendants', added at the moment of the wait. A child that is only a zombie,
+//!   or whose parent ignores SIGCHLD (the kernel reaps it for the parent and adds nothing), is not in
+//!   them.
+//! - Linux `/proc/<pid>/io` `write_bytes`: the process's own writes *plus* the same counter of every
+//!   child it has waited for, merged in one number, added at the moment of the wait.
+//! - macOS `proc_pid_rusage` `ri_user_time`/`ri_system_time` and `ri_diskio_byteswritten`: the
+//!   process's own only. A reaped child's is not added to its parent's reading.
+//!
+//! So a Linux parent's reading taken *after* a child was gone holds that child (when the parent
+//! reaped it), and one taken *before* does not. The rules: a child is taken out of a parent's reading
+//! only from a reading taken after the child was gone, and for disk never by more than the reading
+//! grew since before it went; on macOS nothing is taken out. A child whose parent's reaped-children
+//! CPU, read after the child was gone, is below what the child was seen to use was not reaped by it.
+//! Every figure is then a lower bound, and the tests (`tests::model`) check that against trees with a
+//! known total.
 
 use std::collections::{HashMap, HashSet};
 
-use super::{Cpu, Detail, Mark, Row, Source};
+use super::{Cpu, Detail, Mark, Row, Semantics, Source};
 
 /// A process in the tree, with the most each reading has been.
 #[derive(Debug)]
@@ -30,6 +50,12 @@ pub(super) struct Member {
     cpu_read: bool,
     write_bytes: Option<u64>,
     write_error: Option<String>,
+    /// The scan that last read this process.
+    read_scan: u32,
+    /// The first scan that did not list it.
+    gone_scan: Option<u32>,
+    /// Its tracked parent's disk reading from before the scan that found it gone.
+    parent_w_before: Option<u64>,
 }
 
 impl Member {
@@ -48,10 +74,14 @@ impl Member {
             cpu_read: false,
             write_bytes: None,
             write_error: None,
+            read_scan: 0,
+            gone_scan: None,
+            parent_w_before: None,
         }
     }
 
-    fn take(&mut self, row: &Row, d: Detail) {
+    fn take(&mut self, row: &Row, d: Detail, scan: u32) {
+        self.read_scan = scan;
         self.last_ppid = row.ppid;
         self.rss_kib = if row.zombie { 0 } else { row.rss_kib };
         self.peak_rss_kib = self.peak_rss_kib.max(d.peak_rss_kib.unwrap_or(0)).max(self.rss_kib);
@@ -105,6 +135,8 @@ pub(super) struct Tracker {
     pub peak_sum_kib: i64,
     pub peak_processes: i64,
     pub root_state: RootState,
+    sem: Semantics,
+    scan: u32,
 }
 
 /// What the last scan said about the job's own process.
@@ -118,7 +150,7 @@ pub(super) enum RootState {
 
 impl Tracker {
     /// A tree rooted at `pid`, which `rows` must hold.
-    pub fn begin(pid: i64, rows: &[Row], mark: Option<Mark>) -> Option<Tracker> {
+    pub fn begin(pid: i64, rows: &[Row], mark: Option<Mark>, sem: Semantics) -> Option<Tracker> {
         let row = rows.iter().find(|r| r.pid == pid)?;
         let mut t = Tracker {
             members: vec![Member::new(row, None)],
@@ -129,6 +161,8 @@ impl Tracker {
             peak_sum_kib: 0,
             peak_processes: 0,
             root_state: RootState::Alive,
+            sem,
+            scan: 0,
         };
         t.members[0].last_ppid = row.ppid;
         Some(t)
@@ -148,6 +182,7 @@ impl Tracker {
 
     /// Folds one scan in: who is alive, who joined, what each has read.
     pub fn observe(&mut self, rows: &[Row], source: &dyn Source) {
+        self.scan += 1;
         let by_pid: HashMap<i64, &Row> = rows.iter().map(|r| (r.pid, r)).collect();
         self.refresh_liveness(&by_pid);
         self.grow(rows, source);
@@ -156,7 +191,7 @@ impl Tracker {
         for m in &mut self.members {
             let Some(row) = by_pid.get(&m.pid).filter(|r| r.start == m.start) else { continue };
             let detail = if row.zombie { Detail::default() } else { source.detail(row) };
-            m.take(row, detail);
+            m.take(row, detail, self.scan);
             if m.alive {
                 sum += m.rss_kib;
                 alive += 1;
@@ -173,10 +208,20 @@ impl Tracker {
     }
 
     fn refresh_liveness(&mut self, by_pid: &HashMap<i64, &Row>) {
-        for m in &mut self.members {
+        let mut newly_gone = Vec::new();
+        for (i, m) in self.members.iter_mut().enumerate() {
             let row = by_pid.get(&m.pid).filter(|r| r.start == m.start);
             m.gone = row.is_none();
             m.alive = row.is_some_and(|r| !r.zombie);
+            if m.gone && m.gone_scan.is_none() {
+                m.gone_scan = Some(self.scan);
+                newly_gone.push(i);
+            }
+        }
+        // The parent's reading as it stood before this scan: the baseline for what it absorbed.
+        for i in newly_gone {
+            let before = self.members[i].parent.and_then(|p| self.members[p].write_bytes);
+            self.members[i].parent_w_before = before;
         }
     }
 
@@ -251,22 +296,26 @@ impl Tracker {
         t
     }
 
-    /// Bytes written by the whole tree. The kernel adds a reaped child's I/O to its parent's
-    /// `/proc/<pid>/io`, so a parent's reading already holds the children it reaped: those are
-    /// subtracted from it before the children's own readings are added back, as CPU is.
+    /// Bytes written by the whole tree, at least. On Linux a parent's reading holds the children it
+    /// has reaped, so a child that is gone is taken out of it, and added back as its own reading,
+    /// but only when the parent was read after the child was gone, and by no more than the reading
+    /// grew since before it went: a parent that did not reap it (SIGCHLD ignored) keeps all of its
+    /// own. On macOS a reading is the process's own and nothing is taken out.
     fn disk_bytes(&self) -> u64 {
         let n = self.members.len();
         let mut children = vec![0u64; n];
-        let mut gone_children = vec![0u64; n];
+        let mut absorbed: Vec<Vec<(u64, u64)>> = vec![Vec::new(); n];
         let mut out = 0u64;
         for i in (0..n).rev() {
             let m = &self.members[i];
-            let total = m.write_bytes.unwrap_or(0).saturating_sub(gone_children[i]) + children[i];
+            let reading = m.write_bytes.unwrap_or(0);
+            let total = reading.saturating_sub(self.absorbed_by(i, reading, &absorbed[i])) + children[i];
             match self.attached_to(i) {
                 Some(p) => {
                     children[p] += total;
-                    if m.gone {
-                        gone_children[p] += total;
+                    if let (true, Some(before)) = (m.gone && m.gone_scan.is_some_and(|g| g <= self.members[p].read_scan), m.parent_w_before)
+                    {
+                        absorbed[p].push((total, before));
                     }
                 }
                 None => out += total,
@@ -275,20 +324,33 @@ impl Tracker {
         out
     }
 
+    /// What a parent's reading `w` can hold of its gone children `kids` (their totals, and the
+    /// parent's reading from before each went).
+    fn absorbed_by(&self, _parent: usize, w: u64, kids: &[(u64, u64)]) -> u64 {
+        if !self.sem.io_includes_reaped_children || kids.is_empty() {
+            return 0;
+        }
+        let lowest_before = kids.iter().map(|k| k.1).min().unwrap_or(w);
+        let total: u64 = kids.iter().map(|k| k.0).sum();
+        total.min(w.saturating_sub(lowest_before)).min(w)
+    }
+
     /// Alive members, the root first when it is one: the processes a signal for the job goes to.
     pub fn alive_pids(&self) -> Vec<i64> {
         self.members.iter().filter(|m| m.alive).map(|m| m.pid).collect()
     }
 
     /// CPU time of the members that the root's own `wait4` cannot have counted: those no longer
-    /// attached to a tracked parent, with everything beneath them. In follow mode (no `wait4`)
-    /// pass `include_root`.
-    pub fn cpu_ms(&self, include_root: bool) -> ([u64; 2], usize) {
+    /// attached to a tracked parent, with everything beneath them, and what a parent that did not
+    /// reap its children cost (at least). In follow mode (no `wait4`) pass `include_root`. The flag
+    /// says some parent was found not to have reaped a child.
+    pub fn cpu_ms(&self, include_root: bool) -> ([u64; 2], bool) {
         let n = self.members.len();
         let mut child_sum = vec![[0u64; 2]; n];
         let mut reaped_incl = vec![[0u64; 2]; n];
+        let mut gone_after_read = vec![[0u64; 2]; n];
         let mut out = [0u64; 2];
-        let mut unaccounted = 0;
+        let mut unreaped = false;
         // A child joins after its parent, so walking backwards finishes every child first.
         for i in (0..n).rev() {
             let m = &self.members[i];
@@ -296,18 +358,28 @@ impl Tracker {
             let reaped_children = [m.cpu.child_user_ms, m.cpu.child_system_ms];
             // What its reaped children used and the scans did not see them use.
             let unseen = [0, 1].map(|k| reaped_children[k].saturating_sub(reaped_incl[i][k]));
-            // Children that exited and used CPU, with their parent's reaped time short of it: the
-            // parent did not reap them (a double fork, or SIGCHLD ignored).
-            if (0..2).any(|k| reaped_incl[i][k] > reaped_children[k]) {
-                unaccounted += 1;
-            }
             let total = [0, 1].map(|k| own[k] + unseen[k] + child_sum[i][k]);
+            // Read after those children were gone and still short of what they were seen to use:
+            // it did not reap them, so `wait4` does not have them either.
+            let missing = [0, 1].map(|k| gone_after_read[i][k].saturating_sub(reaped_children[k]));
+            if self.sem.cpu_includes_reaped_children && missing != [0, 0] {
+                unreaped = true;
+                if !include_root {
+                    for k in 0..2 {
+                        out[k] += missing[k];
+                    }
+                }
+            }
             match self.attached_to(i) {
                 Some(p) => {
+                    let after_read = m.gone_scan.is_some_and(|g| g <= self.members[p].read_scan);
                     for k in 0..2 {
                         child_sum[p][k] += total[k];
                         if m.gone {
                             reaped_incl[p][k] += m.inclusive()[k];
+                            if after_read {
+                                gone_after_read[p][k] += m.inclusive()[k];
+                            }
                         }
                     }
                 }
@@ -319,7 +391,7 @@ impl Tracker {
                 }
             }
         }
-        (out, unaccounted)
+        (out, unreaped)
     }
 
     /// The tracked parent of member `i`, while that parent is still the one that reaps it.

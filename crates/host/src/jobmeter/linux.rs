@@ -4,7 +4,7 @@ use std::path::Path;
 
 use spectra_base::fs::Fs;
 
-use super::{Cpu, Detail, Mark, Row, Source};
+use super::{Cpu, Detail, Mark, Row, Semantics, Source};
 use crate::process::LINUX_CLK_TCK;
 
 /// `/proc` as a [`Source`].
@@ -39,6 +39,10 @@ impl Source for LinuxSource<'_> {
             Err(e) => Err(format!("/proc/{pid}/io: {e}")),
         });
         Detail { cpu: None, peak_rss_kib, write_bytes }
+    }
+
+    fn semantics(&self) -> Semantics {
+        Semantics { cpu_includes_reaped_children: true, io_includes_reaped_children: true }
     }
 
     fn marked(&self, pid: i64, mark: &Mark) -> Option<bool> {

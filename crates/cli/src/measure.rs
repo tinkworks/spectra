@@ -2,7 +2,6 @@
 //! its peak memory, CPU time, disk written and wall time, summed over the whole process tree.
 //! The sampling and the tree logic are in [`spectra_host::jobmeter`]; this is the command layer.
 
-use std::io::IsTerminal;
 use std::time::Duration;
 
 use spectra_base::gojson::{Encoder, GoDuration};
@@ -112,7 +111,7 @@ pub fn run(cli: &mut Cli<'_>, args: &[String]) -> i32 {
         let (count, signal) = ctx.interrupt.signals();
         Interrupt { count, signal }
     };
-    let rec = match collect(ctx, &opts, &interrupt, !std::io::stdin().is_terminal()) {
+    let rec = match collect(ctx, &opts, &interrupt, !spectra_sys::in_terminal_foreground()) {
         Ok(r) => r,
         Err(Error::Spawn { message, not_found }) => {
             let _ = writeln!(cli.stderr, "measure: {message}");
