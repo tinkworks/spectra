@@ -1,0 +1,66 @@
+# Rules about this repository's own files, checked as text (nothing compiles) by
+# https://github.com/kaeawc/repo-rules in CI's `security` job. Run it locally with
+# `repo-rules check`; see docs/development/testing.md.
+
+[[agree]]
+id = "msrv"
+why = "rust-version follows the pinned toolchain"
+at = [
+    { file = "rust-toolchain.toml", pattern = '^channel = "(\d+\.\d+)' },
+    { file = "Cargo.toml", pattern = '^rust-version = "(.+)"' },
+]
+
+[[agree]]
+id = "internal-pins"
+why = "pin it to the workspace version"
+at = [
+    { file = "Cargo.toml", pattern = '^version = "(.+)"' },
+    { file = "Cargo.toml", pattern = '^\S+ = \{ .*path = "crates/.*version = "=?([^"]+)"' },
+]
+
+[[forbid]]
+id = "default-features"
+why = "AGENTS.md: a new dependency sets `default-features = false` and names only the features it uses"
+files = ["Cargo.toml"]
+pattern = '^[\w-]+ = ("[\^=~]?\d|\{ (version|git) = )'
+unless = '^(resolver|version|edition|rust-version) = |default-features = false'
+
+[[agree]]
+id = "rune-rev"
+why = "Rune and the `[patch.crates-io]` entries use one revision"
+at = [
+    { file = "desktop/Cargo.toml", pattern = '^rune = .*rev = "([0-9a-f]+)"' },
+    { file = "desktop/Cargo.toml", pattern = 'anomalyco/rune", rev = "([0-9a-f]+)"' },
+]
+
+[[agree]]
+id = "tear-rev"
+why = "AGENTS.md: tear-pbt and tear-host come from the same revision"
+at = [
+    { file = "Cargo.toml", pattern = '^tear-host = .*rev = "([0-9a-f]+)"' },
+    { file = "Cargo.toml", pattern = '^tear-pbt = .*rev = "([0-9a-f]+)"' },
+]
+
+[[agree]]
+id = "kani"
+why = "the docs and the script name the version CI runs"
+at = [
+    { file = ".github/workflows/kani.yml", pattern = '^  KANI_VERSION: (\S+)' },
+    { file = "scripts/kani.sh", pattern = 'kani-verifier --version (\d\S+)' },
+    { file = "docs/development/testing.md", pattern = 'kani-verifier --version (\S+)' },
+]
+
+[[agree]]
+id = "fuzz-toolchain"
+why = "the docs and the script name the nightly CI fuzzes with"
+at = [
+    { file = ".github/workflows/fuzz.yml", pattern = '^  FUZZ_TOOLCHAIN: (\S+)' },
+    { file = "scripts/fuzz.sh", pattern = 'FUZZ_TOOLCHAIN=(nightly-\S+)' },
+    { file = "docs/development/testing.md", pattern = 'FUZZ_TOOLCHAIN=(nightly-\S+)' },
+]
+
+[[forbid]]
+id = "pinned-actions"
+why = "pin actions to a full commit SHA"
+files = [".github/workflows/*.yml"]
+pattern = 'uses: [^@]+@(?:[^0-9a-f]|[0-9a-f]{1,39}(?:[^0-9a-f]|$))'

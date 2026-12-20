@@ -368,7 +368,7 @@ it goes in prose with its issue in [the Rust port design](../design/rust-port.md
 | `mcp-stdio-linux` | `spectra-mcp` over stdio on amd64 and arm64 (with mcpcheck's error-severity schema rules on the live `tools/list`, in `stdio_e2e`) and the agent CLI contract |
 | `complexity` | clippy's `cognitive_complexity` only (threshold 15 in `clippy.toml`) |
 | `static-analysis` | `cargo clippy --all-targets --all-features -D warnings` |
-| `check-licenses` / `security` | `cargo deny check licenses` / `cargo deny check advisories bans sources` |
+| `check-licenses` / `security` | `cargo deny check licenses` / `cargo deny check advisories bans sources`; `security` also runs `scripts/check-rules.sh` ([Written rules](#written-rules-and-cargolock-changes)) |
 | `codeql-analysis` | CodeQL for Rust and the workflows |
 | `core-boundary` | `scripts/check_no_remote_rust.sh` |
 | `docs` | mkdocs nav, lychee and `mkdocs build --strict` |
@@ -390,6 +390,24 @@ CI steps that only fetch from the network (`docker pull`, package installs) run 
 `scripts/retry.sh`, which retries up to 3 attempts with 5s/15s backoff so a transient mirror
 error does not fail a required check. Scan, test, and lint steps are never wrapped, so a real
 failure still fails the job immediately.
+
+### Written rules and Cargo.lock changes
+
+`scripts/check-rules.sh` (a step of the `security` job, nothing compiles) runs two released
+binaries pinned by version and SHA-256 in the script:
+
+- [repo-rules](https://github.com/kaeawc/repo-rules) checks `repo-rules.toml`: facts that must
+  agree across files (MSRV, the workspace version, Rune and tear revisions, the Kani and fuzz
+  toolchain versions) and lines that must not appear (a dependency without
+  `default-features = false`, an action not pinned to a full commit SHA). Add a rule when
+  AGENTS.md or a doc states one; every rule must hold today.
+- [lock-rules](https://github.com/kaeawc/lock-rules) shows what a pull request did to
+  `Cargo.lock` and `desktop/Cargo.lock`, and fails when a checksum changed under the same
+  version, or when `desktop/Cargo.lock` is out of step with `Cargo.lock` about this repository's
+  own crates. A new duplicate or source only warns: `cargo deny` judges those.
+
+Locally (Linux x86_64): `scripts/check-rules.sh origin/main`. To bump a tool, change its version
+and the SHA-256 from its release's `.sha256` asset in the script.
 
 ### Required checks on main
 
