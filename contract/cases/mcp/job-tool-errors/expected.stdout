@@ -10,9 +10,9 @@
 {"jsonrpc":"2.0","id":9,"result":{"content":[{"type":"text","text":"job_id is required"}],"isError":true}}
 {"jsonrpc":"2.0","id":10,"result":{"content":[{"type":"text","text":"unknown job_id (jobs are visible only to the session that started them, and expire after their ttl)"}],"isError":true}}
 {"jsonrpc":"2.0","id":11,"result":{"content":[{"type":"text","text":"unknown job_id (jobs are visible only to the session that started them, and expire after their ttl)"}],"isError":true}}
-{"jsonrpc":"2.0","id":12,"result":{"content":[{"type":"text","text":"job_start: tool must be one of diagnose, idle, jvm, load, orphans, process, snapshot, spawns, triage, got \"nope\""}],"isError":true}}
-{"jsonrpc":"2.0","id":13,"result":{"content":[{"type":"text","text":"job_start: tool must be one of diagnose, idle, jvm, load, orphans, process, snapshot, spawns, triage, got \"\""}],"isError":true}}
-{"jsonrpc":"2.0","id":14,"result":{"content":[{"type":"text","text":"job_start: tool must be one of diagnose, idle, jvm, load, orphans, process, snapshot, spawns, triage, got \"\u003ca\u0026b\u003e\\u2028é\\x01\""}],"isError":true}}
+{"jsonrpc":"2.0","id":12,"result":{"content":[{"type":"text","text":"job_start: tool must be one of diagnose, idle, jvm, load, measure, orphans, process, snapshot, spawns, triage, got \"nope\""}],"isError":true}}
+{"jsonrpc":"2.0","id":13,"result":{"content":[{"type":"text","text":"job_start: tool must be one of diagnose, idle, jvm, load, measure, orphans, process, snapshot, spawns, triage, got \"\""}],"isError":true}}
+{"jsonrpc":"2.0","id":14,"result":{"content":[{"type":"text","text":"job_start: tool must be one of diagnose, idle, jvm, load, measure, orphans, process, snapshot, spawns, triage, got \"\u003ca\u0026b\u003e\\u2028é\\x01\""}],"isError":true}}
 {"jsonrpc":"2.0","id":15,"result":{"content":[{"type":"text","text":"job_start: arguments must be an object"}],"isError":true}}
 {"jsonrpc":"2.0","id":16,"result":{"content":[{"type":"text","text":"job_start: arguments must be an object"}],"isError":true}}
 {"jsonrpc":"2.0","id":17,"result":{"content":[{"type":"text","text":"invalid params: json: cannot unmarshal number into Go struct field .tool of type string"}],"isError":true}}

@@ -261,6 +261,9 @@ pub struct Ctx {
     /// The Apple Silicon SoC energy sampler (IOReport) for `spectra power --joules`; recorded
     /// cases replay a [`spectra_host::sysinfo::ioreport::FixedSoc`].
     pub soc: Arc<dyn SocSource>,
+    /// Starts the job `spectra measure` runs and reaps it with its resource usage; tests replay a
+    /// [`spectra_base::job::FakeJob`].
+    pub spawner: Arc<dyn spectra_base::job::Spawner>,
     /// Standard input.
     pub stdin: Arc<dyn Stdin>,
     /// Who is running (Go's `os.Getuid`); recorded cases replay a
@@ -329,6 +332,7 @@ impl Ctx {
             sleeper: Arc::new(InterruptibleSleeper { inner: Arc::new(SystemSleeper), interrupt }),
             snapshot_host: Arc::new(spectra_store::snapshot::host::LiveHost),
             soc: Arc::new(HostSoc),
+            spawner: Arc::new(spectra_base::job::OsSpawner),
             stdin: Arc::new(HostStdin),
             system: Arc::new(HostSystem),
             tz: spectra_host::localtz::local(&SystemEnv, &OsFs),

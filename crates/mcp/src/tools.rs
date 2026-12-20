@@ -8,7 +8,7 @@
 //!
 //! | Module | Tools |
 //! | --- | --- |
-//! | [`report`] | `load`, `orphans`, `lineage`, `devices`, `owner`, `spawns`, `idle` |
+//! | [`report`] | `load`, `orphans`, `lineage`, `devices`, `owner`, `spawns`, `idle`, `measure` |
 //! | [`host`] | `power`, `memory`, `system`, `storage`, `cache`, `core`, `toolchain`, `playbook` |
 //! | [`state`] | `services`, `logs`, `updates`, `timemachine`, `network` |
 //! | [`apps`] | `process`, `inspect_app`, `snapshot`, `triage` |
@@ -175,6 +175,7 @@ pub fn deadline(tool: &str, raw: Option<&RawValue>) -> Option<Duration> {
         "load" => Some(Duration::from_secs(60)),
         "orphans" | "lineage" | "devices" | "owner" => Some(Duration::from_secs(30)),
         "spawns" => Some(report::spawns_deadline(raw)),
+        "measure" => Some(report::measure_deadline(raw)),
         "jvm" => jvm::deadline(raw),
         _ => Some(DEFAULT_DEADLINE),
     }

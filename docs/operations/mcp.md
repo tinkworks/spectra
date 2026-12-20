@@ -44,7 +44,7 @@ today; they are ordinary tools:
 | `job_cancel` | `job_id` | The job record, now `cancelled` |
 | `job_list` | none | `{"jobs": [...]}`: this session's jobs, oldest first |
 
-`job_start` wraps only slow tools: `spawns`, `idle`, `load`, `orphans`,
+`job_start` wraps only slow tools: `spawns`, `idle`, `load`, `measure`, `orphans`,
 `triage`, `diagnose`, `snapshot` (operation `create` or `baseline`),
 `process` (operation `sample`) and `jvm` (operation `flamegraph`). It checks
 the arguments exactly as the tool does, so a bad call fails at `job_start`
@@ -344,6 +344,7 @@ absolute because the server's working directory is arbitrary.
 | `lineage` | `pid` (required) | `spectra lineage --json`: ancestors, descendant tree, subtree totals |
 | `owner` | exactly one of `target` (`:PORT`, `tcp:PORT`, `udp:PORT`, an absolute path, or a pid) or `under` (directories) | `spectra owner --json`, or `spectra owner --under --json` |
 | `spawns` | `pid` (0 = all), `duration_seconds` (1–30, default 10), `interval_millis` (50 up to the duration, default 250) | `{events: [...], summary: {...}}` (see below) |
+| `measure` | `pid` (required), `duration_seconds` (1–600, default 30), `interval_millis` (at least 10, default 100) | `spectra measure --pid <pid> --json`: peak memory, CPU, disk written and wall time of the pid's process tree, each field marked `exact` or `sampled` (see [`spectra measure`](cli/measure.md)); a field that could not be read is `null` with a reason |
 | `devices` | `roots` (optional), `start_adb`, `all_simulators` | `spectra devices --json`: adb devices (USB, emulator with its `avd` name, remote), booted iOS simulators (macOS; every simulator in any state under `ios_simulators.all` with `all_simulators`), emulator/simulator processes by root; adb is asked only when its server already runs unless `start_adb` |
 | `idle` | `roots` and/or `pids` (one is required), `min_age` (default `"10m"`), `max_cpu` (default 1), `window` (100ms–30s, default `"5s"`) | `spectra idle --json`: holders with parent chain, descendants, waits |
 
@@ -371,7 +372,7 @@ minute (the CLI's `--timeout` default).
 
 Every tool call runs under a deadline, also when started through `job_start`.
 `load` gets one minute, `orphans`, `lineage`, `devices` and `owner` 30
-seconds, and `spawns` its trace duration plus 15 seconds. `jvm` `explain` gets
+seconds, and `spawns` and `measure` their window plus 15 seconds. `jvm` `explain` gets
 `samples` times `interval_millis` (a second when not positive) plus five
 minutes. `jvm` `heap_leak_suspects`, which parses a heap dump of any size, has
 no deadline and ends only when the client cancels it. Every other call gets a

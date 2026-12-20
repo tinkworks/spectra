@@ -1,4 +1,4 @@
-//! The `load, orphans, lineage, devices, owner, spawns, idle` tool handlers
+//! The `load, orphans, lineage, devices, owner, spawns, idle, measure` tool handlers
 //! (`internal/mcp/report_tools.go`, and the `job_start` checks in `job_tools.go`).
 //!
 //! These answer with exactly the document the matching CLI command prints with `--json` (no
@@ -18,7 +18,7 @@ use serde_json::value::RawValue;
 use spectra_base::gojson::GoDuration;
 use spectra_cli::api::Ctx;
 use spectra_cli::flags::goconv;
-use spectra_cli::{devices, idle, load, orphans, owner, spawns};
+use spectra_cli::{devices, idle, load, measure, orphans, owner, spawns};
 use spectra_host::hostload::{self, resolve, resolve_roots};
 use spectra_host::owner::TargetKind;
 use spectra_host::process::{self, CollectOptions, Skeleton};
@@ -63,6 +63,19 @@ const ORPHANS_ARGS: &[Arg] =
 /// `validateOrphansArgs` decodes a struct without `no_daemon`: a mistyped one passes `job_start`
 /// and fails when the job runs.
 const ORPHANS_JOB_ARGS: &[Arg] = &[Arg::new("roots", "Roots", Ty::Strs), Arg::new("min_age", "MinAge", Ty::Str)];
+/// The longest `measure` follows a pid: the call blocks for it, or runs as a job.
+const MEASURE_MAX_SECONDS: i64 = 600;
+/// `measure`'s window when `duration_seconds` is not given.
+const DEFAULT_MEASURE_SECONDS: i64 = 30;
+/// The shortest sampling interval `measure` accepts.
+const MEASURE_MIN_INTERVAL_MS: i64 = 10;
+/// How long past its window a `measure` call may run.
+const MEASURE_TIMEOUT_SLACK: Duration = Duration::from_secs(15);
+const MEASURE_ARGS: &[Arg] = &[
+    Arg::new("pid", "PID", Ty::Int),
+    Arg::new("duration_seconds", "DurationSeconds", Ty::PtrInt),
+    Arg::new("interval_millis", "IntervalMillis", Ty::PtrInt),
+];
 const LINEAGE_ARGS: &[Arg] = &[Arg::new("pid", "PID", Ty::Int)];
 const OWNER_ARGS: &[Arg] = &[Arg::new("target", "Target", Ty::Str), Arg::new("under", "Under", Ty::Strs)];
 const SPAWNS_ARGS: &[Arg] = &[
@@ -103,6 +116,8 @@ pub fn register(reg: &mut Registry, deps: &Deps) {
     let _ = reg.register("owner", move |c, raw| owner(&d.bind(c), c, raw));
     let d = deps.clone();
     let _ = reg.register_job("spawns", move |c, raw| spawns(&d.bind(c), c, raw), |raw| checked(spawns_options(raw, SPAWNS_JOB_ARGS)));
+    let d = deps.clone();
+    let _ = reg.register_job("measure", move |c, raw| measure(&d.bind(c), c, raw), |raw| checked(measure_options(raw)));
     let d = deps.clone();
     let _ = reg.register_job("idle", move |c, raw| idle(&d.bind(c), c, raw), |raw| checked(idle_options(raw)));
 }
@@ -358,6 +373,52 @@ fn spawns(deps: &Deps, call: &CallCtx, raw: Option<&RawValue>) -> ToolResult {
     match trace(&ctx, call, &opts) {
         Ok(rep) => tool_text(&rep),
         Err(e) => tool_error(format!("spawns: {e}")),
+    }
+}
+
+// --- measure ----------------------------------------------------------------------------
+
+/// `measure`'s arguments: it follows a pid that already runs. Running a command is the CLI's
+/// (`spectra measure -- <cmd>`): a tool that only observes stays read-only.
+fn measure_options(raw: Option<&RawValue>) -> Result<measure::Options, String> {
+    let a = decode_args(raw, MEASURE_ARGS)?;
+    let pid = a.int("pid");
+    if pid <= 0 {
+        return Err("pid must be a positive integer".to_string());
+    }
+    let seconds = a.opt_int("duration_seconds").unwrap_or(DEFAULT_MEASURE_SECONDS);
+    if !(1..=MEASURE_MAX_SECONDS).contains(&seconds) {
+        return Err(format!("duration_seconds must be 1..{MEASURE_MAX_SECONDS}"));
+    }
+    let interval =
+        a.opt_int("interval_millis").unwrap_or(i64::try_from(spectra_host::jobmeter::DEFAULT_INTERVAL.as_millis()).unwrap_or(100));
+    if interval < MEASURE_MIN_INTERVAL_MS {
+        return Err(format!("interval_millis must be at least {MEASURE_MIN_INTERVAL_MS}"));
+    }
+    Ok(measure::Options {
+        pid,
+        command: Vec::new(),
+        interval: Duration::from_millis(u64::try_from(interval).unwrap_or(100)),
+        limit: Some(Duration::from_secs(u64::try_from(seconds).unwrap_or(1))),
+    })
+}
+
+/// A `measure` call's deadline: its window (the default one when the arguments are invalid, which
+/// fail at once) plus [`MEASURE_TIMEOUT_SLACK`].
+pub(super) fn measure_deadline(raw: Option<&RawValue>) -> Duration {
+    let window = measure_options(raw).ok().and_then(|o| o.limit).unwrap_or(Duration::from_secs(DEFAULT_MEASURE_SECONDS.unsigned_abs()));
+    window + MEASURE_TIMEOUT_SLACK
+}
+
+fn measure(deps: &Deps, call: &CallCtx, raw: Option<&RawValue>) -> ToolResult {
+    let opts = match measure_options(raw) {
+        Ok(o) => o,
+        Err(e) => return tool_error(e),
+    };
+    let ctx = seams::for_call(&deps.cli, call, false);
+    match measure::collect(&ctx, &opts, &|| call.is_cancelled()) {
+        Ok(rec) => tool_text(&rec),
+        Err(e) => tool_error(format!("measure: {e}")),
     }
 }
 

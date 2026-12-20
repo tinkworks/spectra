@@ -25,7 +25,8 @@ use spectra_cli::command::Command;
 include!(concat!(env!("OUT_DIR"), "/schemas.rs"));
 
 /// The tools that run in the background under `job_start`, sorted (Go's `jobToolNames`).
-pub const JOB_WRAPPED_TOOLS: [&str; 9] = ["diagnose", "idle", "jvm", "load", "orphans", "process", "snapshot", "spawns", "triage"];
+pub const JOB_WRAPPED_TOOLS: [&str; 10] =
+    ["diagnose", "idle", "jvm", "load", "measure", "orphans", "process", "snapshot", "spawns", "triage"];
 
 /// The job tools themselves, which answer from the job store.
 pub const JOB_TOOLS: [&str; 5] = ["job_cancel", "job_list", "job_result", "job_start", "job_status"];

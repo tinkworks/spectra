@@ -148,6 +148,7 @@ pub const COMMANDS: &[&Command] = &[
     &crate::logs::COMMAND,
     &crate::lsmp::COMMAND,
     &crate::malloc_history::COMMAND,
+    &crate::measure::COMMAND,
     &crate::memory::COMMAND,
     &crate::memtrace::COMMAND,
     &crate::native::FLAMEGRAPH,
@@ -243,6 +244,6 @@ mod tests {
         let names: Vec<_> = in_help_order().iter().map(|c| c.name).collect();
         assert_eq!(names.first(), Some(&"inspect"));
         assert_eq!(names.last(), Some(&"help"));
-        assert_eq!(names.len(), 66, "Go's subcommandList has 66 entries");
+        assert_eq!(names.len(), 67, "Go's 66 subcommands plus measure");
     }
 }

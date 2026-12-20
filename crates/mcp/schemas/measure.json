@@ -1,0 +1,149 @@
+{
+  "annotations": {
+    "idempotentHint": false,
+    "readOnlyHint": true
+  },
+  "description": "Measure one running job: peak memory, CPU seconds, disk written and wall time of a pid's whole process tree, followed until it exits or duration_seconds passes. Same JSON as `spectra measure --pid <pid> --json`. Each field says in precision whether it is exact or a sampled lower bound; a field that could not be read is null with the reason under unavailable. It only observes: to run a command and measure it, use `spectra measure -- <command>`. Ask: \"How much memory and CPU did the build under PID 123 use?\"",
+  "inputSchema": {
+    "properties": {
+      "duration_seconds": {
+        "description": "Stop after this many seconds if the pid is still running (1..600, default 30).",
+        "type": "integer"
+      },
+      "interval_millis": {
+        "description": "How often the process table is sampled (at least 10, default 100).",
+        "type": "integer"
+      },
+      "pid": {
+        "description": "Process ID of the job's root process.",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "pid"
+    ],
+    "type": "object"
+  },
+  "name": "measure",
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "mode": {
+        "type": "string"
+      },
+      "command": {
+        "type": "string"
+      },
+      "pid": {
+        "type": "integer"
+      },
+      "end": {
+        "type": "string"
+      },
+      "exit_code": {
+        "type": [
+          "null",
+          "integer"
+        ]
+      },
+      "signal": {
+        "type": "integer"
+      },
+      "wall_ms": {
+        "type": "integer"
+      },
+      "peak_rss_kib": {
+        "type": [
+          "null",
+          "integer"
+        ]
+      },
+      "peak_process_rss_kib": {
+        "type": [
+          "null",
+          "integer"
+        ]
+      },
+      "cpu_user_ms": {
+        "type": [
+          "null",
+          "integer"
+        ]
+      },
+      "cpu_system_ms": {
+        "type": [
+          "null",
+          "integer"
+        ]
+      },
+      "disk_write_bytes": {
+        "type": [
+          "null",
+          "integer"
+        ]
+      },
+      "processes_peak": {
+        "type": "integer"
+      },
+      "processes_seen": {
+        "type": "integer"
+      },
+      "survivors": {
+        "type": "integer"
+      },
+      "samples": {
+        "type": "integer"
+      },
+      "interval_ms": {
+        "type": "integer"
+      },
+      "scans_failed": {
+        "type": "integer"
+      },
+      "precision": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string"
+        }
+      },
+      "unavailable": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string"
+        }
+      },
+      "notes": {
+        "type": [
+          "null",
+          "array"
+        ],
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "mode",
+      "command",
+      "pid",
+      "end",
+      "exit_code",
+      "wall_ms",
+      "peak_rss_kib",
+      "peak_process_rss_kib",
+      "cpu_user_ms",
+      "cpu_system_ms",
+      "disk_write_bytes",
+      "processes_peak",
+      "processes_seen",
+      "survivors",
+      "samples",
+      "interval_ms",
+      "scans_failed",
+      "precision",
+      "unavailable",
+      "notes"
+    ],
+    "additionalProperties": false
+  }
+}
