@@ -543,12 +543,12 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2 # a pull request's merge commit, and the main it was merged into
+      - name: Written rules and Cargo.lock changes
+        run: ./scripts/check-rules.sh ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
       - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
         with:
           tool: cargo-deny
       - run: cargo deny --locked check advisories bans sources
-      - name: Written rules and Cargo.lock changes
-        run: ./scripts/check-rules.sh ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
 
   # CodeQL over the Rust workspace and the workflows. Rust needs no build (build-mode none).
   codeql-analysis:
