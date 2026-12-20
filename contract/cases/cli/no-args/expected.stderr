@@ -23,10 +23,10 @@ Subcommands:
   du         Show the largest directories and files under a path by allocated size
   fswatch    Watch a directory tree by polling and report which files and directories keep changing
   timemachine Show Time Machine status, destinations, and local snapshots [macOS only]
-  services   Show launchd jobs and plist schedules [macOS only]
-  startup    List what launches at login or boot; disable or enable user launch agents [macOS only]
+  services   Show launchd jobs or systemd services
+  startup    List what launches at login or boot; disable or enable user launch agents
   logs       Run bounded unified log queries
-  updates    Show macOS install/update log entries [macOS only]
+  updates    Show install/update log entries
   system     Show system resource limits and saturation
   load       Admit, hold or back off a new job from load and memory, with per-worktree attribution
   uninstall  Plan (read-only) and apply a conservative app uninstall that moves only your own files to the Trash [macOS only]
@@ -42,7 +42,7 @@ Subcommands:
   reconcile  Print an advisory plan to make one host's toolchain match another's
   anomalies  Flag processes deviating from their rolling RSS baseline
   install-helper Install the privileged helper daemon (requires sudo)
-  schedule   Schedule periodic snapshot capture via a launchd agent [macOS only]
+  schedule   Schedule periodic snapshot capture via a launchd agent or systemd timer
   daemon     Manage the local per-user diagnostic daemon
   alerts     List, acknowledge, watch, and summarize daemon alerts
   sample     Collect a user-space CPU sample of a running process [macOS only]

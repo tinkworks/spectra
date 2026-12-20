@@ -80,8 +80,10 @@ manifest over the real archives with a throwaway key as a dry run. A manual
 `workflow_dispatch` run stops there. After `codesign` and `sign`, the `attest`
 job attaches SLSA build provenance and the SBOM to each final archive as GitHub
 artifact attestations; check one with
-`gh attestation verify spectra_<tag>_<os>_<arch>.tar.gz --repo kaeawc/spectra`
-(`spectra-desktop_<tag>_darwin_<arch>.tar.gz` the same way).
+`gh attestation verify spectra_<tag>_<os>_<arch>.tar.gz --repo tinkworks/spectra`
+(`spectra-desktop_<tag>_darwin_<arch>.tar.gz` the same way). Releases up to v0.3.2
+were built before the move to tinkworks/spectra and attest as `kaeawc/spectra`;
+`scripts/release-verify.sh` checks those against the old repository.
 
 The desktop app (`desktop/`, its own cargo workspace and lockfile) ships on the same
 release. The `desktop` matrix runs `scripts/dist-desktop.sh` on the same two native darwin
@@ -170,6 +172,20 @@ scripts/spectra-release.sh verify \
 ```
 
 Successful verification prints `ok <version> <keyid>`.
+
+Once a tag's Release run succeeds, the Release verify workflow
+(`.github/workflows/release-verify.yml`) checks the published release on a clean
+`macos-26`, `macos-26-intel`, `ubuntu-24.04` and `ubuntu-24.04-arm` runner with
+`scripts/release-verify.sh`: the published `install.sh` into a temp prefix with
+its Ed25519-signed manifest verified, `SHA256SUMS`, the build attestation,
+`spectra version` against the tag, `capabilities`, `memory`, `process`,
+`system limits`, `inspect` on a system app (macOS), and a `spectra-mcp` stdio
+handshake with `tools/list`. On macOS it also reports the codesign and
+Gatekeeper result for the binaries and `Spectra.app`; that fails the run only
+when `SPECTRA_REQUIRE_MACOS_SIGNING` is `true`. It publishes nothing. To re-check
+a release by hand, run it from the Actions tab with the tag (empty: the latest
+release), or locally:
+`scripts/release-verify.sh <tag>` (attestation needs `gh` signed in).
 
 ## Key rotation
 

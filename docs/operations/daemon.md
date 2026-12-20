@@ -95,8 +95,9 @@ in memory. When a process condition fires or escalates, it queues one sample
 for background storage and includes the five busiest parents and commands in the
 `sample.spawn` payload. A full storage queue drops new writes and logs a
 rate-limited warning; probing and subscriber events continue. Parent arguments
-are read only for those five parents during an active condition. Desktop
-notification failures are logged without retrying the probe.
+are read only for those five parents while a condition is active; unlike origin
+reads they are not age-gated. Desktop notification failures are logged without
+retrying the probe.
 The fast probe logs an overrun and skips a probe if collection exceeds its
 interval; a minute of probe work over 1% daemon CPU is logged without changing
 the fast interval.
@@ -107,9 +108,15 @@ never inherits another process's record: the parent it had when first seen
 (kept after reparenting), that parent's name, and the first probe that no
 longer saw it (the exit was at most one probe earlier). For processes that are
 some recorded process's parent it also reads argv and cwd while they live, at
-most 32 per probe; on Linux by reading `/proc`, on macOS with one batched
-`lsof -p` call per probe that finds new parents (the only fork the probe
-makes). The store is memory only and bounded to 4,096 records (argv and cwd
+most 32 per probe; on Linux by reading `/proc`, on macOS with `kern.procargs2`
+and `proc_pidinfo(PROC_PIDVNODEPATHINFO)`, so the probe never forks. On macOS a
+parent is read only by the first probe that sees it at least two seconds old: a
+younger one stays pending and is read by a later probe if it is still alive, so
+one that exits before then (after up to two seconds plus `spawn.interval`)
+keeps no argv or cwd. (The probe used to run `lsof` on just-spawned pids, and a
+macOS kernel panic hit inside one, #1293.) Setting
+`spawn.details: false` turns these reads off, along with the top-parent argv of
+spawn alerts. The store is memory only and bounded to 4,096 records (argv and cwd
 truncated): exited records no live process descends from are dropped after 24
 hours or evicted first when full, then exited ancestors of live processes,
 then the oldest live records. Records are lost when the daemon restarts, and a
@@ -202,7 +209,8 @@ Thresholds can be overridden in `<daemon directory>/watch.yml`. Sections are
 snake case names in the defaults, such as `load.warn_multiple` or
 `disk.critical_gb`. The `spawn` keys are `interval` (duration, minimum `1s`),
 `rate_warn`, `rate_critical`, `uid_warn_pct`, `uid_critical_pct`,
-`total_warn_pct`, and `total_critical_pct`. The `sustained` keys are `cpu_pct`
+`total_warn_pct`, `total_critical_pct`, and `details` (default `true`; `false`
+skips the per-process argv and cwd reads). The `sustained` keys are `cpu_pct`
 (default 50), `window` (duration, default `15m`, at least 16 watch intervals), `min_fraction`
 (above 0.5 up to 1, default 0.9), and `allowlist`, a list of case-insensitive
 process-name patterns for expected long-running work, for example
@@ -589,6 +597,34 @@ errors, and install history; on Linux, process starts only, as with the CLI.
 A source that fails is left out, as in the CLI; the CLI prints the error on
 stderr and the daemon writes it to its log. Capped at 2 minutes.
 
+A call that also names `from` or `until` (RFC3339), `sources` (comma-separated)
+or `bucket_ms` is a range read, the `spectra timeline --from <t> --until <t>
+--source <a,b> --bucket <d> --json` object:
+
+```json
+{"from": "...", "until": "...", "bucket": "5m0s",
+ "events": [{"time": "...", "source": "crash", "severity": "error", "summary": "...",
+             "ref": {"kind": "crash", "id": "/path/to/report.ips"}}],
+ "series": [{"name": "load1", "points": [["...", 1.5]]}],
+ "sources": [{"source": "log", "count": 5000, "truncated": true, "cap": 5000}]}
+```
+
+`until` defaults to now and `from` to `since_ms` before it. The sources are
+`process`, `log`, `update`, `alert` (raised, acknowledged and cleared),
+`snapshot`, `crash` (crash, hang and memory-kill reports), `metric` and
+`artifact` (the newest 1000 records of the artifact manifest,
+`~/.spectra/artifacts.json`, created in the window); without `sources`, every
+one the OS has. `metric` gives the stored host-watch samples' `load1`,
+`mem_free_pct`, `swap_used_mb` and `memory_pressure` (0 normal, 1 warn,
+2 critical; the worst reading in a bucket) as one point per bucket, plus
+`cpu_percent` (the host's busy CPU share, 0 to 100) from samples that read it
+(`/proc/stat` on Linux, `HOST_CPU_LOAD_INFO` on macOS); with no
+`bucket_ms` the bucket is sized for about 300 points. `ref` names what an event
+is about: a crash report's path, a snapshot or alert id, a process's `pid`
+and `start_time`, or an artifact's `id`, `pid` and file `path`. A source that cannot finish or does not exist on this OS has
+an `error` in `sources` instead of failing the call. A bad time, bucket or
+source name is an invalid-params error.
+
 ### `snapshot.list`
 
 Takes optional `kind` (`live` or `baseline`) and returns the
@@ -628,15 +664,20 @@ daemon's working directory is not the caller's. Bad parameters are an
 invalid-params error (-32602). An error the CLI prints on stderr comes back as
 the error message, with the same text.
 
+Every Spectra process (the daemon, the CLI, the MCP server) runs at most one
+`lsof` at a time: a second waits until the first has exited, or, if the first
+timed out or was cancelled, until it has been killed and reaped. The wait counts
+against the waiting call's own timeout and ends when that call is cancelled.
+
 The daemon runs as the caller's user, so processes owned by other users are
 as visible, or as hidden, as they are to the CLI run without `sudo`.
 
-`services.list` is macOS-only, as is the CLI command. Off macOS it fails
-(-32603) with the CLI's message, and the error's `data` is the object
-`spectra services --json` prints there, with `command`, `error`
-(`"unsupported_platform"`), `feature`, `os`, `message` and `hint` fields.
-`logs.query` reads the systemd journal through `journalctl` on Linux, as
-`spectra logs` does.
+`services.list` reads systemd's service units through `systemctl` on Linux,
+and `logs.query` reads the systemd journal through `journalctl`, as
+`spectra services` and `spectra logs` do.
+The unit listing asks `systemctl` for JSON (systemd 248 or later); an older
+systemd (Debian 11 ships 247) prints its table instead, and the unit names are
+read from its first column.
 
 ### `lineage.report`
 

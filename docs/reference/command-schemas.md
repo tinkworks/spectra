@@ -80,7 +80,12 @@ and 4), the 1-minute load and available memory against their limits, the
 likely `cause`, and the top processes, process families, root directories and
 booted simulators or emulators behind the load. `available_gb` is `null` when
 memory could not be read. `cpu_basis` is `window`, `recent` or `lifetime`;
-`cpu_window_ms` is positive only for `window`. `spotlight` (macOS) reports
+`cpu_window_ms` is positive only for `window`. `host_cpu_pct` is the
+host-wide busy share over the `--sample` window when it was sampled (Linux
+and macOS); it is omitted otherwise. With a disk threshold set,
+`min_free_disk_gb`, `backoff_free_disk_gb`, `disk_path` and (when readable)
+`disk_free_bytes` describe the volume of `--path`; the disk fields are
+omitted when both disk thresholds are 0. `spotlight` (macOS) reports
 Spotlight indexing state per `--root`.
 
 On Linux, when the process's cgroup (v2, or v1 `cpu`/`memory` controllers)
@@ -111,6 +116,7 @@ attributed to it.
 <!-- fields: spectra.load v1 -->
 ```text
 available_gb number
+backoff_free_disk_gb number
 backoff_free_gb number
 cause object
 cause.cpu_pct number
@@ -170,6 +176,8 @@ dirs[].cpu_pct number
 dirs[].dir string
 dirs[].procs number
 dirs[].rss_kib number
+disk_free_bytes number
+disk_path string
 effective_available_bytes number
 effective_cpus number
 elapsed_ms number
@@ -181,8 +189,10 @@ families[].kind string
 families[].members number
 families[].name string
 families[].rss_kib number
+host_cpu_pct number
 load1 number
 load_limit number
+min_free_disk_gb number
 min_free_gb number
 notes array
 notes[] string
@@ -658,9 +668,10 @@ window_ms number
 
 ## spectra.startup
 
-`spectra startup list --json` (macOS) emits one object listing launchd agents,
-daemons, login items and background-task-management entries, with the state of
-each source that was read.
+`spectra startup list --json` emits one object listing launchd agents,
+daemons, login items and background-task-management entries on macOS, or
+systemd service and timer units (`kind` `service` or `timer`) on Linux, with
+the state of each source that was read.
 
 <!-- fields: spectra.startup v1 -->
 ```text
@@ -728,9 +739,9 @@ uid number
 
 ## spectra.startup.change
 
-`spectra startup disable|enable <label> --json` (macOS) emits one object with
-the launchctl `commands` run and the item `before` and `after` the change,
-re-read from launchd. `refused` with `reason` explains a change that was not
+`spectra startup disable|enable <label> --json` emits one object with
+the launchctl (macOS) or `systemctl --user` (Linux) `commands` run and the item
+`before` and `after` the change, re-read from launchd or systemd. `refused` with `reason` explains a change that was not
 made (with `suggested_commands` to run yourself); `mismatch` explains one that
 did not take effect. Exit 0
 ok, 1 error or mismatch, 3 refused.

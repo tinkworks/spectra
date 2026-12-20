@@ -355,13 +355,16 @@ impl Collectors for CtxCollectors<'_> {
     fn services(&self) -> Result<LaunchInventory, String> {
         let ctx = self.ctx;
         let deps = services::Deps { fs: ctx.fs.as_ref(), runner: ctx.runner.as_ref(), tz: &ctx.tz, now: ctx.clock.now() };
-        Ok(services::list(&deps, &services::Options::default()))
+        Ok(services::list(&deps, &services::Options { os: ctx.os, ..services::Options::default() }))
     }
 
     fn updates(&self) -> LogResult {
         let ctx = self.ctx;
-        let mut result =
-            updates::query_install_log(ctx.fs.as_ref(), &updates::Query { os: ctx.os, ..updates::Query::default() }).unwrap_or_default();
+        let mut result = updates::query_install_log(
+            ctx.fs.as_ref(),
+            &updates::Query { os: ctx.os, tz: Some(ctx.tz.clone()), ..updates::Query::default() },
+        )
+        .unwrap_or_default();
         if let Ok(history) = updates::collect(ctx.os, ctx.runner.as_ref(), self.local_now()) {
             result.history = history;
         }

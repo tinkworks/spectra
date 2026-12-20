@@ -63,6 +63,98 @@ CI runs the flow targets for 30 s each in `rust.yml`'s `fuzz-flow` job when a ch
 crate, and every target for 5 minutes in the nightly `fuzz.yml`, which keeps the grown corpus in
 the Actions cache and uploads crashing inputs as the `fuzz-crashes` artifact.
 
+## Property tests (tear-pbt)
+
+[tear-pbt](https://github.com/anomalyco/tear) (Anomaly's deterministic simulation and
+model-based testing toolkit, property-testing half) checks a property over generated input and
+**shrinks** a failure to a minimal counterexample. Properties live in `crates/<crate>/tests/<module>_pbt.rs`
+and run under plain `cargo test` and nextest, on stable. `tear-pbt` is a dev-dependency of the library
+crates; it is not on crates.io, so the root `[workspace.dependencies]` pins the git source to a
+`rev` and `deny.toml` allows only that repository under `[sources] allow-git` (owner decision,
+2026-12-07, #1288). Bump the `rev` deliberately, never to a branch.
+
+```rust
+use tear_pbt::prelude::*;
+
+#[tear_pbt::test]
+fn clean_is_idempotent() {
+    property(gens::string_of(gens::constant_from(['a', '/', '.']), 0..=12), |cx, p| {
+        cx.collect(if p.is_empty() { "empty" } else { "non-empty" });
+        prop_assert_eq!(gopath::clean(&gopath::clean(&p)), gopath::clean(&p));
+    })
+    .check();
+}
+```
+
+### Which test for what
+
+| Write | When |
+| --- | --- |
+| **Unit test** (`tests.rs`) | One known input and output, a regression for a specific bug, behaviour needing a real-shaped fixture (`make_bundle`). |
+| **Contract case** | Output that must stay byte-identical to the recorded Go build (stdout, JSON shape). |
+| **tear-pbt property** | A rule that holds for every input of a pure function: round trips (encode, decode), idempotence (`clean(clean(x))`), ordering and stability, mirror symmetry (`diff(a, b)` against `diff(b, a)`), bounds (shares in `0..=1`, no overflow), no panic on arbitrary or semi-structured text and bytes, and Go parity against a small model. Prefer it when you want the *minimal* failing input and a replay token. |
+| **bolero fuzz target** (`fuzz.rs`) | Parsers of untrusted bytes where coverage-guided libFuzzer search under nightly pays off (flow, protocol framing). Keep them; tear properties add models and shrinking, not coverage guidance. |
+| **tear model test** (`crates/*/tear`) | Sequences of actions against stateful code (daemon RPC, jobs, hostwatch, store lifecycle), interleavings and temporal rules. See [Model tests (tear)](#model-tests-tear). |
+| **Kani / loom / TLA+** | Proofs and exhaustive interleavings of small state machines (below). |
+
+### Profiles, replay and pinning
+
+- Default is the `pr` profile: 100 cases per property, in every nextest run. Do not set `.runs(n)` in
+  a property; the profile decides. `PBT_PROFILE=nightly` runs 1,000 cases (`make pbt`, and the
+  nightly `pbt-nightly.yml` job on Linux); `PBT_MAX_RUNS=n` overrides the count for one run.
+- **Replay.** A failure prints the shrunk input and a `PBT_REPLAY=tpbt2_...` command. Run it with the
+  token against the same test: `PBT_REPLAY=tpbt2_... cargo test -p kae-spectra-base --test
+  go_helpers_pbt duration_round_is_nearest_multiple`. `PBT_SEED=<seed>` reruns the whole campaign.
+- **Saved failures.** A failing run writes `.tear-failures/<test>.jsonl` (git-ignored) next to the
+  test; the next run replays it first. Delete the file when the fix lands, or set
+  `PBT_FAILURE_DIR=none` for throwaway runs.
+- **Pinning a known bug.** File an issue, then keep the property and add
+  `#[should_panic(expected = "Minimal counterexample")]` with `.failure_dir("none")` and a
+  `// BUG #NNNN: ...` comment. The test goes red when the bug is fixed; the fix PR removes the
+  attribute and the comment becomes `// Regression for #NNNN`. For one known-bad input, use
+  `.xfail_example(value)` instead.
+- **Keep generators small.** Short strings (`0..=12`), few elements (`0..=16`), a small alphabet that
+  hits the interesting characters (`/`, `.`, `"`, `\`, multi-byte, surrogates). Small inputs shrink
+  fast and collide more, which is what finds bugs. Use `cx.collect(..)` to see that both branches run
+  (`PBT_STATS=1`).
+- In a property, `prop_assert*!` or plain `assert*!` both work. Test helpers cannot `?`: the macros
+  panic, so a helper returns `()`. Clippy bans `.unwrap()` even in tests: use `.expect("why")`.
+
+## Model tests (tear)
+
+A tear model test drives a real piece of stateful code with seeded sequences of actions, some steps
+running two actions at once on scoped threads, and checks named invariants at quiet. A failure
+**shrinks** to the fewest steps and prints a `--replay tpbt1_...` command. Each model is a host
+binary on [`tear-host`](https://github.com/anomalyco/tear/blob/dev/web/book/src/content/docs/reference/rust-api.mdx)
+(`serve_tests`), a test-only workspace member that `tear test` builds and runs. `tear-host` comes
+from the same pinned tear `rev` as `tear-pbt` (#1289).
+
+| Test | Host | Drives | Invariants | Planted bug |
+| --- | --- | --- | --- | --- |
+| `daemon-rpc` | `crates/daemon/tear` | A real daemon `Server` on a Unix socket; up to three `Client`s connect, echo, hold a call, close mid-call and reconnect, two actions per step | `one-response`, `closed-client-isolated`, `no-leaked-handlers` | `ignore-done`: a handler ignores `Request::done` |
+| `hostwatch-alerts` | `crates/daemon/tear` | The host-watch `Service::tick` with a scripted sampler, a fake `Clock`, an in-memory store and notifier; load and memory levels, and clock gaps longer than the two-hour window | `fires-once-per-episode`, `debounce`, `clears-after-recovery` | `no-debounce`: a sustain count of one |
+| `mcp-jobs` | `crates/mcp/tear` | `JobStore` on a fake clock; gated tools start, finish, fail, cancel, are polled and are read, two actions per step | `one-terminal-state`, `cancelled-never-succeeds`, `results-kept-until-read` | `evict-early`: one finished job kept instead of 32 |
+
+```bash
+scripts/tear-install.sh          # the tear CLI, from the checkout Cargo.lock pins (~/.cargo/bin)
+make tear                        # every model, 200 trials each (CI's `tear` job)
+make tear TEAR_ARGS='--plant-bug --runs 50'   # each model fails on its planted bug
+tear test crates/mcp/tear --test mcp-jobs --replay tpbt1_... --twice   # replay a failure twice
+```
+
+- The nightly `pbt-nightly.yml` runs the models under the PCT schedule (`--schedule pct`) with
+  1,000 trials each.
+- Track only what the code can't report: the model keeps the inputs it sent and judges the code's
+  own answers. Keep replies deterministic (judge racy answers in the host and reply `Ok`), so
+  `--twice` compares equal.
+- No wall clock in the model: time-driven code takes the fake `Clock`. A host waits for its own
+  threads in `settle`, against a deadline on the clock, never a count of polls.
+- Start a new model with one host, two to four actions, one or two invariants and about ten steps;
+  add `concurrency` once it is green. Plant one bug (`TestInfo::bug`, read from `HostCtx::bug`) so
+  the model is known to fail, and cover the planted bug in the host's unit tests too.
+- Anything a model finds gets its own issue, masked with `Failure::known_bug(..).with_issue(..)`
+  until it is fixed.
+
 ## Kani proofs
 
 [Kani](https://github.com/model-checking/kani) model-checks `#[kani::proof]` harnesses: where a
@@ -103,10 +195,10 @@ It is not a required check yet: it joins the green-main ruleset after a week of 
 
 ## TLA+ models
 
-Design models in TLA+ (PlusCal), checked by [TLC](https://github.com/tlaplus/tlaplus), cover
+Design models in TLA+ (PlusCal), checked by [tlx](https://github.com/tlaplus-x/tlx), cover
 flows where ordering and a crash at any step matter. Each model is a PlusCal spec in
 `verification/tla/<Name>.tla` with a frozen `MC<Name>.tla` (constants, invariants, temporal
-properties) and `MC<Name>.cfg` (which of them TLC checks, and the bounds):
+properties) and `MC<Name>.cfg` (which of them are checked, and the bounds):
 
 | Model | Properties | Bound |
 | --- | --- | --- |
@@ -114,14 +206,29 @@ properties) and `MC<Name>.cfg` (which of them TLC checks, and the bounds):
 | `DaemonLifecycle` (daemon start, requests, host-watch ticks, shutdown, `ensure_running` reconnect) | one daemon holds the lock and the socket at a time; no tick takes effect after shutdown or in a daemon refused the lock; shutdown always completes; a client without a connection eventually has a served one | four spawned daemons, two clients, one shutdown (requested or idle), two ticks |
 
 The PlusCal translation is not committed: `scripts/tlc.sh` copies the specs to a scratch
-directory, translates them there and runs TLC on every `MC*.cfg`, so the checked TLA+ always
-matches the algorithm. It needs Java 11 or later and fetches `tla2tools.jar` at the version and
-sha256 the script pins (1.8.0):
+directory, translates them there and checks every `MC*.cfg`, so the checked TLA+ always matches
+the algorithm. No Java runs: [dive](https://github.com/jeffreykentjr/dive) translates and tlx
+checks with `-tlc`, which gives TLC's verdicts and state counts. Both are pinned by version and
+sha256 in the script:
 
 ```bash
 scripts/tlc.sh                    # every model
 scripts/tlc.sh MCPublishCrates
+scripts/test-tlc.sh               # what must fail does, and each property catches its mutant
 ```
+
+The script downloads release binaries. Where there is none for the platform (dive on macOS), or
+its sha256 no longer matches, it builds the same version from crates.io, where a published
+version cannot change.
+
+A config that names no invariant and no property fails, and so does a name that does not exist, a
+spec that does not parse, a model without states, and a tool that cannot be fetched or built.
+When you add a property, add a `mutant` line to `scripts/test-tlc.sh` that breaks the rule it
+protects.
+
+Before you change either version, compare it once with Java's TLC, by hand: translate each spec
+with `pcal.trans` and with `dive translate --compat=tlc`, and check that the definitions are the
+same and that TLC and tlx report the same verdict and distinct states.
 
 Trace validation keeps a model tied to the code. `DaemonLifecycleTrace.tla` replays recorded
 event sequences as steps of `DaemonLifecycle`, one event per step, so TLC reports a deadlock at
@@ -132,8 +239,8 @@ compares the traces with `verification/tla/DaemonLifecycleTraces.tla`. When the 
 changes, that test fails; rerun it with `SPECTRA_TRACE_UPDATE=1` to rewrite the file, then
 `scripts/tlc.sh MCDaemonLifecycleTraces` checks the model still allows the new traces.
 
-`tlc.yml` runs on pull requests and pushes to `main` that touch `verification/tla`, the script or
-the workflow, and on demand. It is not a required check yet.
+`tlc.yml` runs on pull requests and pushes to `main` that touch `verification/tla`, the
+scripts or the workflow, and on demand. It is not a required check yet.
 
 ## Interleaving models
 
@@ -286,7 +393,7 @@ it goes in prose with its issue in [the Rust port design](../design/rust-port.md
 | `mcp-stdio-linux` | `spectra-mcp` over stdio on amd64 and arm64 (with mcpcheck's error-severity schema rules on the live `tools/list`, in `stdio_e2e`) and the agent CLI contract |
 | `complexity` | clippy's `cognitive_complexity` only (threshold 15 in `clippy.toml`) |
 | `static-analysis` | `cargo clippy --all-targets --all-features -D warnings` |
-| `check-licenses` / `security` | `cargo deny check licenses` / `cargo deny check advisories bans sources` |
+| `check-licenses` / `security` | `cargo deny check licenses` / `cargo deny check advisories bans sources`; `security` also runs `scripts/check-rules.sh` ([Written rules](#written-rules-and-cargolock-changes)) |
 | `codeql-analysis` | CodeQL for Rust and the workflows |
 | `core-boundary` | `scripts/check_no_remote_rust.sh` |
 | `docs` | mkdocs nav, lychee and `mkdocs build --strict` |
@@ -309,6 +416,24 @@ CI steps that only fetch from the network (`docker pull`, package installs) run 
 error does not fail a required check. Scan, test, and lint steps are never wrapped, so a real
 failure still fails the job immediately.
 
+### Written rules and Cargo.lock changes
+
+`scripts/check-rules.sh` (a step of the `security` job, nothing compiles) runs two released
+binaries pinned by version and SHA-256 in the script:
+
+- [repo-rules](https://github.com/tinkworks/repo-rules) checks `repo-rules.toml`: facts that must
+  agree across files (MSRV, the workspace version, Rune and tear revisions, the Kani and fuzz
+  toolchain versions) and lines that must not appear (a workspace dependency in the root
+  `Cargo.toml` without `default-features = false`, an action not pinned to a full commit SHA). Add a rule when
+  AGENTS.md or a doc states one; every rule must hold today.
+- [lock-rules](https://github.com/tinkworks/lock-rules) shows what a pull request did to
+  `Cargo.lock` and `desktop/Cargo.lock`, and fails when a checksum changed under the same
+  version, or when `desktop/Cargo.lock` is out of step with `Cargo.lock` about this repository's
+  own crates. A new duplicate or source only warns: `cargo deny` judges those.
+
+Locally (Linux x86_64): `scripts/check-rules.sh origin/main`. To bump a tool, change its version
+and the SHA-256 from its release's `.sha256` asset in the script.
+
 ### Required checks on main
 
 The `green-main` ruleset blocks a merge to `main` until its required checks
@@ -327,11 +452,11 @@ a `linux-distros` image no longer strands a check. Adding a job that must
 block merges means adding it to `ci-ok`'s `needs`. To change the ruleset:
 
 ```bash
-gh api repos/kaeawc/spectra/rulesets            # find the green-main id
-gh api repos/kaeawc/spectra/rulesets/<id> > ruleset.json
+gh api repos/tinkworks/spectra/rulesets            # find the green-main id
+gh api repos/tinkworks/spectra/rulesets/<id> > ruleset.json
 # edit required_status_checks, then PUT back only name/target/enforcement/
 # conditions/rules/bypass_actors:
-gh api --method PUT repos/kaeawc/spectra/rulesets/<id> --input ruleset.json
+gh api --method PUT repos/tinkworks/spectra/rulesets/<id> --input ruleset.json
 ```
 
 `ci.yml` has no `paths` filters and no job-level `if:` on required jobs, so
@@ -354,7 +479,7 @@ See the Electron and Flutter tests in `crates/macos/src/detect/tests.rs` for the
 Agents may write proofs and harnesses but not change what is proved. `verification/frozen.txt`
 lists the frozen files, one `<mode> <path>` per line: `kani` freezes each `#[cfg(kani)]` block of
 the file whole, from the attribute to its closing brace, compared with whitespace normalised;
-`file` freezes a whole file (a TLA+ model's properties and config, the TLC runner and its
+`file` freezes a whole file (a TLA+ model's properties and config, the model runner and its
 workflow, the check script and its workflow, and the Kani runner and its workflow).
 `scripts/check-frozen-properties.sh <base> [head]` fails when
 a frozen region differs between the two refs or an entry is dropped from the manifest; adding
