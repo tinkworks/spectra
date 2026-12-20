@@ -64,6 +64,7 @@ pub mod helperclient;
 pub mod hostcpu;
 pub mod hostload;
 pub mod idle;
+pub mod jobmeter;
 pub mod lineage;
 pub mod localtz;
 pub mod memstate;

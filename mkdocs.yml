@@ -135,6 +135,7 @@ nav:
           - lineage: operations/cli/lineage.md
           - load: operations/cli/load.md
           - logs: operations/cli/logs.md
+          - measure: operations/cli/measure.md
           - memtrace: operations/cli/memtrace.md
           - network: operations/cli/network.md
           - orphans: operations/cli/orphans.md

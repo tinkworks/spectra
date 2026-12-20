@@ -17,6 +17,7 @@ pub mod goregexp;
 pub mod goscan;
 pub mod hostos;
 pub mod idgen;
+pub mod job;
 pub mod logger;
 pub mod plist;
 pub mod proc;

@@ -153,3 +153,27 @@ fn the_tools_are_registered_and_the_slow_ones_are_jobs() {
         assert!(reg.job(tool).is_none(), "{tool} cannot be a job");
     }
 }
+
+#[test]
+fn measure_follows_a_pid_inside_its_bounds() {
+    let of = |s: &str| measure_options(Some(&raw(s)));
+    assert_eq!(of("{}"), Err("pid must be a positive integer".to_string()));
+    assert_eq!(of(r#"{"pid":0}"#), Err("pid must be a positive integer".to_string()));
+    assert_eq!(of(r#"{"pid":5,"duration_seconds":0}"#), Err("duration_seconds must be 1..600".to_string()));
+    assert_eq!(of(r#"{"pid":5,"duration_seconds":601}"#), Err("duration_seconds must be 1..600".to_string()));
+    assert_eq!(of(r#"{"pid":5,"interval_millis":9}"#), Err("interval_millis must be at least 10".to_string()));
+    let o = of(r#"{"pid":5}"#).expect("options");
+    assert_eq!((o.pid, o.limit, o.interval, o.command.is_empty()), (5, Some(Duration::from_secs(30)), Duration::from_millis(100), true));
+    let o = of(r#"{"pid":5,"duration_seconds":600,"interval_millis":10}"#).expect("options");
+    assert_eq!((o.limit, o.interval), (Some(Duration::from_secs(600)), Duration::from_millis(10)));
+}
+
+#[test]
+fn a_measure_call_is_bounded_by_its_window_plus_slack() {
+    assert_eq!(measure_deadline(Some(&raw(r#"{"pid":5,"duration_seconds":120}"#))), Duration::from_secs(135));
+    assert_eq!(
+        measure_deadline(Some(&raw(r#"{"pid":5,"duration_seconds":0}"#))),
+        Duration::from_secs(45),
+        "invalid arguments fail at once"
+    );
+}

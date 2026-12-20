@@ -38,6 +38,7 @@ pub mod load;
 pub mod logs;
 pub mod lsmp;
 pub mod malloc_history;
+pub mod measure;
 pub mod memory;
 pub mod memtrace;
 pub mod native;

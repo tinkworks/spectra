@@ -47,6 +47,7 @@ including a host-OS-unsupported source (see below). `spectra load` also uses `3`
 | [`spectra lineage`](cli/lineage.md) | Who started a process and what it started. |
 | [`spectra load`](cli/load.md) | Can this machine take another job? Admit, hold or backoff. |
 | [`spectra logs`](cli/logs.md) | System log reads and `timeline` on Linux. |
+| [`spectra measure`](cli/measure.md) | Run a command or follow a pid; peak memory, CPU, disk written and wall time of its process tree. |
 | [`spectra memtrace`](cli/memtrace.md) | Track a process memory over time. |
 | [`spectra network`](cli/network.md) | Who is using the network right now (`network top`). |
 | [`spectra orphans`](cli/orphans.md) | Orphaned processes and their origin. |

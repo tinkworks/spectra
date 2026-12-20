@@ -12,4 +12,4 @@
 {"jsonrpc":"2.0","id":11,"result":{"content":[{"type":"text","text":"job_start wraps snapshot only for operation create or baseline, not \"diff\""}],"isError":true}}
 {"jsonrpc":"2.0","id":12,"result":{"content":[{"type":"text","text":"invalid params: json: cannot unmarshal number into Go struct field snapshotParams.operation of type string"}],"isError":true}}
 {"jsonrpc":"2.0","id":13,"result":{"content":[{"type":"text","text":"invalid params: json: cannot unmarshal string into Go struct field snapshotParams.store of type bool"}],"isError":true}}
-{"jsonrpc":"2.0","id":14,"result":{"content":[{"type":"text","text":"job_start: tool must be one of diagnose, idle, jvm, load, orphans, process, snapshot, spawns, triage, got \"inspect_app\""}],"isError":true}}
+{"jsonrpc":"2.0","id":14,"result":{"content":[{"type":"text","text":"job_start: tool must be one of diagnose, idle, jvm, load, measure, orphans, process, snapshot, spawns, triage, got \"inspect_app\""}],"isError":true}}

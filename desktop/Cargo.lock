@@ -1679,6 +1679,7 @@ name = "kae-spectra-base"
 version = "0.3.0"
 dependencies = [
  "jiff",
+ "kae-spectra-sys",
  "plist",
  "regex",
  "ryu",
