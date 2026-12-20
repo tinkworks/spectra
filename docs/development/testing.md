@@ -207,7 +207,8 @@ properties) and `MC<Name>.cfg` (which of them TLC checks, and the bounds):
 The PlusCal translation is not committed: `scripts/tlc.sh` copies the specs to a scratch
 directory, translates them there and runs TLC on every `MC*.cfg`, so the checked TLA+ always
 matches the algorithm. It needs Java 11 or later and fetches `tla2tools.jar` at the version and
-sha256 the script pins (1.8.0):
+sha256 the script pins (1.7.4, whose release asset upstream has not rebuilt; 1.8.0's was replaced
+twice in December 2026):
 
 ```bash
 scripts/tlc.sh                    # every model

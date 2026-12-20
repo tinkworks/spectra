@@ -13,9 +13,13 @@
 # ~/.cache/spectra/tla2tools) and checked against the pinned sha256 before every run.
 set -euo pipefail
 
-# Exact pin: a bump is a dated, reviewed change here and in docs/development/testing.md.
-TLA2TOOLS_VERSION=1.8.0
-TLA2TOOLS_SHA256=774754af3f523cc7c33185fe54af8db09323031c838aa04f27722340254a9017
+# Exact pin: a bump is a dated, reviewed change here and in docs/development/testing.md. 1.7.4 is
+# pinned because its release asset is immutable: created and updated 2024-08-08T13:30:39Z/40Z. The
+# v1.8.0 asset was re-uploaded upstream on 2026-12-15 and 2026-12-16 under the same URL, so no
+# sha256 of it holds. Before a bump, compare the asset's created_at and updated_at in
+# `gh api repos/tlaplus/tlaplus/releases/tags/v<version>`.
+TLA2TOOLS_VERSION=1.7.4
+TLA2TOOLS_SHA256=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
 TLA2TOOLS_URL="https://github.com/tlaplus/tlaplus/releases/download/v$TLA2TOOLS_VERSION/tla2tools.jar"
 
 root=$(cd "$(dirname "$0")/.." && pwd)
