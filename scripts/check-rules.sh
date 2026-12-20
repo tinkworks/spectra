@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs repo-rules (repo-rules.toml) and lock-rules (what a change did to Cargo.lock) from their
-# released binaries, pinned by SHA-256. Neither compiles anything.
+# released binaries, pinned by SHA-256, checked on every run. Neither compiles anything.
 #
 #   scripts/check-rules.sh [base]     base: the commit lock-rules compares with
 #
@@ -22,31 +22,46 @@ case "$(uname -s) $(uname -m)" in
   *) echo "check-rules: only Linux x86_64 binaries are pinned; run it in CI or a Linux VM" >&2; exit 2 ;;
 esac
 
-# fetch <name> <version> <sha256>: downloads the archive once, checks it, prints the binary's path.
+work=$(mktemp -d) || exit 1
+trap 'rm -rf "$work"' EXIT
+
+# sum <file>: prints the file's SHA-256, or fails.
+sum() {
+  local out
+  out=$(sha256sum "$1") || return 1
+  echo "${out%% *}"
+}
+
+# fetch <name> <version> <sha256>: prints the path of a verified binary, unpacked into the private
+# $work. The cache folder only keeps archives, and an archive is never trusted because it is there:
+# it is copied into $work, checked there (so it cannot change after the check) and unpacked from
+# that copy. A cached archive with a wrong sum is downloaded again once; a second miss is an error.
 # Run as $(...), where set -e is off, so every step returns explicitly and callers exit on failure.
-# Nothing reaches $bin before the checksum has passed; it is moved there last.
 fetch() {
   local name=$1 version=$2 want=$3
   local archive="$name-x86_64-unknown-linux-musl-v$version.tar.gz"
-  local bin="$dir/$name-$want"
-  if [[ ! -x "$bin" ]]; then
-    mkdir -p "$dir" || return 1
-    local tmp got
-    tmp=$(mktemp -d "$dir/$name.XXXXXX") || return 1
-    curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --connect-timeout 5 --max-time 60 -o "$tmp/$archive" \
-      "https://github.com/tinkworks/$name/releases/download/v$version/$archive" || { rm -rf "$tmp"; return 1; }
-    got=$(sha256sum "$tmp/$archive") || { rm -rf "$tmp"; return 1; }
-    got=${got%% *}
-    if [[ "$got" != "$want" ]]; then
-      echo "check-rules: $archive has SHA-256 '$got', pinned '$want'" >&2
-      rm -rf "$tmp"
-      return 1
+  local cached="$dir/$archive" copy="$work/$name.tar.gz" got try
+  mkdir -p "$dir" || return 1
+  for try in cached download; do
+    if [[ $try == cached ]]; then
+      [[ -f "$cached" && ! -L "$cached" ]] || continue
+      cp -- "$cached" "$copy" || continue
+    else
+      curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --connect-timeout 5 --max-time 60 -o "$copy" \
+        "https://github.com/tinkworks/$name/releases/download/v$version/$archive" || return 1
     fi
-    tar -xzf "$tmp/$archive" -C "$tmp" "$name" || { rm -rf "$tmp"; return 1; }
-    mv "$tmp/$name" "$bin" || { rm -rf "$tmp"; return 1; }
-    rm -rf "$tmp"
-  fi
-  echo "$bin"
+    got=$(sum "$copy") || return 1
+    if [[ "$got" == "$want" ]]; then
+      mkdir "$work/$name" || return 1
+      tar -xzf "$copy" -C "$work/$name" "$name" || return 1
+      # Best effort: a cache that cannot be written only costs the next run a download.
+      [[ $try == download ]] && { cp -f -- "$copy" "$cached.$$" && mv -f -- "$cached.$$" "$cached"; } 2>/dev/null
+      echo "$work/$name/$name"
+      return 0
+    fi
+    echo "check-rules: $archive ($try) has SHA-256 '$got', pinned '$want'" >&2
+  done
+  return 1
 }
 
 repo_rules=$(fetch repo-rules "$REPO_RULES_VERSION" "$REPO_RULES_SHA256") || exit 1
