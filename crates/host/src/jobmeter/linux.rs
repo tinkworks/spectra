@@ -1,0 +1,88 @@
+//! The process table from `/proc`, read through [`Fs`].
+
+use std::path::Path;
+
+use spectra_base::fs::Fs;
+
+use super::{Cpu, Detail, Mark, Row, Source};
+use crate::process::LINUX_CLK_TCK;
+
+/// `/proc` as a [`Source`].
+pub struct LinuxSource<'a> {
+    pub fs: &'a dyn Fs,
+    /// The kernel's page size, which `/proc/<pid>/stat` counts resident pages in.
+    pub page_size: u64,
+}
+
+impl Source for LinuxSource<'_> {
+    fn scan(&self) -> Result<Vec<Row>, String> {
+        let entries = self.fs.read_dir(Path::new("/proc")).map_err(|e| format!("/proc: {e}"))?;
+        let rows: Vec<Row> = entries
+            .iter()
+            .filter_map(|e| e.name.parse::<i64>().ok())
+            // A process that exits while the table is read is simply not in it.
+            .filter_map(|pid| {
+                self.fs.read_to_string(Path::new(&format!("/proc/{pid}/stat"))).ok().and_then(|s| parse_stat(pid, &s, self.page_size))
+            })
+            .collect();
+        if rows.is_empty() {
+            return Err("/proc lists no readable process".to_string());
+        }
+        Ok(rows)
+    }
+
+    fn detail(&self, row: &Row) -> Detail {
+        let pid = row.pid;
+        let peak_rss_kib = self.fs.read_to_string(Path::new(&format!("/proc/{pid}/status"))).ok().and_then(|s| status_kib(&s, "VmHWM:"));
+        let write_bytes = Some(match self.fs.read_to_string(Path::new(&format!("/proc/{pid}/io"))) {
+            Ok(s) => io_write_bytes(&s).ok_or_else(|| format!("/proc/{pid}/io has no write_bytes")),
+            Err(e) => Err(format!("/proc/{pid}/io: {e}")),
+        });
+        Detail { cpu: None, peak_rss_kib, write_bytes }
+    }
+
+    fn marked(&self, pid: i64, mark: &Mark) -> Option<bool> {
+        let environ = self.fs.read(Path::new(&format!("/proc/{pid}/environ"))).ok()?;
+        let want = format!("{}={}", mark.key, mark.value);
+        Some(environ.split(|b| *b == 0).any(|kv| kv == want.as_bytes()))
+    }
+}
+
+/// One `/proc/<pid>/stat` line. The command name sits in parentheses and may hold spaces and
+/// parentheses, so the fields are counted from the last `)`.
+pub(super) fn parse_stat(pid: i64, text: &str, page_size: u64) -> Option<Row> {
+    let open = text.find('(')?;
+    let close = text.rfind(')')?;
+    let command = text.get(open + 1..close)?.to_string();
+    let rest: Vec<&str> = text.get(close + 1..)?.split_whitespace().collect();
+    // After the name: state ppid pgrp session tty tpgid flags minflt cminflt majflt cmajflt
+    // utime stime cutime cstime priority nice threads itrealvalue starttime vsize rss.
+    let field = |i: usize| rest.get(i)?.parse::<i64>().ok();
+    let ticks_ms = |t: i64| u64::try_from(t).unwrap_or(0).saturating_mul(1000) / u64::try_from(LINUX_CLK_TCK).unwrap_or(100);
+    let pages = field(21)?;
+    Some(Row {
+        pid,
+        ppid: field(1)?,
+        start: u64::try_from(field(19)?).ok()?,
+        zombie: matches!(rest.first().copied(), Some("Z" | "X")),
+        command,
+        rss_kib: pages.saturating_mul(i64::try_from(page_size / 1024).unwrap_or(4)),
+        cpu: Some(Cpu {
+            user_ms: ticks_ms(field(11)?),
+            system_ms: ticks_ms(field(12)?),
+            child_user_ms: ticks_ms(field(13)?),
+            child_system_ms: ticks_ms(field(14)?),
+        }),
+    })
+}
+
+/// A `Name:   1234 kB` line of `/proc/<pid>/status`.
+pub(super) fn status_kib(text: &str, key: &str) -> Option<i64> {
+    let line = text.lines().find_map(|l| l.strip_prefix(key))?;
+    line.split_whitespace().next()?.parse().ok()
+}
+
+/// The `write_bytes` line of `/proc/<pid>/io`.
+pub(super) fn io_write_bytes(text: &str) -> Option<u64> {
+    text.lines().find_map(|l| l.strip_prefix("write_bytes:"))?.trim().parse().ok()
+}
