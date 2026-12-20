@@ -56,7 +56,11 @@ variables
     mutex = "free",
     taken = {},    \* ids of the tokens executions took out of a store
     takes = 0,     \* how many times an execution took a token out of a store
-    acted = {};    \* executions that passed every check and acted
+    acted = {},    \* executions that passed every check and acted
+    \* Ghost state for the properties: what prepare was asked for, kept apart from what it stored,
+    \* so a token bound to the wrong uid, method or facts shows up as a difference.
+    issued = {},   \* one record per prepare: id, method, uid, pid, gen and created, as asked
+    evicted = [uid |-> "none", gone |-> {}, kept |-> {}];  \* the last prepare's eviction
 
 define
     Ids(S) == {b.id : b \in S}
@@ -121,8 +125,13 @@ Idle:
         await nextId <= MaxTokens;
         with u \in Uids, m \in Methods, p \in Pids do
             with b = [id |-> nextId, method |-> m, uid |-> u, pid |-> p, gen |-> gen[p],
-                      created |-> now, expires |-> now + TTL] do
-                store[m] := Put(store[m], b);
+                      created |-> now, expires |-> now + TTL],
+                 after = Put(store[m], b) do
+                \* The live tokens before the put, split into those it dropped and those it kept.
+                evicted := [uid |-> u, gone |-> Live(store[m]) \ after, kept |-> Live(store[m]) \cap after];
+                issued := issued \cup {[id |-> nextId, method |-> m, uid |-> u, pid |-> p,
+                                        gen |-> gen[p], created |-> now]};
+                store[m] := after;
             end with;
         end with;
         nextId := nextId + 1;
@@ -161,10 +170,8 @@ Lock:
 Act:
     \* token_invalid (unknown, used, other uid), token_expired, target_changed; else act.
     if tok /= NoToken /\ tok.uid = uid /\ at < tok.expires /\ gen[tok.pid] = tok.gen then
-        acted := acted \cup {[id |-> tok.id, method |-> method, tokenMethod |-> tok.method,
-                              uid |-> uid, tokenUid |-> tok.uid, pid |-> tok.pid,
-                              boundGen |-> tok.gen, gen |-> gen[tok.pid],
-                              created |-> tok.created, at |-> at]};
+        acted := acted \cup {[id |-> tok.id, method |-> method, uid |-> uid,
+                              pid |-> tok.pid, gen |-> gen[tok.pid], at |-> at]};
     end if;
     mutex := "free";
     Done();

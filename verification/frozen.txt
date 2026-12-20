@@ -20,5 +20,10 @@ file verification/tla/MCHelperTokens.tla
 file verification/tla/MCHelperTokens.cfg
 file verification/tla/MCHelperTokensEviction.tla
 file verification/tla/MCHelperTokensEviction.cfg
+file verification/tla/MCDaemonLifecycle.tla
+file verification/tla/MCDaemonLifecycle.cfg
+file verification/tla/DaemonLifecycleTrace.tla
+file verification/tla/MCDaemonLifecycleTraces.tla
+file verification/tla/MCDaemonLifecycleTraces.cfg
 file scripts/tlc.sh
 file .github/workflows/tlc.yml

@@ -203,7 +203,8 @@ properties) and `MC<Name>.cfg` (which of them are checked, and the bounds):
 | Model | Properties | Bound |
 | --- | --- | --- |
 | `PublishCrates` (`scripts/publish-crates.sh` resume) | no crate uploaded twice or before its dependencies; a crate already on crates.io is never uploaded; a successful job published every crate; reruns end in a successful job | four crates, any already-published subset, up to two crashes or 429s, five cargo runs per job |
-| `HelperTokens` (the helper's confirmation tokens: [launchd mutation](../design/helper-launchd-mutation.md), [process terminate](../design/helper-process-terminate.md)) | single use, even when refused busy or rate-limited; no act on a target whose bound facts changed; no token accepted 60 s or more after prepare, by the clock read when the execution takes it (as `launchd.rs` does); at most four live tokens per uid per store; no launchd token valid for terminate, nor for another uid | `MCHelperTokens`: two concurrent requests, two uids, two tokens, one fact change; `MCHelperTokensEviction` (same properties): one request, one uid, five tokens |
+| `HelperTokens` (the helper's confirmation tokens: [launchd mutation](../design/helper-launchd-mutation.md), [process terminate](../design/helper-process-terminate.md)) | single use, even when refused busy or rate-limited; no act on a target whose bound facts changed; no token accepted 60 s or more after prepare, by the clock read when the execution takes it (as `launchd.rs` does); at most four live tokens per uid per store, and a prepare that makes room drops the preparing uid's oldest; at most one change in flight; no launchd token valid for terminate, nor for a uid other than the one that asked for it at prepare | `MCHelperTokens`: two concurrent requests, two uids, two tokens, one fact change; `MCHelperTokensEviction` (same properties): one request, one uid, five tokens |
+| `DaemonLifecycle` (daemon start, requests, host-watch ticks, shutdown, `ensure_running` reconnect) | one daemon holds the lock and the socket at a time; no tick takes effect after shutdown or in a daemon refused the lock; shutdown always completes; a client without a connection eventually has a served one | four spawned daemons, two clients, one shutdown (requested or idle), two ticks |
 
 The PlusCal translation is not committed: `scripts/tlc.sh` copies the specs to a scratch
 directory, translates them there and checks every `MC*.cfg`, so the checked TLA+ always matches
@@ -234,12 +235,26 @@ same and that TLC and tlx report the same verdict and distinct states.
 nondeterministic refusal, and the final re-check and signal to one step: the design's remaining
 race between the kqueue poll and `kill(2)` is out of scope.
 
+The properties compare what an execution did with what `prepare` was asked for (a ghost record per
+prepare), not with what it stored, so a token bound to the wrong uid, method or facts is caught.
+The mutex and eviction properties need two concurrent requests and five tokens, so they are
+checked by `MCHelperTokens` and `MCHelperTokensEviction` respectively.
+
 The code each model step follows: `execute` in `crates/helper/src/launchd.rs` takes the token,
 then applies the rate limit, then `try_lock`s the one-change mutex, then checks the uid, the
 method, the expiry and the facts. `crates/helper/src/systemd.rs` (the Linux helper) repeats that
 order with its own store, so the model's "launchd" store stands for either. The terminate method
 is only proposed ([design](../design/helper-process-terminate.md)): its half of the model checks
 the design, not code.
+
+Trace validation keeps a model tied to the code. `DaemonLifecycleTrace.tla` replays recorded
+event sequences as steps of `DaemonLifecycle`, one event per step, so TLC reports a deadlock at
+the first event the model refuses. The daemon test
+`lifecycle::trace_tests::lifecycle_traces_match_the_recorded_model_input` runs the real server,
+its hooks, the host watch's tick loop and `ensure_running`, records every step in order, and
+compares the traces with `verification/tla/DaemonLifecycleTraces.tla`. When the daemon's behaviour
+changes, that test fails; rerun it with `SPECTRA_TRACE_UPDATE=1` to rewrite the file, then
+`scripts/tlc.sh MCDaemonLifecycleTraces` checks the model still allows the new traces.
 
 `tlc.yml` runs on pull requests and pushes to `main` that touch `verification/tla`, the
 scripts or the workflow, and on demand. It is not a required check yet.
@@ -409,8 +424,8 @@ five at once), so `ci.yml`'s `test` is the only macOS job a pull request starts:
 there as a scoped step, never as a new job. `ci.yml` cancels a pull request's superseded run;
 runs on `main` are never cancelled.
 `.github/workflows/kani.yml` runs the Kani proofs ([Kani proofs](#kani-proofs)); not required yet.
-`.github/workflows/tlc.yml` checks the TLA+ models ([TLA+ models](#tla-models)) and
-`.github/workflows/tlc-mutants.yml` the `HelperTokens` mutants; not required yet.
+`.github/workflows/tlc.yml` checks the TLA+ models and runs their mutants
+([TLA+ models](#tla-models)); not required yet.
 `.github/workflows/frozen-properties.yml` fails a PR that changes a frozen property file
 ([Frozen properties](#frozen-properties)); not required yet.
 

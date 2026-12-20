@@ -128,9 +128,45 @@ mutant no-expiry-check "$H" "$C" 'Invariant NoExpiredToken is violated' \
 mutant no-uid-check "$H" "$C" 'Invariant BoundToUid is violated' \
   's/ \/\\ tok.uid = uid//'
 mutant one-store "$H" "$C" 'Invariant NoCrossMethodToken is violated' \
-  's/store\[m\] := Put\(store\[m\], b\);/store["terminate"] := Put(store["terminate"], b);/'
+  's/store\[m\] := after;/store["terminate"] := Put(store["terminate"], b);/'
 mutant no-eviction "$H" "$E" 'Invariant AtMostFourLive is violated' \
   's/IF Cardinality\(mine\) >= MaxLive/IF Cardinality(mine) > MaxLive/'
+mutant binds-wrong-uid "$H" "$C" 'Invariant BoundToUid is violated' \
+  's/(with b = \[id \|-> nextId, method \|-> m, uid \|-> )u,/${1}(CHOOSE x \\in Uids : TRUE),/'
+mutant evicts-newest "$H" "$E" 'Invariant EvictsOldest is violated' \
+  's/b.created < c.created \\\/ \(b.created = c.created/b.created > c.created \\\/ (b.created = c.created/'
+mutant busy-check-skipped "$H" "$C" 'Invariant OneChangeInFlight is violated' \
+  's/if mutex \/= "free" then/if FALSE then/'
+# DaemonLifecycle: one mutant per invariant and property. The two liveness mutants break only
+# their own property: a slot that never reaches Done once its socket is released, and a client
+# that is never served.
+L=DaemonLifecycle
+ML=MCDaemonLifecycle
+copy daemon-unchanged
+expect daemon-unchanged 0 'No error has been found.' $ML MCDaemonLifecycleTraces
+mutant tick-budget-ignored "$L" "$ML" 'Invariant TypeOK is violated' \
+  's/ticks < MaxTicks;/ticks <= MaxTicks;/'
+mutant lock-ignored "$L" "$ML" 'Invariant SingleInstance is violated' \
+  's/if lock = None then/if TRUE then/'
+mutant tick-after-stop "$L" "$ML" 'Invariant NoTickAfterShutdown is violated' \
+  's/await tick\[self\] = "none";/await TRUE;/'
+mutant watch-starts-before-lock "$L" "$ML" 'Invariant OnlyTheLockHolderTicks is violated' \
+  's/if lock = None then\n        lock := self;\n        socket := self;\n        watch\[self\] := "running";\n    else/watch[self] := "running";\n    if lock = None then\n        lock := self;\n        socket := self;\n    else/'
+mutant shutdown-never-finishes "$L" "$ML" 'Temporal property ShutdownCompletes was violated' \
+  's/lock := None;\nend process;/lock := None;\nStuck:\n    await FALSE;\nend process;/'
+mutant client-never-served "$L" "$ML" 'Temporal property Reconnects was violated' \
+  's/conns := conns \\cup \{self\};/skip;/g'
+
+# Trace validation: a recorded event the model cannot take is a deadlock at that event: a tick
+# before the daemon started, a tick in a daemon the lock refused, a dial before the spawn.
+T=DaemonLifecycleTraces
+MT=MCDaemonLifecycleTraces
+mutant trace-tick-before-start "$T" "$MT" 'Deadlock reached' \
+  's/(\[p \|-> 1, e \|-> "start"\],)/[p |-> 11, e |-> "tick"],\n        $1/'
+mutant trace-tick-in-refused-daemon "$T" "$MT" 'Deadlock reached' \
+  's/(\[p \|-> 2, e \|-> "refused"\],)/$1\n        [p |-> 12, e |-> "tick"],/'
+mutant trace-dial-before-spawn "$T" "$MT" 'Deadlock reached' \
+  's/\[p \|-> 21, e \|-> "spawn", s \|-> 1\],\n        \[p \|-> 21, e \|-> "poll"\],\n        \[p \|-> 1, e \|-> "start"\]/[p |-> 21, e |-> "dial"],\n        [p |-> 1, e |-> "start"]/'
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures test(s) failed" >&2
