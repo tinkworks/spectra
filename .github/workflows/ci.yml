@@ -88,15 +88,6 @@ jobs:
       - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
         with:
           tool: cargo-nextest
-      - name: TEMP measure hardware and test build timings
-        run: |
-          sysctl -n hw.ncpu hw.memsize
-          cargo test --locked --profile ci --workspace --no-run --timings
-          mkdir -p timings && cp target/cargo-timings/cargo-timing.html timings/macos-test.html
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: timings-macos
-          path: timings
       - name: cargo nextest (with JUnit)
         run: ./scripts/cargo-cold-retry.sh cargo nextest run --locked --cargo-profile ci --profile ci --hide-progress-bar --no-tests=warn
       # Every run of the ci profile writes target/nextest/ci/junit.xml: move each report aside
@@ -193,15 +184,6 @@ jobs:
       - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
         with:
           tool: cargo-nextest
-      - name: TEMP measure hardware and test build timings
-        run: |
-          nproc; free -g | head -2
-          cargo test --locked --profile ci --workspace --no-run --timings
-          mkdir -p timings && cp target/cargo-timings/cargo-timing.html timings/linux-test.html
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: timings-linux
-          path: timings
       - name: cargo nextest
         run: ./scripts/cargo-cold-retry.sh cargo nextest run --locked --cargo-profile ci --profile ci --hide-progress-bar --no-tests=warn
       # Every run of the ci profile writes target/nextest/ci/junit.xml: move each report aside
