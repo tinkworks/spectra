@@ -195,27 +195,42 @@ It is not a required check yet: it joins the green-main ruleset after a week of 
 
 ## TLA+ models
 
-Design models in TLA+ (PlusCal), checked by [TLC](https://github.com/tlaplus/tlaplus), cover
+Design models in TLA+ (PlusCal), checked by [tlx](https://github.com/tlaplus-x/tlx), cover
 flows where ordering and a crash at any step matter. Each model is a PlusCal spec in
 `verification/tla/<Name>.tla` with a frozen `MC<Name>.tla` (constants, invariants, temporal
-properties) and `MC<Name>.cfg` (which of them TLC checks, and the bounds):
+properties) and `MC<Name>.cfg` (which of them are checked, and the bounds):
 
 | Model | Properties | Bound |
 | --- | --- | --- |
 | `PublishCrates` (`scripts/publish-crates.sh` resume) | no crate uploaded twice or before its dependencies; a crate already on crates.io is never uploaded; a successful job published every crate; reruns end in a successful job | four crates, any already-published subset, up to two crashes or 429s, five cargo runs per job |
 
 The PlusCal translation is not committed: `scripts/tlc.sh` copies the specs to a scratch
-directory, translates them there and runs TLC on every `MC*.cfg`, so the checked TLA+ always
-matches the algorithm. It needs Java 11 or later and fetches `tla2tools.jar` at the version and
-sha256 the script pins (1.8.0):
+directory, translates them there and checks every `MC*.cfg`, so the checked TLA+ always matches
+the algorithm. No Java runs: [dive](https://github.com/jeffreykentjr/dive) translates and tlx
+checks with `-tlc`, which gives TLC's verdicts and state counts. Both are pinned by version and
+sha256 in the script:
 
 ```bash
 scripts/tlc.sh                    # every model
 scripts/tlc.sh MCPublishCrates
+scripts/test-tlc.sh               # what must fail does, and each property catches its mutant
 ```
 
-`tlc.yml` runs on pull requests and pushes to `main` that touch `verification/tla`, the script or
-the workflow, and on demand. It is not a required check yet.
+The script downloads release binaries. Where there is none for the platform (dive on macOS), or
+its sha256 no longer matches, it builds the same version from crates.io, where a published
+version cannot change.
+
+A config that names no invariant and no property fails, and so does a name that does not exist, a
+spec that does not parse, a model without states, and a tool that cannot be fetched or built.
+When you add a property, add a `mutant` line to `scripts/test-tlc.sh` that breaks the rule it
+protects.
+
+Before you change either version, compare it once with Java's TLC, by hand: translate each spec
+with `pcal.trans` and with `dive translate --compat=tlc`, and check that the definitions are the
+same and that TLC and tlx report the same verdict and distinct states.
+
+`tlc.yml` runs on pull requests and pushes to `main` that touch `verification/tla`, the
+scripts or the workflow, and on demand. It is not a required check yet.
 
 ## Interleaving models
 
@@ -454,7 +469,7 @@ See the Electron and Flutter tests in `crates/macos/src/detect/tests.rs` for the
 Agents may write proofs and harnesses but not change what is proved. `verification/frozen.txt`
 lists the frozen files, one `<mode> <path>` per line: `kani` freezes each `#[cfg(kani)]` block of
 the file whole, from the attribute to its closing brace, compared with whitespace normalised;
-`file` freezes a whole file (a TLA+ model's properties and config, the TLC runner and its
+`file` freezes a whole file (a TLA+ model's properties and config, the model runner and its
 workflow, the check script and its workflow, and the Kani runner and its workflow).
 `scripts/check-frozen-properties.sh <base> [head]` fails when
 a frozen region differs between the two refs or an entry is dropped from the manifest; adding
