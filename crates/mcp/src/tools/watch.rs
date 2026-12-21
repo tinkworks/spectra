@@ -22,6 +22,10 @@ const ALERTS_ARGS: &[Arg] = &[
     Arg::new("id", "ID", Ty::Str),
 ];
 
+/// The arguments `mark`, `unmark` and `export` added. Decoded on their own so a type error in the
+/// original four keeps the recorded text.
+const MARK_ARGS: &[Arg] = &[Arg::new("mark", "Mark", Ty::Str), Arg::new("note", "Note", Ty::Str), Arg::new("by", "By", Ty::Str)];
+
 /// Registers this module's tools.
 pub fn register(reg: &mut Registry, deps: &Deps) {
     let d = deps.clone();
@@ -76,33 +80,80 @@ fn host_health(deps: &Deps, raw: Option<&RawValue>) -> ToolResult {
 }
 
 fn alerts(deps: &Deps, _: &CallCtx, raw: Option<&RawValue>) -> ToolResult {
-    let a = match decode_args(raw, ALERTS_ARGS) {
-        Ok(a) => a,
+    let req = match AlertsRequest::decode(raw) {
+        Ok(r) => r,
         Err(e) => return tool_error(e),
     };
-    let or = |v: String, default: &str| if v.is_empty() { default.to_string() } else { v };
-    let (action, state, id, limit) = (or(a.string("action"), "list"), or(a.string("state"), "firing"), a.string("id"), a.int("limit"));
-    if !(0..=2000).contains(&limit) {
-        return tool_error("limit must be 1..2000");
-    }
-    if action != "list" && action != "ack" {
-        return tool_error("action must be list or ack");
-    }
-    if !matches!(state.as_str(), "firing" | "resolved" | "all") {
-        return tool_error("state must be firing, resolved, or all");
-    }
-    if action == "ack" && id.is_empty() {
-        return tool_error("id is required for ack");
-    }
-    let summary = format!("daemon alerts {action}");
-    if action == "ack" {
-        return match deps.link.with(|c| c.ack(&id)) {
-            Ok(alert) => deps.envelope(summary, Some(alert)),
-            Err(f) => daemon::tool_error(&f),
-        };
-    }
-    match deps.link.with(|c| c.alerts(&state, limit)) {
-        Ok(alerts) => deps.envelope(summary, Some(alerts)),
+    let summary = format!("daemon alerts {}", req.action);
+    let one = |r: Result<Alert, daemon::Failure>| match r {
+        Ok(alert) => deps.envelope(summary.clone(), Some(alert)),
         Err(f) => daemon::tool_error(&f),
+    };
+    let AlertsRequest { action, state, id, limit, mark, note, by } = &req;
+    match action.as_str() {
+        "ack" => one(deps.link.with(|c| c.ack(id))),
+        "mark" => one(deps.link.with(|c| c.mark(id, mark, by, note))),
+        "unmark" => one(deps.link.with(|c| c.mark(id, "", "", ""))),
+        "export" => match deps.link.with(|c| c.export(if mark.is_empty() { "marked" } else { mark }, *limit)) {
+            Ok(rows) => deps.envelope(summary, Some(rows)),
+            Err(f) => daemon::tool_error(&f),
+        },
+        _ => match deps.link.with(|c| if mark.is_empty() { c.alerts(state, *limit) } else { c.alerts_marked(state, mark, *limit) }) {
+            Ok(alerts) => deps.envelope(summary, Some(alerts)),
+            Err(f) => daemon::tool_error(&f),
+        },
+    }
+}
+
+/// The `alerts` tool's arguments, defaulted and checked.
+struct AlertsRequest {
+    action: String,
+    state: String,
+    id: String,
+    limit: i64,
+    mark: String,
+    note: String,
+    by: String,
+}
+
+impl AlertsRequest {
+    fn decode(raw: Option<&RawValue>) -> Result<AlertsRequest, String> {
+        let a = decode_args(raw, ALERTS_ARGS)?;
+        let m = decode_args(raw, MARK_ARGS)?;
+        let or = |v: String, default: &str| if v.is_empty() { default.to_string() } else { v };
+        let req = AlertsRequest {
+            action: or(a.string("action"), "list"),
+            state: or(a.string("state"), "firing"),
+            id: a.string("id"),
+            limit: a.int("limit"),
+            mark: m.string("mark"),
+            note: m.string("note"),
+            by: or(m.string("by"), "mcp"),
+        };
+        req.check()?;
+        Ok(req)
+    }
+
+    fn check(&self) -> Result<(), String> {
+        let action = self.action.as_str();
+        if !(0..=2000).contains(&self.limit) {
+            return Err("limit must be 1..2000".into());
+        }
+        if !matches!(action, "list" | "ack" | "mark" | "unmark" | "export") {
+            return Err("action must be list, ack, mark, unmark, or export".into());
+        }
+        if !matches!(self.state.as_str(), "firing" | "resolved" | "all") {
+            return Err("state must be firing, resolved, or all".into());
+        }
+        if matches!(action, "ack" | "mark" | "unmark") && self.id.is_empty() {
+            return Err(format!("id is required for {action}"));
+        }
+        let (valid, message): (&[&str], &str) = match action {
+            "mark" => (&["useful", "noise"], "mark must be useful or noise"),
+            "list" => (&["", "useful", "noise", "marked", "unmarked"], "mark must be useful, noise, marked, or unmarked"),
+            "export" => (&["", "useful", "noise", "marked"], "mark must be useful, noise, or marked"),
+            _ => return Ok(()),
+        };
+        if valid.contains(&self.mark.as_str()) { Ok(()) } else { Err(message.into()) }
     }
 }

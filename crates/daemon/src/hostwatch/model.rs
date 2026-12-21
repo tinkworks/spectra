@@ -23,6 +23,31 @@ pub struct Alert {
     pub acked_at: Option<GoTime>,
     #[serde(skip_serializing_if = "gojson::is_empty")]
     pub spawn: Option<SpawnState>,
+    /// Whether someone judged the alert useful or noise; absent until marked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mark: Option<AlertMark>,
+}
+
+/// A judgement of one alert (`alerts.mark`): `useful` or `noise`, who or what set it, when, and
+/// an optional short note.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AlertMark {
+    pub label: String,
+    pub by: String,
+    pub at: GoTime,
+    #[serde(skip_serializing_if = "gojson::is_empty")]
+    pub note: String,
+}
+
+/// One marked alert with its sample window (`alerts.export`): one line of the JSON Lines
+/// `spectra alerts export` prints.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LabeledAlert {
+    pub alert: Alert,
+    /// The host samples from 15 minutes before the alert fired to 5 minutes after, oldest first.
+    pub samples: Vec<Sample>,
 }
 
 /// One alert transition (Go's `Event`): `fired`, `updated`, `resolved` or `detail`.

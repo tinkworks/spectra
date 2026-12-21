@@ -1,5 +1,6 @@
 //! The host-watch methods (Go's `rpc.go`): `watch.current`, `watch.samples`, `alerts.list`,
-//! `alerts.ack`, `alerts.subscribe`, `process.history` and `process.origins`.
+//! `alerts.ack`, `alerts.mark`, `alerts.export`, `alerts.subscribe`, `process.history` and
+//! `process.origins`.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -28,6 +29,10 @@ pub fn register_methods(server: &Server, svc: &Arc<Service>) {
     server.register_blocking("alerts.list", move |req| alerts_rpc(&s, &req));
     let s = Arc::clone(svc);
     server.register_blocking("alerts.ack", move |req| ack_rpc(&s, &req));
+    let s = Arc::clone(svc);
+    server.register_blocking("alerts.mark", move |req| mark_rpc(&s, &req));
+    let s = Arc::clone(svc);
+    server.register_blocking("alerts.export", move |req| export_rpc(&s, &req));
     let s = Arc::clone(svc);
     server.register(
         "alerts.subscribe",
@@ -71,12 +76,14 @@ pub(super) fn samples_rpc(svc: &Service, req: &Request) -> HandlerResult {
 }
 
 pub(super) fn alerts_rpc(svc: &Service, req: &Request) -> HandlerResult {
+    // The type text is the recorded contract's, from before `mark`; Go ignored unknown keys, so
+    // an older caller's params decode the same.
     const SPEC: Spec = Spec {
         go_type: "struct { State string \"json:\\\"state\\\"\"; Limit int \"json:\\\"limit\\\"\" }",
-        fields: &[("state", Kind::Str), ("limit", Kind::Int)],
+        fields: &[("state", Kind::Str), ("limit", Kind::Int), ("mark", Kind::Str)],
     };
     let p = decode_scalars(req, &SPEC)?;
-    let (mut state, limit) = (Scalar::text(&p, "state"), Scalar::int(&p, "limit"));
+    let (mut state, limit, mark) = (Scalar::text(&p, "state"), Scalar::int(&p, "limit"), Scalar::text(&p, "mark"));
     if state.is_empty() {
         state = "firing".to_string();
     }
@@ -86,7 +93,61 @@ pub(super) fn alerts_rpc(svc: &Service, req: &Request) -> HandlerResult {
     if !(0..=2000).contains(&limit) {
         return Err(HandlerError::invalid_params("limit must be 1..2000"));
     }
-    reply(&svc.alerts(&state, limit).map_err(HandlerError::internal)?)
+    if !MARK_FILTERS.contains(&mark.as_str()) {
+        return Err(HandlerError::invalid_params("mark must be useful, noise, marked, or unmarked"));
+    }
+    reply(&svc.alerts_marked(&state, &mark, limit).map_err(HandlerError::internal)?)
+}
+
+/// What `alerts.list` accepts as `mark`; `""` lists every alert.
+const MARK_FILTERS: [&str; 5] = ["", "useful", "noise", "marked", "unmarked"];
+
+/// `alerts.mark`: `{id, mark, by, note}` sets alert `id`'s mark (`useful` or `noise`), replacing
+/// an earlier one; an empty `mark` clears it. `by` defaults to `rpc`.
+pub(super) fn mark_rpc(svc: &Service, req: &Request) -> HandlerResult {
+    const SPEC: Spec = Spec {
+        go_type: "struct { ID string \"json:\\\"id\\\"\"; Mark string \"json:\\\"mark\\\"\"; By string \"json:\\\"by\\\"\"; Note string \"json:\\\"note\\\"\" }",
+        fields: &[("id", Kind::Str), ("mark", Kind::Str), ("by", Kind::Str), ("note", Kind::Str)],
+    };
+    let p = decode_scalars(req, &SPEC)?;
+    let (id, mark, by, note) = (Scalar::text(&p, "id"), Scalar::text(&p, "mark"), Scalar::text(&p, "by"), Scalar::text(&p, "note"));
+    if id.is_empty() {
+        return Err(HandlerError::invalid_params("id is required"));
+    }
+    if !mark.is_empty() && !spectra_store::store::MARK_LABELS.contains(&mark.as_str()) {
+        return Err(HandlerError::invalid_params("mark must be useful or noise (empty clears it)"));
+    }
+    if note.chars().count() > spectra_store::store::MARK_NOTE_MAX {
+        return Err(HandlerError::invalid_params(format!("note must be at most {} characters", spectra_store::store::MARK_NOTE_MAX)));
+    }
+    let (by, note) =
+        if mark.is_empty() { (String::new(), String::new()) } else { (if by.is_empty() { "rpc".to_string() } else { by }, note) };
+    match svc.mark(&id, &mark, &by, &note) {
+        Ok(a) => reply(&a),
+        Err(e) if e.not_found => Err(HandlerError::invalid_params("unknown alert id")),
+        Err(e) => Err(HandlerError::internal(e.to_string())),
+    }
+}
+
+/// `alerts.export`: `{mark, limit}` answers the marked alerts (`useful`, `noise`, or `marked`,
+/// the default) with their sample windows, newest fired first.
+pub(super) fn export_rpc(svc: &Service, req: &Request) -> HandlerResult {
+    const SPEC: Spec = Spec {
+        go_type: "struct { Mark string \"json:\\\"mark\\\"\"; Limit int \"json:\\\"limit\\\"\" }",
+        fields: &[("mark", Kind::Str), ("limit", Kind::Int)],
+    };
+    let p = decode_scalars(req, &SPEC)?;
+    let (mut mark, limit) = (Scalar::text(&p, "mark"), Scalar::int(&p, "limit"));
+    if mark.is_empty() {
+        mark = "marked".to_string();
+    }
+    if !["useful", "noise", "marked"].contains(&mark.as_str()) {
+        return Err(HandlerError::invalid_params("mark must be useful, noise, or marked"));
+    }
+    if !(0..=2000).contains(&limit) {
+        return Err(HandlerError::invalid_params("limit must be 1..2000"));
+    }
+    reply(&svc.export_marked(&mark, limit).map_err(HandlerError::internal)?)
 }
 
 pub(super) fn ack_rpc(svc: &Service, req: &Request) -> HandlerResult {

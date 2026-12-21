@@ -123,6 +123,18 @@ impl Call<'_> {
     pub fn ack(&self, id: &str) -> Result<DaemonAlert, CallError> {
         self.armed()?.ack(id)
     }
+
+    pub fn alerts_marked(&self, state: &str, mark: &str, limit: i64) -> Result<Option<Vec<DaemonAlert>>, CallError> {
+        self.armed()?.alerts_marked(state, mark, limit)
+    }
+
+    pub fn mark(&self, id: &str, mark: &str, by: &str, note: &str) -> Result<DaemonAlert, CallError> {
+        self.armed()?.mark(id, mark, by, note)
+    }
+
+    pub fn export(&self, mark: &str, limit: i64) -> Result<Option<Vec<spectra_daemon::hostwatch::LabeledAlert>>, CallError> {
+        self.armed()?.export(mark, limit)
+    }
 }
 
 impl Link {

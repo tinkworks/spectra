@@ -20,7 +20,7 @@ list-changed notifications. Resource subscriptions are covered under
 [Live resources](#live-resources).
 Tools that only read carry the `readOnlyHint` annotation. `snapshot`,
 `diagnose`, `jvm`, `network`, `issues`, `cache`, `alerts` and `triage` do not,
-because some of their operations store snapshots or issues, acknowledge alerts,
+because some of their operations store snapshots or issues, acknowledge or mark alerts,
 clear the cache, attach to a JVM, invoke an MBean, or
 save JVM and file-descriptor samples to the local store. Of the
 [job](#jobs) tools, `job_status`, `job_result` and `job_list` are read-only;
@@ -160,7 +160,7 @@ Start the local service with `spectra daemon start` or install it with
 | Tool | Parameters | Result |
 | --- | --- | --- |
 | `host_health` | `samples` (0–240, optional) | Current host sample, active alerts, and optional recent samples |
-| `alerts` | `action` (`list` or `ack`), `state` (`firing`, `resolved`, `all`), `limit`, `id` for ack | Alert list or acknowledged alert |
+| `alerts` | `action` (`list`, `ack`, `mark`, `unmark` or `export`), `state` (`firing`, `resolved`, `all`), `limit`, `id` for ack, mark and unmark, `mark` (`useful` or `noise` to mark; `useful`, `noise`, `marked` or `unmarked` to filter a list; `useful`, `noise` or `marked` to export), `note` and `by` (default `mcp`) for mark | Alert list, the acknowledged or marked alert, or the marked alerts with their sample windows (as `spectra alerts export`) |
 | `process` | `operation: "history"`, `pid`, optional `limit` | Recent metrics for the PID |
 
 The `host_health` and `alerts` tools return a structured tool error with a

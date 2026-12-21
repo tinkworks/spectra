@@ -169,6 +169,13 @@ impl Engine {
         }
     }
 
+    /// Sets the active alert `id`'s mark, so `watch.current` and later events carry it.
+    pub fn set_mark(&mut self, id: &str, mark: Option<super::model::AlertMark>) {
+        if let Some(a) = self.active.values_mut().find(|a| a.id == id) {
+            a.mark = mark;
+        }
+    }
+
     /// Marks the active alert `id` acknowledged at `at`.
     pub fn ack(&mut self, id: &str, at: &GoTime) -> Option<Alert> {
         let a = self.active.values_mut().find(|a| a.id == id)?;
