@@ -42,7 +42,6 @@ exceptions = [
     { crate = "kae-spectra-daemon", allow = ["FSL-1.1-ALv2"] },
     { crate = "kae-spectra-flow", allow = ["FSL-1.1-ALv2"] },
     { crate = "kae-spectra-helper", allow = ["FSL-1.1-ALv2"] },
-    { crate = "kae-spectra-host", allow = ["FSL-1.1-ALv2"] },
     { crate = "kae-spectra-jvm", allow = ["FSL-1.1-ALv2"] },
     { crate = "kae-spectra-macos", allow = ["FSL-1.1-ALv2"] },
     { crate = "kae-spectra-mcp", allow = ["FSL-1.1-ALv2"] },
@@ -52,11 +51,12 @@ exceptions = [
     { crate = "kae-spectra-release", allow = ["FSL-1.1-ALv2"] },
     { crate = "kae-spectra-rules", allow = ["FSL-1.1-ALv2"] },
     { crate = "kae-spectra-store", allow = ["FSL-1.1-ALv2"] },
-    { crate = "kae-spectra-sys", allow = ["FSL-1.1-ALv2"] },
     { crate = "spectra-contract", allow = ["FSL-1.1-ALv2"] },
     { crate = "spectra-daemon-tear", allow = ["FSL-1.1-ALv2"] },
+    { crate = "spectra-host", allow = ["FSL-1.1-ALv2"] },
     { crate = "spectra-mcp-tear", allow = ["FSL-1.1-ALv2"] },
     { crate = "spectra-mobile-bindgen", allow = ["FSL-1.1-ALv2"] },
+    { crate = "spectra-sys", allow = ["FSL-1.1-ALv2"] },
     { crate = "kae-spectra-intel", allow = ["ODbL-1.0", "FSL-1.1-ALv2"] },
     # UniFFI (mobile bindings, #1174) is MPL-2.0: file-level copyleft, allowed for these crates only
     # (owner decision 2026-12-07).
