@@ -570,8 +570,9 @@ fn a_warm_daemon_answers_load_without_sampling_again() {
     let ctx = live.ctx("dev");
     let mac = ctx.os.resolve() != Kind::Linux;
     // A hold names a cause, so its answers are always attributed: forced by asking for more free
-    // memory than any host has, whatever the host's load.
-    let opts = crate::load::Options { min_free_gb: 1e9, ..crate::load::Options::default() };
+    // memory than any host has, whatever the host's load. The backoff floor is off, so a runner with
+    // little free memory still gets a hold, not a backoff.
+    let opts = crate::load::Options { min_free_gb: 1e9, backoff_free_gb: 0.0, ..crate::load::Options::default() };
     let mut err = Vec::new();
     // What one call cost: (ps/lsof runs, sleeps) it made, and its report.
     let mut ask = || {
