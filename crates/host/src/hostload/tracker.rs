@@ -24,6 +24,9 @@ use crate::hostcpu::{self, Ticks};
 /// The host's CPU ticks off Linux (Mach on macOS).
 pub type TicksFn = Arc<dyn Fn() -> Option<Ticks> + Send + Sync>;
 
+/// The name of the reading loop's thread.
+pub const TRACKER_THREAD: &str = "spectra-load-tracker";
+
 /// One reading a second.
 pub const DEFAULT_TRACK_INTERVAL: Duration = Duration::from_secs(1);
 /// Enough history for idle's 5 second default window plus slack.
@@ -185,9 +188,8 @@ impl Tracker {
         if st.running || self.no_loop {
             return;
         }
-        st.running = true;
         let t = Arc::clone(self);
-        std::thread::spawn(move || t.run_loop());
+        st.running = std::thread::Builder::new().name(TRACKER_THREAD.into()).spawn(move || t.run_loop()).is_ok();
     }
 
     fn run_loop(&self) {

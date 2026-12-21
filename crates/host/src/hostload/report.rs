@@ -71,11 +71,17 @@ pub struct Report {
     /// Host-wide busy share over the sample window, in percent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub host_cpu_pct: Option<f64>,
-    /// The measured host CPU window; used only for the text line (and omitted from JSON).
-    #[serde(skip)]
+    /// The window `host_cpu_pct` was measured over; present with it. Through the daemon it can be
+    /// longer than `--sample` asked, as it comes from a held reading at least that old.
+    #[serde(skip_serializing_if = "gojson::is_empty")]
     pub host_cpu_window_ms: i64,
     pub elapsed_ms: i64,
     pub process_count: i64,
+    /// How old the process table behind the attribution (`cause`, `top_cpu`, `top_rss`,
+    /// `families`, `dirs`, `unknown`, `devices`, `process_count`) was; present only when a macOS
+    /// daemon answered from the table it holds. The verdict's inputs are always read for the call.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attribution_age_ms: Option<i64>,
     /// Present only on Linux when a cgroup limit applies. `cpus` and `available_gb` stay the
     /// host's; the verdict uses the cgroup's available memory when it is tighter. The load limit
     /// stays host-wide, as `load1` is.
@@ -351,6 +357,7 @@ pub fn build_report(opts: &ReportOptions, deps: &ReportDeps<'_>) -> Result<Repor
         host_cpu_window_ms: host_cpu.map_or(0, |h| h.window_ms),
         elapsed_ms: elapsed / 1_000_000,
         process_count: procs.len() as i64,
+        attribution_age_ms: None,
         cgroup,
         effective_cpus,
         effective_available_bytes,

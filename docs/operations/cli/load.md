@@ -53,12 +53,22 @@ milliseconds instead of sleeping through `--sample` or `--window`;
 `cpu_window_ms` / `window_ms` give the window actually measured, which can be
 a little longer than asked. Each reading also holds the host's CPU ticks, on
 macOS as well, so `host_cpu_pct` comes from the same held reading instead of
-a fresh `--sample` sleep. On macOS the daemon also holds the process table and
-working directories (`ps` and `lsof`, most of a local call's time) for a few
-seconds and refreshes them in the background while calls keep coming, so the
-attribution (`top_cpu`, `families`, `dirs`, `devices`) can be up to 30 seconds
-old while the verdict's inputs are read for each call. The first call after a
-quiet spell still waits the window. `spectra-mcp` keeps the same tracker in-process for its `load`
+a fresh `--sample` sleep; `host_cpu_window_ms` gives the window it covers,
+which through the daemon is at least `--sample` and can be longer: up to
+`--sample` plus 2 seconds or half of `--sample`, whichever is more. A
+`--sample` longer than the 12 seconds of readings the daemon keeps is slept
+out. On macOS the daemon also holds the process table and working directories
+(`ps` and `lsof`, most of a local call's time). A call is answered from the
+held table and, when it is a second old or more, starts collecting the next
+one in the background, so no call waits on `ps` and `lsof` while calls come at
+least every 10 minutes. The attribution (`cause`, `top_cpu`, `top_rss`,
+`families`, `dirs`, `unknown`, `devices`, `process_count`) can therefore be
+up to 10 minutes old, about the time since the previous call;
+`attribution_age_ms` gives its age, and is absent when the call collected the
+table itself. The verdict's inputs (load, memory, disk) are read for each
+call. The first call, or the first after 10 quiet minutes, still waits the
+window and collects the table itself; `elapsed_ms` then includes it.
+`spectra-mcp` keeps the same tracker in-process for its `load`
 and `idle` tools. `--no-daemon` (or `SPECTRA_NO_DAEMON=1`) measures locally;
 a missing or older daemon falls back to local measurement silently.
 

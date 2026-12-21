@@ -93,14 +93,15 @@ impl Sleeper for FakeSleeper {
 /// must end promptly on a signal or a cancelled call. Each slice is cut to what `clock` says is
 /// left, so the timer slack of every short sleep does not add up: on macOS 25 sleeps of 20 ms took
 /// about 165 ms longer than one sleep of 500 ms (#1363). A clock that does not move (a test's)
-/// still ends after the slices `d` adds up to.
+/// still ends after the slices `d` adds up to, and so does one stepped back: time before `start`
+/// counts as none gone, so the wait is never cut short by it.
 pub fn sleep_sliced(inner: &dyn Sleeper, clock: &dyn Clock, d: Duration, slice: Duration, stop: &dyn Fn() -> bool) {
     let start = clock.now();
     let mut left = d;
     while !left.is_zero() && !stop() {
         let step = left.min(slice);
         inner.sleep(step);
-        let gone = clock.now().duration_since(start).unsigned_abs();
+        let gone = Duration::try_from(clock.now().duration_since(start)).unwrap_or(Duration::ZERO);
         left = (left - step).min(d.saturating_sub(gone));
     }
 }
@@ -148,6 +149,32 @@ mod tests {
         let slept: Duration = s.slept.slept().iter().sum();
         assert_eq!(slept, Duration::from_millis(80), "slices are cut to what the clock says is left: {:?}", s.slept.slept());
         assert_eq!(clock.now(), Timestamp::UNIX_EPOCH + Duration::from_millis(100), "the wait ends on time");
+    }
+
+    /// A sleeper that steps a fake clock back an hour on its first sleep, as a wall-clock change
+    /// does, and moves it as asked after that.
+    struct StepBack<'a> {
+        clock: &'a FakeClock,
+        slept: FakeSleeper,
+    }
+
+    impl Sleeper for StepBack<'_> {
+        fn sleep(&self, d: Duration) {
+            if self.slept.slept().is_empty() {
+                self.clock.set(self.clock.now() - Duration::from_secs(3600));
+            }
+            self.slept.sleep(d);
+            self.clock.advance(d);
+        }
+    }
+
+    #[test]
+    fn a_clock_stepped_back_does_not_end_a_sliced_wait_early() {
+        let clock = FakeClock::new(Timestamp::UNIX_EPOCH + Duration::from_secs(7200));
+        let s = StepBack { clock: &clock, slept: FakeSleeper::new() };
+        sleep_sliced(&s, &clock, Duration::from_millis(100), Duration::from_millis(20), &|| false);
+        let slept: Duration = s.slept.slept().iter().sum();
+        assert_eq!(slept, Duration::from_millis(100), "the whole wait is slept: {:?}", s.slept.slept());
     }
 
     #[test]

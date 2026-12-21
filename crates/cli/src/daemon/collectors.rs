@@ -109,23 +109,29 @@ fn retype<A: Serialize, B: DeserializeOwned>(v: &A) -> Result<B, String> {
 
 /// `load.report`: the CPU windows from the tracker's readings and, off Linux, the process table
 /// from [`LoadTable`], so a warm daemon neither sleeps nor runs `ps` and `lsof` for a call.
+/// `elapsed_ms` covers the whole call, a table this call collected included, and
+/// `attribution_age_ms` says how old a held table was.
 fn load(ctx: &Ctx, tracker: &Arc<Tracker>) -> LoadFn {
     let (ctx, tracker) = (ctx.clone(), Arc::clone(tracker));
     let held = Arc::new(LoadTable::new(&ctx));
     Arc::new(move |req, token| {
         let c = bound(&ctx, token);
+        let start = c.clock.now();
         let baseline = |window: Duration| -> Option<Baseline> { tracker.baseline(window) };
         let host_baseline = |window: Duration| -> Option<Baseline> { tracker.host_baseline(window) };
         let watch = |dir: &str| tracker.watch_cgroup_cpu(dir);
-        let table = held.get(&c);
+        let served = held.get(&c);
         let extras = crate::load::Extras {
             baseline: Some(&baseline),
             host_baseline: Some(&host_baseline),
-            table: table.as_deref(),
+            table: served.as_ref().map(|s| s.table.as_ref()),
             cgroup_pid: req.caller_pid,
             watch_cgroup_cpu: Some(&watch),
         };
-        let report = crate::load::collect_with(&c, &req.options, &extras).map_err(|e| e.to_string())?;
+        let mut report = crate::load::collect_with(&c, &req.options, &extras).map_err(|e| e.to_string())?;
+        let took = i64::try_from(c.clock.now().duration_since(start).as_millis()).unwrap_or(0);
+        report.elapsed_ms = report.elapsed_ms.max(took);
+        report.attribution_age_ms = served.and_then(|s| s.age).map(|a| i64::try_from(a.as_millis()).unwrap_or(i64::MAX));
         encode(&report)
     })
 }
