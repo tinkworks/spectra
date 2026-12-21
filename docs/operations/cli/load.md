@@ -58,21 +58,28 @@ which through the daemon is at least `--sample` and can be longer: up to
 `--sample` plus 2 seconds or half of `--sample`, whichever is more. A
 `--sample` longer than the 12 seconds of readings the daemon keeps is slept
 out. On macOS the daemon also holds the process table and working directories
-(`ps` and `lsof`, most of a local call's time). A call is answered from the
-held table and, when it is a second old or more, starts collecting the next
-one in the background, so no call waits on `ps` and `lsof` while calls come at
-least every 10 minutes. The attribution (`cause`, `top_cpu`, `top_rss`,
-`families`, `dirs`, `unknown`, `devices`, `process_count`) can therefore be
-up to 10 minutes old, about the time since the previous call;
-`attribution_age_ms` gives its age, and is absent when the call collected the
-table itself. The verdict's inputs (load, memory, disk) are read for each
-call. The first call, or the first after 10 quiet minutes, still waits the
-window and collects the table itself; `elapsed_ms` then includes it.
+(`ps` and `lsof`, most of a local call's time). The held table is served only
+while it is at most 5 seconds old, so the processes named are the ones behind
+the verdict, not ones that have since ended or whose PIDs were reused; one a
+second old or more is refreshed in the background while it is served. When no
+table that young is held, a `hold` or `backoff`, which names a cause, collects
+its own and waits for it; an `admit`, which needs none, answers
+at once without attribution: `cause` kind `unattributed`, no rows,
+`process_count` 0, and the daemon starts collecting a table for the next call.
+`attribution_age_ms` gives the held table's age (at most 5000) and is absent
+when the call collected its table or attributed nothing; the text output adds
+it to the `cause` line (`(processes as of 2.3 s ago)`). The age is measured on
+the monotonic clock, so a wall-clock step does not change it. The attribution
+is `cause`, `top_cpu`, `top_rss`, `families`, `dirs`, `unknown`, `devices` and
+`process_count`; the verdict's inputs (load, memory, disk) are read for each
+call. The first call, or the first after 10 quiet minutes, still waits the CPU
+window; `elapsed_ms` includes any table the call collected.
 `spectra-mcp` keeps the same tracker in-process for its `load`
 and `idle` tools. `--no-daemon` (or `SPECTRA_NO_DAEMON=1`) measures locally;
 a missing or older daemon falls back to local measurement silently.
 
-The `cause` kind is `indexing`, `roots`, `ci-runner`, `disk`, `other` or `none`.
+The `cause` kind is `indexing`, `roots`, `ci-runner`, `disk`, `other`, `none`
+or, from a macOS daemon's `admit` (above), `unattributed`.
 `ci-runner` names work from a self-hosted CI runner on the host: a process
 with a GitHub Actions `Runner.Worker` / `Runner.Listener`, `gitlab-runner` or
 `buildkite-agent` ancestor, or a cwd under an `actions-runner*/_work/`

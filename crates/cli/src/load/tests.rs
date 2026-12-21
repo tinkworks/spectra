@@ -528,6 +528,28 @@ fn the_text_labels_align_and_the_basis_is_named() {
     }
 }
 
+// #1363 review: an attribution the call did not read itself (a daemon's held table) says how old
+// it is on the cause line, so it never reads as this call's; one the call read says nothing.
+#[test]
+fn the_text_shows_the_attributions_age_when_it_was_held() {
+    let cause_line = |age: Option<i64>| {
+        let r = Report {
+            cause: spectra_host::hostload::Cause { kind: "roots".into(), detail: "worktree a leads".into(), ..Default::default() },
+            attribution_age_ms: age,
+            ..sample_report()
+        };
+        let mut w = Vec::new();
+        write_text(&mut w, &r);
+        let text = String::from_utf8(w).expect("utf8");
+        text.lines().find(|l| l.starts_with("cause ")).expect("a cause line").to_string()
+    };
+    assert_eq!(cause_line(None), "cause    roots  worktree a leads");
+    assert_eq!(cause_line(Some(0)), "cause    roots  worktree a leads  (processes as of 0 ms ago)");
+    assert_eq!(cause_line(Some(850)), "cause    roots  worktree a leads  (processes as of 850 ms ago)");
+    assert_eq!(cause_line(Some(4_960)), "cause    roots  worktree a leads  (processes as of 5.0 s ago)");
+    assert_eq!(cause_line(Some(45_345)), "cause    roots  worktree a leads  (processes as of 45.3 s ago)");
+}
+
 #[test]
 fn the_api_rejects_invalid_options_and_reports_unreadable_load() {
     let fs = linux_fs("1 1 1 1/1 1", MEM16);

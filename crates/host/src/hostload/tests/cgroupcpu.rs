@@ -208,6 +208,7 @@ fn report_counting_sleeps(
             size: None,
             timeout: None,
         },
+        attribute: None,
     };
     let opts = ReportOptions { sample: GoDuration(sample_ms * 1_000_000), ..ReportOptions::default() };
     let r = build_report(&opts, &deps).expect("report");

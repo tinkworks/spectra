@@ -21,26 +21,68 @@ impl Clock for SystemClock {
     }
 }
 
-/// A clock that only moves when a test moves it.
+/// Time that only moves forward, for an age a wall-clock step must not freeze or stretch: the
+/// time since some fixed start. [`SystemMonotonic`] is std's `Instant`; a [`FakeClock`] is one
+/// too, moved only by [`FakeClock::advance`].
+pub trait Monotonic: Send + Sync {
+    fn since_start(&self) -> Duration;
+}
+
+/// The real monotonic clock, counting from when it was made.
+#[derive(Clone, Copy, Debug)]
+pub struct SystemMonotonic(std::time::Instant);
+
+impl SystemMonotonic {
+    #[allow(clippy::disallowed_methods)] // the one place the monotonic clock is read
+    pub fn new() -> Self {
+        SystemMonotonic(std::time::Instant::now())
+    }
+}
+
+impl Default for SystemMonotonic {
+    fn default() -> Self {
+        SystemMonotonic::new()
+    }
+}
+
+impl Monotonic for SystemMonotonic {
+    fn since_start(&self) -> Duration {
+        self.0.elapsed()
+    }
+}
+
+/// A clock that only moves when a test moves it. As a [`Monotonic`] it counts what
+/// [`FakeClock::advance`] added and ignores [`FakeClock::set`], which steps only the wall clock.
 #[derive(Debug)]
 pub struct FakeClock {
     now: Mutex<Timestamp>,
+    advanced: Mutex<Duration>,
 }
 
 impl FakeClock {
     pub fn new(start: Timestamp) -> Self {
-        FakeClock { now: Mutex::new(start) }
+        FakeClock { now: Mutex::new(start), advanced: Mutex::new(Duration::ZERO) }
     }
 
+    /// Steps the wall clock to `t`, forward or back; the monotonic time does not move.
     pub fn set(&self, t: Timestamp) {
         *lock(&self.now) = t;
     }
 
-    /// Moves the clock forward by `d` (saturating at jiff's maximum timestamp).
+    /// Moves the clock forward by `d` (saturating at jiff's maximum timestamp), the monotonic
+    /// time with it.
     pub fn advance(&self, d: Duration) {
         let mut now = lock(&self.now);
         let span = jiff::SignedDuration::try_from(d).unwrap_or(jiff::SignedDuration::MAX);
         *now = now.checked_add(span).unwrap_or(Timestamp::MAX);
+        let mut advanced = lock(&self.advanced);
+        *advanced = advanced.saturating_add(d);
+    }
+}
+
+impl Monotonic for FakeClock {
+    fn since_start(&self) -> Duration {
+        *lock(&self.advanced)
     }
 }
 
@@ -125,6 +167,7 @@ mod tests {
         assert_eq!(c.now(), Timestamp::new(1_795_785_301, 500_000_000).expect("ts"));
         c.set(start);
         assert_eq!(c.now(), start);
+        assert_eq!(c.since_start(), Duration::from_millis(1500), "a wall-clock step leaves the monotonic time alone");
     }
 
     /// A sleeper that moves a fake clock by more than it was asked, as macOS's timer slack does.

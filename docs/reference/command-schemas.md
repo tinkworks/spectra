@@ -85,9 +85,11 @@ host-wide busy share over the `--sample` window when it was sampled (Linux
 and macOS); it is omitted otherwise. `host_cpu_window_ms`, present with it,
 is the window it covers, which through the daemon can be longer than
 `--sample`. `attribution_age_ms` is present only when a macOS daemon answered
-from the process table it holds: the age of the table behind `cause`,
-`top_cpu`, `top_rss`, `families`, `dirs`, `unknown`, `devices` and
-`process_count` (see [spectra load](../operations/cli/load.md)). With a disk threshold set,
+from the process table it holds: the age, at most 5000, of the table behind
+`cause`, `top_cpu`, `top_rss`, `families`, `dirs`, `unknown`, `devices` and
+`process_count`. A `cause` kind of `unattributed` (a macOS daemon's `admit`
+with no table that young) means none of those was read for the answer (see
+[spectra load](../operations/cli/load.md)). With a disk threshold set,
 `min_free_disk_gb`, `backoff_free_disk_gb`, `disk_path` and (when readable)
 `disk_free_bytes` describe the volume of `--path`; the disk fields are
 omitted when both disk thresholds are 0. `spotlight` (macOS) reports

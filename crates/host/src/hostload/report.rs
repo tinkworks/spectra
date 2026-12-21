@@ -17,7 +17,7 @@ use super::devices::{DEFAULT_BOOT_WINDOW, Devices};
 use super::sample::{Baseline, Sampler};
 use super::source::LoadSource;
 use super::spotlight::{RootSpotlight, SpotlightProbe};
-use super::verdict::{Reading, Thresholds, decide};
+use super::verdict::{Reading, Thresholds, Verdict, decide};
 use crate::pressure::gopath;
 use crate::process::{self, Info};
 
@@ -78,8 +78,10 @@ pub struct Report {
     pub elapsed_ms: i64,
     pub process_count: i64,
     /// How old the process table behind the attribution (`cause`, `top_cpu`, `top_rss`,
-    /// `families`, `dirs`, `unknown`, `devices`, `process_count`) was; present only when a macOS
-    /// daemon answered from the table it holds. The verdict's inputs are always read for the call.
+    /// `families`, `dirs`, `unknown`, `devices`, `process_count`) was, on the monotonic clock;
+    /// present only when a macOS daemon answered from the table it holds, which it serves only
+    /// while at most 5 s old. Absent when the call read its own table or, with cause
+    /// `unattributed`, none. The verdict's inputs are always read for the call.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attribution_age_ms: Option<i64>,
     /// Present only on Linux when a cgroup limit applies. `cpus` and `available_gb` stay the
@@ -198,6 +200,10 @@ pub struct ReportDeps<'a> {
     /// Resolves roots; `None` means no resolution.
     pub eval_symlinks: Option<PathFn<'a>>,
     pub spotlight: SpotlightProbe<'a>,
+    /// Whether an answer with this verdict (before the cgroup CPU check, which only Linux has)
+    /// is attributed. When it says no, neither `procs` nor `cwds` is read and the cause is
+    /// [`analyze::CAUSE_UNATTRIBUTED`]; `None` attributes every answer.
+    pub attribute: Option<&'a dyn Fn(Verdict) -> bool>,
 }
 
 /// Go's `ResolveRoots`: each non-empty root made absolute (`abs`) and symlink-resolved (`eval`),
@@ -282,9 +288,11 @@ pub fn build_report(opts: &ReportOptions, deps: &ReportDeps<'_>) -> Result<Repor
     };
     let load_source = deps.load;
     let cpu_ticks = || load_source.cpu_ticks();
+    let attribute = deps.attribute.is_none_or(|f| f(dec.verdict));
+    let no_procs = Vec::new;
     let sampler = Sampler {
         host: deps.host,
-        collect: deps.procs,
+        collect: if attribute { deps.procs } else { &no_procs },
         clock: Some(deps.clock),
         sleeper: deps.sleeper,
         baseline: deps.baseline.map(|_| &baseline as &dyn Fn(Duration) -> Option<Baseline>),
@@ -307,6 +315,7 @@ pub fn build_report(opts: &ReportOptions, deps: &ReportDeps<'_>) -> Result<Repor
     let pids: Vec<i64> = procs.iter().map(|p| p.pid).collect();
     let root_list = resolve_roots(&opts.roots, deps.abs, deps.eval_symlinks);
     let cwds: BTreeMap<i64, String> = match deps.cwds {
+        _ if !attribute => BTreeMap::new(),
         Some(f) => f(&pids),
         None => deps.host.cwds(&pids),
     };
@@ -323,6 +332,9 @@ pub fn build_report(opts: &ReportOptions, deps: &ReportDeps<'_>) -> Result<Repor
             format!("volume of {} free space could not be read", opts.path)
         };
         Cause { kind: analyze::CAUSE_DISK.to_string(), detail, ..Cause::default() }
+    } else if !attribute {
+        let detail = format!("not attributed: a {} answer needs no cause, so no process table was read for it", verdict.as_str());
+        Cause { kind: analyze::CAUSE_UNATTRIBUTED.to_string(), detail, ..Cause::default() }
     } else {
         cause
     };

@@ -11,6 +11,7 @@ use std::fmt;
 use std::io::Write;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use spectra_base::gojson::{Encoder, GoDuration};
 use spectra_host::hostload::{
@@ -78,9 +79,13 @@ pub struct Extras<'a> {
     /// An earlier reading with host CPU ticks (the daemon's tracker's), so macOS need not sleep
     /// through the host CPU window either.
     pub host_baseline: Option<&'a dyn Fn(std::time::Duration) -> Option<hostload::Baseline>>,
-    /// A recent process table and its working directories (the daemon's, see [`table`]) in place
-    /// of collecting them now.
-    pub table: Option<&'a Table>,
+    /// The process table and its working directories (the daemon's, see [`table`]) in place of
+    /// collecting them now. Called only when the answer is attributed, and it must give the same
+    /// table each time it is called.
+    pub table: Option<&'a dyn Fn() -> Arc<Table>>,
+    /// Whether an answer with this verdict is attributed (`hostload::ReportDeps::attribute`);
+    /// `None` attributes every answer.
+    pub attribute: Option<&'a dyn Fn(hostload::verdict::Verdict) -> bool>,
     /// Whose cgroup the report describes; zero is this process's.
     pub cgroup_pid: i64,
     /// Asks the tracker behind `baseline` to read this cgroup directory's `cpu.stat` with every
@@ -125,10 +130,10 @@ pub fn collect_with(ctx: &Ctx, opts: &Options, extras: &Extras<'_>) -> Result<Re
     let source = NoDetails(ctx.processes.as_ref());
     let seams = process::Seams { source: &source, ..ctx.process_seams(os) };
     let procs = || match extras.table {
-        Some(t) => t.procs.clone(),
+        Some(t) => t().procs.clone(),
         None => process::collect_all(&seams, &CollectOptions::default()),
     };
-    let held_cwds = |_: &[i64]| extras.table.map(|t| t.cwds.clone()).unwrap_or_default();
+    let held_cwds = |_: &[i64]| extras.table.map(|t| t().cwds.clone()).unwrap_or_default();
     let exists = |p: &str| ctx.fs.symlink_metadata(Path::new(p)).is_ok();
     let abs = |p: &str| resolve::abs(p, ctx.load.cwd().as_deref());
     let eval = |p: &str| resolve::eval_symlinks(ctx.fs.as_ref(), p).ok();
@@ -155,6 +160,7 @@ pub fn collect_with(ctx: &Ctx, opts: &Options, extras: &Extras<'_>) -> Result<Re
             Box::new(read_file),
             Box::new(size),
         ),
+        attribute: extras.attribute,
     };
     hostload::build_report(opts, &deps).map_err(Error::Measure)
 }
@@ -364,7 +370,7 @@ pub fn write_text(w: &mut dyn Write, r: &Report) {
             let _ = writeln!(w, "host-cpu {}% busy", f(p, 1));
         }
     }
-    let _ = writeln!(w, "cause    {}  {}", r.cause.kind, r.cause.detail);
+    let _ = writeln!(w, "cause    {}  {}{}", r.cause.kind, r.cause.detail, attribution_age(r.attribution_age_ms));
     for n in &r.notes {
         let _ = writeln!(w, "note     {n}");
     }
@@ -391,6 +397,16 @@ pub fn write_text(w: &mut dyn Write, r: &Report) {
     write_devices(w, &r.devices);
     write_spotlight(w, &r.spotlight);
     let _ = writeln!(w, "elapsed  {} ms", r.elapsed_ms);
+}
+
+/// How old the process table behind the cause and the rows below it is, when this call did not
+/// read it itself (a daemon's held table), so an older attribution never reads as this call's.
+fn attribution_age(ms: Option<i64>) -> String {
+    match ms {
+        None => String::new(),
+        Some(ms) if ms < 1000 => format!("  (processes as of {ms} ms ago)"),
+        Some(ms) => format!("  (processes as of {} s ago)", f(ms as f64 / 1000.0, 1)),
+    }
 }
 
 fn gib(b: u64) -> f64 {
