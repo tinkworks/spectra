@@ -24,10 +24,10 @@ same PR, and the PR body lists every changed case and why.
 - **Injected seams.** Time, environment, subprocesses and the filesystem go through
   `spectra_base::{clock::Clock, env::Env, proc::Runner, fs::Fs}`, carried by the command's
   `Ctx`; a command that needs a running child's pid (`spectra measure`) starts it through
-  `spectra_base::job::Spawner`, whose `wait4` call lives in `kae-spectra-sys`. `clippy.toml` denies the direct std calls (`SystemTime::now`, `std::env::var`,
+  `spectra_base::job::Spawner`, whose `wait4` call lives in `spectra-sys`. `clippy.toml` denies the direct std calls (`SystemTime::now`, `std::env::var`,
   `Command::new`, `std::fs::*`, `thread::sleep`, ...); only the real implementations in
   `spectra-base` allow them locally.
-- **`unsafe` only in `kae-spectra-sys`** (`crates/sys`: Mach, sysctl, libproc, IOReport FFI).
+- **`unsafe` only in `spectra-sys`** (`crates/sys`: Mach, sysctl, libproc, IOReport FFI).
   Every other crate forbids unsafe code.
 - **Host-OS aware.** Anything that invokes or shells out to another tool selects the binary,
   path and parser per OS through `spectra_base::hostos::Kind`, while `proc::Runner` stays the
@@ -102,9 +102,9 @@ For docs changes: `make docs-validate` (mkdocs nav + lychee link check).
 | Path | Package | Holds |
 | --- | --- | --- |
 | `crates/protocol/` | `kae-spectra-protocol` | Wire contract: envelopes, framing, error codes, capabilities, release manifest |
-| `crates/sys/` | `kae-spectra-sys` | All `unsafe` FFI |
+| `crates/sys/` | `spectra-sys` | All `unsafe` FFI |
 | `crates/base/` | `kae-spectra-base` | Seams (`hostos`, `proc`, `clock`, `env`, `fs`), `fsutil`, `gojson`, plist |
-| `crates/host/` | `kae-spectra-host` | Cross-platform collectors: memory, processes, network, storage, toolchain, load |
+| `crates/host/` | `spectra-host` | Cross-platform collectors: memory, processes, network, storage, toolchain, load |
 | `crates/macos/` | `kae-spectra-macos` | `.app` inspection (`detect`), launchd, TCC, crash reports, macOS tool wrappers |
 | `crates/jvm/` | `kae-spectra-jvm` | JVM discovery, thread dumps, heap, GC, attach; embeds the agent jar |
 | `crates/store/` | `kae-spectra-store` | SQLite store, snapshots, blob cache, diffs, database inspection |

@@ -126,9 +126,9 @@ crate, which installs `spectra`) and every workspace crate it depends on, so
 `cargo install kae-spectra` resolves from crates.io alone:
 
 `kae-spectra`, `kae-spectra-base`, `kae-spectra-daemon`, `kae-spectra-helper`,
-`kae-spectra-host`, `kae-spectra-intel`, `kae-spectra-jvm`,
+`spectra-host`, `kae-spectra-intel`, `kae-spectra-jvm`,
 `kae-spectra-macos`, `kae-spectra-netcore`, `kae-spectra-protocol`,
-`kae-spectra-rules`, `kae-spectra-store` and `kae-spectra-sys`.
+`kae-spectra-rules`, `kae-spectra-store` and `spectra-sys`.
 
 Everything else keeps the workspace default `publish = false`:
 `spectra-contract` (test-only), `kae-spectra-release` (release tooling),
