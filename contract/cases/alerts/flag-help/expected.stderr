@@ -1,10 +1,16 @@
 Usage of alerts:
+  -by string
+    	who sets the mark (default "cli")
   -json
     	output JSON
   -limit int
     	maximum alerts (default 100)
+  -mark string
+    	list or export by mark: useful, noise, marked, or unmarked
   -no-daemon
     	disable daemon access
+  -note string
+    	a short note kept with the mark
   -samples
     	include host samples when watching
   -state string

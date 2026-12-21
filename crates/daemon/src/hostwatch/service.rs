@@ -17,7 +17,7 @@ use spectra_base::logger::{self, Logger, Value};
 use spectra_base::proc::{CancelToken, OsRunner, Runner};
 use spectra_host::process::{HostProcesses, ProcessSource};
 use spectra_host::spawnorigin;
-use spectra_store::store::{AlertRow, ProcessMetricRow};
+use spectra_store::store::{AlertMarkRow, AlertRow, ProcessMetricRow};
 
 use super::config::Config;
 use super::engine::Engine;
@@ -174,6 +174,7 @@ pub(super) fn to_row(a: &Alert) -> AlertRow {
         fired_at: a.fired_at,
         resolved_at: a.resolved_at,
         acked_at: a.acked_at,
+        mark: a.mark.as_ref().map(|m| AlertMarkRow { label: m.label.clone(), by: m.by.clone(), at: m.at, note: m.note.clone() }),
     }
 }
 
@@ -189,6 +190,7 @@ pub(super) fn from_row(r: &AlertRow) -> Alert {
         resolved_at: r.resolved_at,
         acked_at: r.acked_at,
         spawn: None,
+        mark: r.mark.as_ref().map(|m| super::model::AlertMark { label: m.label.clone(), by: m.by.clone(), at: m.at, note: m.note.clone() }),
     }
 }
 
@@ -509,8 +511,40 @@ impl Service {
 
     /// Stored alerts in `state` (`firing`, `resolved` or `all`) (Go's `Alerts`).
     pub fn alerts(&self, state: &str, limit: i64) -> Result<Vec<Alert>, String> {
-        let rows = self.store()?.list_alerts(state, limit).map_err(|e| e.to_string())?;
+        self.alerts_marked(state, "", limit)
+    }
+
+    /// [`Service::alerts`] filtered by mark: `useful`, `noise`, `marked`, `unmarked` or `""`.
+    pub fn alerts_marked(&self, state: &str, mark: &str, limit: i64) -> Result<Vec<Alert>, String> {
+        let rows = self.store()?.list_alerts_marked(state, mark, limit).map_err(|e| e.to_string())?;
         Ok(rows.iter().map(from_row).collect())
+    }
+
+    /// Marks alert `id` `label` (`useful` or `noise`) for `by`, replacing an earlier mark, or
+    /// clears its mark when `label` is empty. A missing alert is [`StoreError::not_found`].
+    pub fn mark(&self, id: &str, label: &str, by: &str, note: &str) -> StoreResult<Alert> {
+        let at = GoTime::utc(self.clock.now());
+        let mark = (!label.is_empty()).then(|| AlertMarkRow { label: label.to_string(), by: by.to_string(), at, note: note.to_string() });
+        let row = self.store().map_err(super::store::StoreError::new)?.mark_alert(id, mark.as_ref())?;
+        let alert = from_row(&row);
+        lock(&self.core).engine.set_mark(id, alert.mark.clone());
+        Ok(alert)
+    }
+
+    /// The marked alerts (`mark` `useful`, `noise` or `marked`) with their sample windows, newest
+    /// fired first, at most `limit`.
+    pub fn export_marked(&self, mark: &str, limit: i64) -> Result<Vec<super::model::LabeledAlert>, String> {
+        let store = self.store()?;
+        let rows = store.list_alerts_marked("all", mark, limit).map_err(|e| e.to_string())?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let mut samples = Vec::new();
+            for s in store.alert_window_samples(row).map_err(|e| e.to_string())? {
+                samples.push(serde_json::from_slice::<Sample>(&s.json).map_err(|e| format!("watch decode sample: {e}"))?);
+            }
+            out.push(super::model::LabeledAlert { alert: from_row(row), samples });
+        }
+        Ok(out)
     }
 
     /// Acknowledges alert `id` (Go's `Ack`); a missing one is [`StoreError::not_found`].

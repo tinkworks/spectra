@@ -27,7 +27,9 @@ mod snapshots;
 mod tests;
 
 pub use convert::{from_snapshot, granted_perms_from_snapshot, login_items_from_snapshot, processes_from_snapshot};
-pub use hostwatch::{AlertRow, HostSampleRow};
+pub use hostwatch::{
+    ALERT_WINDOW_AFTER_NANOS, ALERT_WINDOW_BEFORE_NANOS, AlertMarkRow, AlertRow, HostSampleRow, MARK_LABELS, MARK_NOTE_MAX,
+};
 pub use issues::{AppliedFixInput, AppliedFixRow, FindingInput, IssueRow, IssueStatus, issue_statuses, parse_issue_status};
 pub use metrics::{AppChurnRow, ProcessMetricRow};
 pub use rows::{GrantedPermRow, LoginItemRow, ProcessSnapshotRow, SnapshotRows};

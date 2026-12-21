@@ -179,6 +179,75 @@ fn the_tools_read_the_running_daemon() {
 }
 
 #[test]
+fn the_alerts_tool_marks_changes_clears_filters_and_exports_alerts() {
+    let (dir, script) = (Dir::new(), Arc::new(Script::default()));
+    script.set(1.5, "critical");
+    let daemon = Daemon::start(&dir, &script);
+    daemon.tick();
+    let reg = tools::registry(ctx(&dir, false));
+    let (_, listed) = call(&reg, "alerts", "{}");
+    let id = listed["raw"][0]["id"].as_str().expect("alert id").to_string();
+    assert!(listed["raw"][0].get("mark").is_none(), "an unmarked alert has no mark: {listed}");
+
+    let (err, marked) = call(&reg, "alerts", &format!(r#"{{"action":"mark","id":"{id}","mark":"noise","note":"a build"}}"#));
+    assert!(!err, "{marked}");
+    let m = &marked["raw"]["mark"];
+    assert!(m["label"] == "noise" && m["by"] == "mcp" && m["note"] == "a build" && m["at"].is_string(), "{marked}");
+    let (_, current) = call(&reg, "host_health", "{}");
+    assert_eq!(current["raw"]["active_alerts"][0]["mark"]["label"], "noise", "the active alert carries it: {current}");
+
+    let (err, changed) = call(&reg, "alerts", &format!(r#"{{"action":"mark","id":"{id}","mark":"useful","by":"reviewer"}}"#));
+    assert!(!err && changed["raw"]["mark"]["label"] == "useful" && changed["raw"]["mark"]["by"] == "reviewer", "{changed}");
+    assert!(changed["raw"]["mark"].get("note").is_none(), "a new mark replaces the note: {changed}");
+    let count = |filter: &str| {
+        let (err, v) = call(&reg, "alerts", &format!(r#"{{"state":"all","mark":"{filter}"}}"#));
+        assert!(!err, "{v}");
+        v["raw"].as_array().map_or(0, Vec::len)
+    };
+    assert_eq!((count("useful"), count("noise"), count("marked"), count("unmarked")), (1, 0, 1, 0));
+
+    let (err, exported) = call(&reg, "alerts", r#"{"action":"export"}"#);
+    assert!(!err, "{exported}");
+    let row = &exported["raw"][0];
+    assert!(row["alert"]["id"] == id.as_str() && row["alert"]["mark"]["label"] == "useful", "{exported}");
+    assert!(row["samples"].as_array().is_some_and(|s| !s.is_empty() && s[0]["memory_pressure"] == "critical"), "{exported}");
+    let (_, noise) = call(&reg, "alerts", r#"{"action":"export","mark":"noise"}"#);
+    assert_eq!(noise["raw"].as_array().map(Vec::len), Some(0), "{noise}");
+
+    let (err, cleared) = call(&reg, "alerts", &format!(r#"{{"action":"unmark","id":"{id}"}}"#));
+    assert!(!err && cleared["raw"].get("mark").is_none(), "{cleared}");
+    assert_eq!((count("marked"), count("unmarked")), (0, 1));
+
+    daemon.stop();
+}
+
+#[test]
+fn the_alerts_tool_refuses_a_bad_mark_and_an_unknown_alert() {
+    let (dir, script) = (Dir::new(), Arc::new(Script::default()));
+    script.set(1.5, "critical");
+    let daemon = Daemon::start(&dir, &script);
+    daemon.tick();
+    let reg = tools::registry(ctx(&dir, false));
+    let (err, missing) = call(&reg, "alerts", r#"{"action":"mark","id":"nope","mark":"noise"}"#);
+    assert!(
+        err && missing["error"] == "daemon_error" && missing["message"].as_str().unwrap_or_default().contains("unknown alert id"),
+        "{missing}"
+    );
+    let (err, missing) = call(&reg, "alerts", r#"{"action":"unmark","id":"nope"}"#);
+    assert!(err && missing["error"] == "daemon_error", "{missing}");
+    for (args, want) in [
+        (r#"{"action":"mark","id":"x","mark":"maybe"}"#.to_string(), "mark must be useful or noise"),
+        (r#"{"action":"mark","mark":"noise"}"#.to_string(), "id is required for mark"),
+        (r#"{"mark":"maybe"}"#.to_string(), "mark must be useful, noise, marked, or unmarked"),
+        (r#"{"action":"export","mark":"unmarked"}"#.to_string(), "mark must be useful, noise, or marked"),
+    ] {
+        let (err, v) = call(&reg, "alerts", &args);
+        assert!(err && v.as_str().unwrap_or_default().contains(want), "{args}: {v}");
+    }
+    daemon.stop();
+}
+
+#[test]
 fn a_daemon_that_stops_answering_is_not_running_and_no_daemon_env_hides_a_running_one() {
     let (dir, script) = (Dir::new(), Arc::new(Script::default()));
     script.set(0.5, "normal");

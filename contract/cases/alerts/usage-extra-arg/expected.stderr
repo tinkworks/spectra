@@ -1,1 +1,1 @@
-usage: spectra alerts [--state firing|resolved|all] [--limit N] [--json] | ack <id> | watch [--samples] | health
+usage: spectra alerts [--state firing|resolved|all] [--mark useful|noise|marked|unmarked] [--limit N] [--json] | ack <id> | mark <id> useful|noise [--note TEXT] [--by NAME] | unmark <id> | export [--mark useful|noise|marked] [--limit N] | watch [--samples] | health

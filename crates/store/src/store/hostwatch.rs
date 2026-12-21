@@ -34,9 +34,43 @@ pub struct AlertRow {
     pub resolved_at: Option<GoTime>,
     #[serde(rename = "AckedAt")]
     pub acked_at: Option<GoTime>,
+    /// Whether someone judged the alert useful or noise; [`Db::upsert_alert`] never changes it.
+    #[serde(rename = "Mark", skip_serializing_if = "Option::is_none")]
+    pub mark: Option<AlertMarkRow>,
 }
 
+/// A judgement of one alert, kept so a later model can learn which alerts matter.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct AlertMarkRow {
+    /// One of [`MARK_LABELS`].
+    #[serde(rename = "Label")]
+    pub label: String,
+    /// Who or what set it: `cli`, `mcp`, or the name the caller gave.
+    #[serde(rename = "By")]
+    pub by: String,
+    #[serde(rename = "At")]
+    pub at: GoTime,
+    #[serde(rename = "Note")]
+    pub note: String,
+}
+
+/// The labels an alert can be marked with.
+pub const MARK_LABELS: [&str; 2] = ["useful", "noise"];
+
+/// The longest note a mark keeps, in characters.
+pub const MARK_NOTE_MAX: usize = 280;
+
+/// How much of the host's history before an alert fired is its sample window.
+pub const ALERT_WINDOW_BEFORE_NANOS: i64 = 15 * 60 * 1_000_000_000;
+/// How much after it fired.
+pub const ALERT_WINDOW_AFTER_NANOS: i64 = 5 * 60 * 1_000_000_000;
+
+/// The columns every build writes. The mark columns came later; leaving them out of the upsert
+/// keeps a mark across the engine's rewrites and keeps an older build's writes working.
 const ALERT_COLUMNS: &str = "id,key,severity,title,detail,state,fired_at_nano,resolved_at_nano,acked_at_nano";
+/// What a read selects.
+const ALERT_SELECT: &str =
+    "id,key,severity,title,detail,state,fired_at_nano,resolved_at_nano,acked_at_nano,mark_label,mark_by,mark_at_nano,mark_note";
 
 fn alert_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<AlertRow> {
     Ok(AlertRow {
@@ -49,6 +83,27 @@ fn alert_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<AlertRow> {
         fired_at: from_unix_nano(r.get(6)?),
         resolved_at: r.get::<_, Option<i64>>(7)?.map(from_unix_nano),
         acked_at: r.get::<_, Option<i64>>(8)?.map(from_unix_nano),
+        mark: match r.get::<_, Option<String>>(9)? {
+            Some(label) => Some(AlertMarkRow {
+                label,
+                by: r.get::<_, Option<String>>(10)?.unwrap_or_default(),
+                at: r.get::<_, Option<i64>>(11)?.map(from_unix_nano).unwrap_or_else(GoTime::zero),
+                note: r.get::<_, Option<String>>(12)?.unwrap_or_default(),
+            }),
+            None => None,
+        },
+    })
+}
+
+/// The `WHERE` term of a mark filter: `""` lists every alert.
+fn mark_filter(mark: &str) -> Result<Option<&'static str>, Error> {
+    Ok(match mark {
+        "" => None,
+        "useful" => Some("mark_label='useful'"),
+        "noise" => Some("mark_label='noise'"),
+        "marked" => Some("mark_label IS NOT NULL"),
+        "unmarked" => Some("mark_label IS NULL"),
+        other => return Err(Error::Other(format!("store: unknown mark filter {other:?} (valid: useful, noise, marked, unmarked)"))),
     })
 }
 
@@ -147,7 +202,7 @@ impl Db {
         let conn = self.conn();
         let mut stmt = conn
             .prepare(&format!(
-                "SELECT {ALERT_COLUMNS} FROM alerts WHERE fired_at_nano BETWEEN ?1 AND ?2 OR acked_at_nano BETWEEN ?1 AND ?2 OR resolved_at_nano BETWEEN ?1 AND ?2 ORDER BY fired_at_nano DESC LIMIT ?3"
+                "SELECT {ALERT_SELECT} FROM alerts WHERE fired_at_nano BETWEEN ?1 AND ?2 OR acked_at_nano BETWEEN ?1 AND ?2 OR resolved_at_nano BETWEEN ?1 AND ?2 ORDER BY fired_at_nano DESC LIMIT ?3"
             ))
             .map_err(wrap)?;
         let rows = stmt.query_map(params![from, until, limit], alert_row).map_err(wrap)?;
@@ -156,17 +211,74 @@ impl Db {
 
     /// Go's `ListAlerts`: newest fired first; `state` "" or `all` lists every state.
     pub fn list_alerts(&self, state: &str, limit: i64) -> Result<Vec<AlertRow>, Error> {
+        self.list_alerts_marked(state, "", limit)
+    }
+
+    /// [`Db::list_alerts`] that also filters by mark: `useful`, `noise`, `marked`, `unmarked`, or
+    /// `""` for every alert.
+    pub fn list_alerts_marked(&self, state: &str, mark: &str, limit: i64) -> Result<Vec<AlertRow>, Error> {
         let limit = if limit <= 0 || limit > 2000 { 2000 } else { limit };
+        let by_mark = mark_filter(mark)?;
         let conn = self.conn();
-        let filtered = !state.is_empty() && state != "all";
-        let q = format!(
-            "SELECT {ALERT_COLUMNS} FROM alerts{} ORDER BY fired_at_nano DESC LIMIT ?",
-            if filtered { " WHERE state=?" } else { "" }
-        );
+        let by_state = !state.is_empty() && state != "all";
+        let terms: Vec<&str> = by_state.then_some("state=?1").into_iter().chain(by_mark).collect();
+        let filter = if terms.is_empty() { String::new() } else { format!(" WHERE {}", terms.join(" AND ")) };
+        let q = format!("SELECT {ALERT_SELECT} FROM alerts{filter} ORDER BY fired_at_nano DESC LIMIT ?2");
         let mut stmt = conn.prepare(&q).map_err(|e| Error::wrap("store: list alerts", super::sqlite_text(&e)))?;
-        let rows = if filtered { stmt.query_map(params![state, limit], alert_row) } else { stmt.query_map(params![limit], alert_row) }
-            .map_err(|e| Error::wrap("store: list alerts", super::sqlite_text(&e)))?;
+        let rows = if by_state {
+            stmt.query_map(params![state, limit], alert_row)
+        } else {
+            stmt.query_map(params![rusqlite::types::Null, limit], alert_row)
+        }
+        .map_err(|e| Error::wrap("store: list alerts", super::sqlite_text(&e)))?;
         rows.collect::<rusqlite::Result<_>>().map_err(|e| Error::wrap("store: scan alert", super::sqlite_text(&e)))
+    }
+
+    /// Sets alert `id`'s mark, replacing any earlier one, or clears it when `mark` is `None`, and
+    /// returns the alert; [`Error::NotFound`] for no such id. The label must be one of
+    /// [`MARK_LABELS`] and the note at most [`MARK_NOTE_MAX`] characters.
+    pub fn mark_alert(&self, id: &str, mark: Option<&AlertMarkRow>) -> Result<AlertRow, Error> {
+        if let Some(m) = mark {
+            if !MARK_LABELS.contains(&m.label.as_str()) {
+                return Err(Error::Other(format!("store: unknown mark {:?} (valid: useful, noise)", m.label)));
+            }
+            if m.note.chars().count() > MARK_NOTE_MAX {
+                return Err(Error::Other(format!("store: mark note longer than {MARK_NOTE_MAX} characters")));
+            }
+        }
+        let conn = self.conn();
+        let n = conn
+            .execute(
+                "UPDATE alerts SET mark_label=?,mark_by=?,mark_at_nano=?,mark_note=? WHERE id=?",
+                params![
+                    mark.map(|m| m.label.as_str()),
+                    mark.map(|m| m.by.as_str()),
+                    mark.map(|m| unix_nano(m.at.instant)),
+                    mark.map(|m| m.note.as_str()),
+                    id
+                ],
+            )
+            .map_err(|e| Error::wrap("store: mark alert", super::sqlite_text(&e)))?;
+        if n == 0 {
+            return Err(Error::NotFound);
+        }
+        conn.query_row(&format!("SELECT {ALERT_SELECT} FROM alerts WHERE id=?"), [id], alert_row).optional()?.ok_or(Error::NotFound)
+    }
+
+    /// The samples of `a`'s window, from [`ALERT_WINDOW_BEFORE_NANOS`] before it fired to
+    /// [`ALERT_WINDOW_AFTER_NANOS`] after, oldest first.
+    pub fn alert_window_samples(&self, a: &AlertRow) -> Result<Vec<HostSampleRow>, Error> {
+        let fired = unix_nano(a.fired_at.instant);
+        let (from, until) = (
+            from_unix_nano(fired.saturating_sub(ALERT_WINDOW_BEFORE_NANOS)),
+            from_unix_nano(fired.saturating_add(ALERT_WINDOW_AFTER_NANOS)),
+        );
+        let mut out = Vec::new();
+        self.scan_host_samples(from, until, &mut |at, json| {
+            out.push(HostSampleRow { at, json: json.to_vec() });
+            true
+        })?;
+        Ok(out)
     }
 
     /// Go's `AckAlert`: stamps the alert acknowledged at `at` and returns it;
@@ -179,7 +291,7 @@ impl Db {
         if n == 0 {
             return Err(Error::NotFound);
         }
-        conn.query_row(&format!("SELECT {ALERT_COLUMNS} FROM alerts WHERE id=?"), [id], alert_row).optional()?.ok_or(Error::NotFound)
+        conn.query_row(&format!("SELECT {ALERT_SELECT} FROM alerts WHERE id=?"), [id], alert_row).optional()?.ok_or(Error::NotFound)
     }
 
     /// Go's `PruneResolvedAlerts`: resolved alerts older than `keep_days` (0 keeps 30).

@@ -1,5 +1,5 @@
-//! `spectra alerts` (`cmd/spectra/alerts.go`): list, acknowledge, watch and summarize the alerts
-//! of the running daemon's host monitoring. It never starts a daemon: it answers from one that is
+//! `spectra alerts` (`cmd/spectra/alerts.go`): list, acknowledge, mark, export, watch and
+//! summarize the alerts of the running daemon's host monitoring. It never starts a daemon: it answers from one that is
 //! already there, through [`spectra_daemon::watchclient`].
 
 use std::io::{self, Write};
@@ -10,7 +10,7 @@ use jiff::Timestamp;
 use serde::Serialize;
 use spectra_base::goduration::{format_duration, round};
 use spectra_base::gojson::{Encoder, GoDuration, GoTime};
-use spectra_daemon::hostwatch::{Alert, Event, Sample, SpawnState};
+use spectra_daemon::hostwatch::{Alert, Event, LabeledAlert, Sample, SpawnState};
 use spectra_daemon::stop::Stop;
 use spectra_daemon::watchclient::{self, WatchClient};
 
@@ -25,7 +25,7 @@ pub const DAEMON_NOT_RUNNING: &str =
 pub const DAEMON_ACCESS_DISABLED: &str =
     "daemon access is disabled (--no-daemon or SPECTRA_NO_DAEMON); `spectra alerts` requires the daemon";
 
-const USAGE: &str = "usage: spectra alerts [--state firing|resolved|all] [--limit N] [--json] | ack <id> | watch [--samples] | health";
+const USAGE: &str = "usage: spectra alerts [--state firing|resolved|all] [--mark useful|noise|marked|unmarked] [--limit N] [--json] | ack <id> | mark <id> useful|noise [--note TEXT] [--by NAME] | unmark <id> | export [--mark useful|noise|marked] [--limit N] | watch [--samples] | health";
 
 /// A connection to the daemon (Go's `alertClient`).
 pub trait Client {
@@ -35,6 +35,12 @@ pub trait Client {
     /// The stored alerts; `None` is the daemon's `null`, which Go prints as `null`.
     fn alerts(&self, state: &str, limit: i64) -> Result<Option<Vec<Alert>>, String>;
     fn ack(&self, id: &str) -> Result<Alert, String>;
+    /// The stored alerts with mark `mark` (`useful`, `noise`, `marked` or `unmarked`).
+    fn alerts_marked(&self, state: &str, mark: &str, limit: i64) -> Result<Option<Vec<Alert>>, String>;
+    /// Sets alert `id`'s mark as `by`, or clears it when `mark` is empty.
+    fn mark(&self, id: &str, mark: &str, by: &str, note: &str) -> Result<Alert, String>;
+    /// The marked alerts with their sample windows.
+    fn export(&self, mark: &str, limit: i64) -> Result<Option<Vec<LabeledAlert>>, String>;
     /// Delivers events (and samples, when asked) until `stop` rises or the connection fails.
     fn subscribe(
         &self,
@@ -80,6 +86,18 @@ impl Client for WatchClient {
         WatchClient::ack(self, id).map_err(|e| e.to_string())
     }
 
+    fn alerts_marked(&self, state: &str, mark: &str, limit: i64) -> Result<Option<Vec<Alert>>, String> {
+        WatchClient::alerts_marked(self, state, mark, limit).map_err(|e| e.to_string())
+    }
+
+    fn mark(&self, id: &str, mark: &str, by: &str, note: &str) -> Result<Alert, String> {
+        WatchClient::mark(self, id, mark, by, note).map_err(|e| e.to_string())
+    }
+
+    fn export(&self, mark: &str, limit: i64) -> Result<Option<Vec<LabeledAlert>>, String> {
+        WatchClient::export(self, mark, limit).map_err(|e| e.to_string())
+    }
+
     fn subscribe(
         &self,
         stop: &Stop,
@@ -104,6 +122,10 @@ pub struct FixedDaemon {
     pub alerts_error: String,
     pub ack: Option<Alert>,
     pub ack_error: String,
+    pub mark: Option<Alert>,
+    pub mark_error: String,
+    pub export: Option<Vec<LabeledAlert>>,
+    pub export_error: String,
     pub stream: Vec<FixedItem>,
     pub subscribe_error: String,
 }
@@ -158,6 +180,20 @@ impl Client for FixedDaemon {
         Ok(self.ack.clone().unwrap_or_default())
     }
 
+    fn alerts_marked(&self, state: &str, _: &str, limit: i64) -> Result<Option<Vec<Alert>>, String> {
+        self.alerts(state, limit)
+    }
+
+    fn mark(&self, _: &str, _: &str, _: &str, _: &str) -> Result<Alert, String> {
+        err_of(&self.mark_error)?;
+        Ok(self.mark.clone().unwrap_or_default())
+    }
+
+    fn export(&self, _: &str, _: i64) -> Result<Option<Vec<LabeledAlert>>, String> {
+        err_of(&self.export_error)?;
+        Ok(self.export.clone())
+    }
+
     fn subscribe(&self, _: &Stop, samples: bool, on_event: &mut dyn FnMut(Event), on_sample: &mut dyn FnMut(Sample)) -> Result<(), String> {
         for item in &self.stream {
             if let Some(e) = &item.event {
@@ -175,8 +211,22 @@ impl Client for FixedDaemon {
 pub enum Mode {
     List,
     Ack,
+    Mark,
+    Unmark,
+    Export,
     Watch,
     Health,
+}
+
+impl Mode {
+    /// How many positional arguments the mode takes: the alert id, and for `mark` the label.
+    fn positionals(self) -> usize {
+        match self {
+            Mode::Ack | Mode::Unmark => 1,
+            Mode::Mark => 2,
+            Mode::List | Mode::Export | Mode::Watch | Mode::Health => 0,
+        }
+    }
 }
 
 /// What [`crate::alerts::collect`] reads (the arguments of `spectra alerts`).
@@ -185,8 +235,14 @@ pub struct Options {
     pub mode: Mode,
     /// `firing`, `resolved` or `all`.
     pub state: String,
-    /// The alert to acknowledge.
+    /// The alert to acknowledge, mark or unmark.
     pub id: String,
+    /// The mark to set (`useful` or `noise`), or the mark to list or export by.
+    pub mark: String,
+    /// The mark's note.
+    pub note: String,
+    /// Who sets the mark; `cli` by default.
+    pub by: String,
     pub limit: i64,
     pub as_json: bool,
     pub samples: bool,
@@ -199,6 +255,9 @@ impl Default for Options {
             mode: Mode::List,
             state: "firing".into(),
             id: String::new(),
+            mark: String::new(),
+            note: String::new(),
+            by: "cli".into(),
             limit: 100,
             as_json: false,
             samples: false,
@@ -241,9 +300,11 @@ pub struct Health {
 /// What `spectra alerts` answers for the list, ack and health modes.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Report {
-    /// The listed alerts, or the one acknowledged.
+    /// The listed alerts, or the one acknowledged or marked.
     Alerts(Option<Vec<Alert>>),
     Health(Box<Health>),
+    /// The marked alerts with their sample windows.
+    Export(Option<Vec<LabeledAlert>>),
 }
 
 /// Whether the daemon may be used at all.
@@ -266,8 +327,12 @@ pub fn collect(ctx: &Ctx, opts: &Options, warn: &mut dyn FnMut(&str)) -> Result<
     check_enabled(ctx, opts)?;
     let client = connect(ctx, warn)?;
     match opts.mode {
-        Mode::List => client.alerts(&opts.state, opts.limit).map(Report::Alerts).map_err(Error::Daemon),
+        Mode::List if opts.mark.is_empty() => client.alerts(&opts.state, opts.limit).map(Report::Alerts).map_err(Error::Daemon),
+        Mode::List => client.alerts_marked(&opts.state, &opts.mark, opts.limit).map(Report::Alerts).map_err(Error::Daemon),
         Mode::Ack => client.ack(&opts.id).map(|a| Report::Alerts(Some(vec![a]))).map_err(Error::Daemon),
+        Mode::Mark => client.mark(&opts.id, &opts.mark, &opts.by, &opts.note).map(|a| Report::Alerts(Some(vec![a]))).map_err(Error::Daemon),
+        Mode::Unmark => client.mark(&opts.id, "", "", "").map(|a| Report::Alerts(Some(vec![a]))).map_err(Error::Daemon),
+        Mode::Export => client.export(&opts.mark, opts.limit).map(Report::Export).map_err(Error::Daemon),
         Mode::Health => {
             let (sample, active_alerts) = client.current().map_err(Error::Daemon)?;
             Ok(Report::Health(Box::new(Health { sample: (!sample.at.is_zero()).then_some(sample), active_alerts })))
@@ -312,6 +377,9 @@ pub fn parse_options(args: &[String], stderr: &mut dyn Write) -> Option<Options>
     if let Some(first) = args.first() {
         let mode = match first.as_str() {
             "ack" => Some(Mode::Ack),
+            "mark" => Some(Mode::Mark),
+            "unmark" => Some(Mode::Unmark),
+            "export" => Some(Mode::Export),
             "watch" => Some(Mode::Watch),
             "health" => Some(Mode::Health),
             _ => None,
@@ -327,23 +395,41 @@ pub fn parse_options(args: &[String], stderr: &mut dyn Write) -> Option<Options>
     let as_json = fs.bool("json", false, "output JSON");
     let samples = fs.bool("samples", false, "include host samples when watching");
     let no_daemon = fs.bool("no-daemon", false, "disable daemon access");
-    // Allow flags after the ack id as well as before it.
-    if opt.mode == Mode::Ack && args.first().is_some_and(|a| !a.starts_with('-')) {
-        opt.id.clone_from(&args[0]);
+    let mark = fs.string("mark", "", "list or export by mark: useful, noise, marked, or unmarked");
+    let note = fs.string("note", "", "a short note kept with the mark");
+    let by = fs.string("by", "cli", "who sets the mark");
+    // Allow flags after the ack or mark arguments as well as before them.
+    let mut pos: Vec<String> = Vec::new();
+    while pos.len() < opt.mode.positionals() && args.first().is_some_and(|a| !a.starts_with('-')) {
+        pos.push(args[0].clone());
         args = &args[1..];
     }
     if fs.parse(args, stderr).is_err() {
         return None;
+    }
+    let mut rest: Vec<String> = fs.args().to_vec();
+    while pos.len() < opt.mode.positionals() && !rest.is_empty() {
+        pos.push(rest.remove(0));
     }
     opt.state = state.get();
     opt.limit = limit.get();
     opt.as_json = as_json.get();
     opt.samples = samples.get();
     opt.no_daemon = no_daemon.get();
-    if opt.mode == Mode::Ack && opt.id.is_empty() && fs.narg() == 1 {
-        opt.id = fs.arg(0).to_string();
+    opt.note = note.get();
+    opt.by = by.get();
+    opt.mark = mark.get();
+    let mut pos = pos.into_iter();
+    if let Some(id) = pos.next() {
+        opt.id = id;
     }
-    if !valid_options(&opt, fs.args()) {
+    if let Some(label) = pos.next() {
+        opt.mark = label;
+    }
+    if opt.mode == Mode::Export && opt.mark.is_empty() {
+        opt.mark = "marked".into();
+    }
+    if !valid_options(&opt, &rest) {
         let _ = writeln!(stderr, "{USAGE}");
         return None;
     }
@@ -351,16 +437,22 @@ pub fn parse_options(args: &[String], stderr: &mut dyn Write) -> Option<Options>
 }
 
 fn valid_options(opt: &Options, rest: &[String]) -> bool {
-    if !rest.is_empty() && (opt.mode != Mode::Ack || rest.len() != 1 || opt.id != rest[0]) {
+    if !rest.is_empty() {
         return false;
     }
-    if opt.mode == Mode::Ack && opt.id.is_empty() {
+    if opt.mode.positionals() > 0 && opt.id.is_empty() {
         return false;
     }
     if !(1..=2000).contains(&opt.limit) {
         return false;
     }
-    matches!(opt.state.as_str(), "firing" | "resolved" | "all")
+    let mark_ok = match opt.mode {
+        Mode::Mark => matches!(opt.mark.as_str(), "useful" | "noise"),
+        Mode::List => matches!(opt.mark.as_str(), "" | "useful" | "noise" | "marked" | "unmarked"),
+        Mode::Export => matches!(opt.mark.as_str(), "useful" | "noise" | "marked"),
+        Mode::Ack | Mode::Unmark | Mode::Watch | Mode::Health => opt.mark.is_empty(),
+    };
+    mark_ok && matches!(opt.state.as_str(), "firing" | "resolved" | "all")
 }
 
 /// The `alerts` command.
@@ -431,7 +523,17 @@ fn print_report(out: &mut dyn Write, report: &Report, opt: &Options, now: Timest
     match report {
         Report::Alerts(alerts) => print_alerts(out, alerts.as_deref(), opt.as_json, now),
         Report::Health(h) => print_health(out, h, opt.as_json),
+        Report::Export(rows) => print_export(out, rows.as_deref()),
     }
+}
+
+/// `spectra alerts export`: JSON Lines, one marked alert with its samples per line, the framing
+/// `spectra alerts watch --json` streams in, so a dataset tool reads it line by line.
+pub fn print_export(out: &mut dyn Write, rows: Option<&[LabeledAlert]>) -> io::Result<()> {
+    for row in rows.unwrap_or_default() {
+        Encoder::default().encode(&mut *out, row).map_err(io::Error::other)?;
+    }
+    Ok(())
 }
 
 /// Go's `time.Format(time.RFC3339)`: whole seconds in the time's own zone.
@@ -449,15 +551,20 @@ pub fn print_alerts(out: &mut dyn Write, alerts: Option<&[Alert]>, as_json: bool
     if as_json {
         return Encoder::default().encode(out, &alerts).map_err(io::Error::other);
     }
-    let mut table = String::from("SEVERITY\tKEY\tTITLE\tDETAIL\tFIRED\tID\n");
-    for a in alerts.unwrap_or_default() {
+    let alerts = alerts.unwrap_or_default();
+    // The MARK column shows only once something is marked, so an unmarked listing reads as before.
+    let marked = alerts.iter().any(|a| a.mark.is_some());
+    let mut table =
+        String::from(if marked { "SEVERITY\tKEY\tTITLE\tDETAIL\tFIRED\tMARK\tID\n" } else { "SEVERITY\tKEY\tTITLE\tDETAIL\tFIRED\tID\n" });
+    for a in alerts {
         let fired = if a.fired_at.is_zero() {
             "unknown".to_string()
         } else {
             let since = spectra_daemon::hostwatch::elapsed_nanos(now, a.fired_at.instant);
             format!("{} ago", format_duration(round(GoDuration(since), GoDuration(1_000_000_000))))
         };
-        table.push_str(&format!("{}\t{}\t{}\t{}\t{}\t{}\n", a.severity, a.key, a.title, a.detail, fired, a.id));
+        let mark = if marked { format!("{}\t", a.mark.as_ref().map_or("-", |m| m.label.as_str())) } else { String::new() };
+        table.push_str(&format!("{}\t{}\t{}\t{}\t{}\t{mark}{}\n", a.severity, a.key, a.title, a.detail, fired, a.id));
     }
     out.write_all(crate::tabwriter::format(&table, 2).as_bytes())
 }
