@@ -1,18 +1,23 @@
 #!/usr/bin/env bash
 # Installs the `tear` CLI that runs the model tests (`crates/*/tear`, make tear), at the version of
-# the tear checkout Cargo already pinned: the `rev` of tear-host in the root Cargo.toml, as Cargo.lock
-# records it. When that checkout's tear-cli is the release below and this machine has a prebuilt
-# archive, it downloads the archive and installs it only if its SHA-256 matches the one pinned here
-# (from the release's SHA256SUMS). Otherwise it runs the checkout's own install.sh, which builds
-# tear-cli from the checkout with `cargo install --locked`.
+# the tear checkout Cargo already pinned: the `rev` of tear-host, as Cargo.lock records it. When
+# that rev is exactly the release's commit below and this machine has a prebuilt archive, it
+# downloads the archive and installs it only if its SHA-256 matches the one pinned here (from the
+# release's SHA256SUMS). Any other rev, even one whose tear-cli still says the release's version,
+# runs the checkout's own install.sh, which builds tear-cli from the checkout with
+# `cargo install --locked`.
 #
 #   scripts/tear-install.sh [DIR]     DIR must end in /bin (default ~/.cargo/bin)
+#
+# TEAR_INSTALL_LOCK=FILE reads that Cargo.lock instead of the root one, and TEAR_INSTALL_DRY_RUN=1
+# only prints `prebuilt` or `source`, the way it would install (the tests use both).
 set -euo pipefail
 
-# The release the pinned rev is (v0.4.0 is rev 5826b5cf), and the SHA-256 of each archive in
+# The release and the commit it was tagged at, and the SHA-256 of each archive in
 # https://github.com/anomalyco/tear/releases/download/v0.4.0/SHA256SUMS. A bump of the rev to
-# another release updates both; a rev that is no release builds from source.
+# another release updates all three; a rev that is not exactly TEAR_REV builds from source.
 TEAR_VERSION=0.4.0
+TEAR_REV=5826b5cf4a0fd8bbbca91c3977c6ddde7ec1e434
 archive_sha256() {
   case $1 in
     aarch64-apple-darwin) echo fb77325173b8660bb5395e0dea41222d4b065c109d0e385e145f91c048af360e ;;
@@ -40,15 +45,24 @@ sha256_of() {
 dir="${1:-${CARGO_HOME:-$HOME/.cargo}/bin}"
 cd "$(dirname "$0")/.."
 
+# The commit Cargo.lock resolved tear-host to: the text after # in its source.
+lock="${TEAR_INSTALL_LOCK:-Cargo.lock}"
+pinned_rev="$(awk '/^name = "tear-host"$/ { f = 1; next } f && /^source = / { sub(/.*#/, ""); sub(/"$/, ""); print; exit }' "$lock")"
+t="$(target)"
+if [ "$pinned_rev" = "$TEAR_REV" ] && archive_sha256 "$t" >/dev/null; then mode=prebuilt; else mode=source; fi
+if [ -n "${TEAR_INSTALL_DRY_RUN:-}" ]; then
+  echo "$mode"
+  exit 0
+fi
+
 cargo fetch --locked >/dev/null
 manifest="$(cargo metadata --locked --format-version 1 |
   python3 -I -c 'import json, sys; print(next(p["manifest_path"] for p in json.load(sys.stdin)["packages"] if p["name"] == "tear-host"))')"
 checkout="$(cd "$(dirname "$manifest")/../.." && pwd)"
-pinned_version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$checkout/crates/tear-cli/Cargo.toml" | head -n 1)"
-t="$(target)"
 mkdir -p "$dir"
 
-if [ "$pinned_version" = "$TEAR_VERSION" ] && want="$(archive_sha256 "$t")"; then
+if [ "$mode" = prebuilt ]; then
+  want="$(archive_sha256 "$t")"
   name="tear-$TEAR_VERSION-$t"
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/tear-install.XXXXXX")"
   trap 'rm -rf "$tmp"' EXIT
@@ -69,5 +83,5 @@ if [ ! -f "$checkout/install.sh" ]; then
   echo "tear-install.sh: no install.sh in the pinned tear checkout $checkout" >&2
   exit 1
 fi
-echo "tear-install.sh: no checksummed tear $pinned_version for $t; building it from the pinned checkout" >&2
+echo "tear-install.sh: no checksummed tear for rev ${pinned_rev:-unknown} on $t; building it from the pinned checkout" >&2
 sh "$checkout/install.sh" --dir "$dir" --from-source

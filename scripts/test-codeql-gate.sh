@@ -10,7 +10,7 @@ fail=0
 scope() {
   local want="codeql=$1" got
   shift
-  got=$(printf '%s\n' "$@" | bash "$HERE/codeql-scope.sh")
+  got=$(printf '%s\0' "$@" | bash "$HERE/codeql-scope.sh")
   if [[ $got == "$want" ]]; then
     echo "PASS: scope $* -> $want"
   else
@@ -39,6 +39,43 @@ scope false contract/cases/unsupported/vmmap/expected.stdout
 scope false scripts/dist.sh scripts/test-codeql-gate.sh
 scope false .config/nextest.toml
 scope false
+
+# A path of a real change as ci.yml's `codeql-scope` step reads it: git's own diff output, through
+# the same command. A path git would quote (non-ASCII, quote, backslash, tab, newline) must still
+# count; a quoted path used to match no pattern, so CodeQL was skipped.
+scope_in_repo() {
+  local path=$1 repo got
+  repo=$(mktemp -d "${TMPDIR:-/tmp}/codeql-scope.XXXXXX")
+  (
+    cd "$repo"
+    git init -q .
+    git config user.email t@example.invalid
+    git config user.name t
+    git commit -q --allow-empty -m base
+    mkdir -p "$(dirname "$path")"
+    printf x >"$path"
+    git add -A
+    git commit -q -m change
+  )
+  got=$(cd "$repo" && git -c core.quotePath=false diff -z --no-renames --name-only HEAD^1 HEAD | bash "$HERE/codeql-scope.sh")
+  rm -rf "$repo"
+  if [[ $got == codeql=true ]]; then
+    echo "PASS: git diff of ${path@Q} -> codeql=true"
+  else
+    echo "FAIL: git diff of ${path@Q} -> $got, want codeql=true"
+    fail=1
+  fi
+}
+
+scope_in_repo '.github/workflows/é.yml'
+scope_in_repo 'dïr/action.yml'
+scope_in_repo 'crates/x/ü.rs'
+scope_in_repo $'crates/x/a\tb.rs'
+scope_in_repo 'crates/x/a"b.rs'
+scope_in_repo 'crates/x/a\b.rs'
+scope_in_repo $'crates/x/a\nb.rs'
+scope true '"crates/x/\303\274.rs"'
+scope false 'docs/é.md'
 
 if printf 'x\n' | bash "$HERE/codeql-scope.sh" --bogus >/dev/null 2>&1; then
   echo "FAIL: scope with an unknown argument should fail"

@@ -60,7 +60,7 @@ jobs:
         run: |
           set -o pipefail
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            scope() { git diff --no-renames --name-only HEAD^1 HEAD | bash scripts/rust-ci-scope.sh; }
+            scope() { git -c core.quotePath=false diff -z --no-renames --name-only HEAD^1 HEAD | bash scripts/rust-ci-scope.sh; }
           else
             scope() { bash scripts/rust-ci-scope.sh --all; }
           fi
@@ -242,8 +242,8 @@ jobs:
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # The installed CLI is cached on its own, by the pinned rev. The pinned rev is the v0.4.0
-      # release, so the install downloads its prebuilt archive and checks it against the SHA-256
-      # scripts/tear-install.sh pins; a rev that is no release builds tear-cli instead (95 s).
+      # release's commit, so the install downloads its prebuilt archive and checks it against the
+      # SHA-256 scripts/tear-install.sh pins; any other rev builds tear-cli instead (95 s).
       - id: tear-rev
         run: echo "rev=$(sed -n 's/^tear-host = .*rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
       - id: tear-bin
@@ -572,7 +572,7 @@ jobs:
           set -o pipefail
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             echo codeql=true > scope.txt
-          elif ! git diff --no-renames --name-only HEAD^1 HEAD | bash scripts/codeql-scope.sh > scope.txt; then
+          elif ! git -c core.quotePath=false diff -z --no-renames --name-only HEAD^1 HEAD | bash scripts/codeql-scope.sh > scope.txt; then
             echo "::warning::codeql-scope.sh failed: running CodeQL"
             echo codeql=true > scope.txt
           fi
@@ -625,6 +625,8 @@ jobs:
         run: ./scripts/test-rust-ci-scope.sh
       - name: Test the CodeQL scope and the ci-ok gate
         run: ./scripts/test-codeql-gate.sh
+      - name: Test which way tear is installed
+        run: ./scripts/test-tear-install.sh
       - name: Test the tracker dataset refresh script
         run: ./scripts/test-intel-refresh.sh
       - name: Test the frozen-properties check
