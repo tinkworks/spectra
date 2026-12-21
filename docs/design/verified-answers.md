@@ -328,5 +328,5 @@ The first PR to use the solver adds `batsat` to root `[workspace.dependencies]` 
 - [Cedar policy language](https://github.com/cedar-policy/cedar) and its [symbolic compiler](https://github.com/cedar-policy/cedar-spec).
 - [batsat](https://github.com/c-cube/batsat), [varisat](https://github.com/jix/varisat), [splr](https://github.com/shnarazk/splr), [rustsat](https://github.com/chrjabs/rustsat), [ascent](https://github.com/s-arash/ascent), [crepe](https://github.com/ekzhang/crepe), [datafrog](https://github.com/rust-lang/datafrog), [z3.rs](https://github.com/prove-rs/z3.rs): repositories; versions, licences and dependencies from the crates.io API.
 - [cargo-deny licenses check](https://embarkstudios.github.io/cargo-deny/checks/licenses/cfg.html).
-- [OpenBSD pf.conf(5)](https://man.openbsd.org/pf.conf) for rule evaluation (last match, `quick`), tables and anchors.
+- [OpenBSD pf.conf(5)](https://github.com/openbsd/src/blob/master/share/man/man5/pf.conf.5) (the manual's source in the openbsd/src mirror) for rule evaluation (last match, `quick`), tables and anchors.
 - [systemd.unit(5)](https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html) and [launchd.plist(5)](https://keith.github.io/xcode-man-pages/launchd.plist.5.html) for the service-graph edges.

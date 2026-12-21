@@ -241,8 +241,9 @@ jobs:
           shared-key: tear
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # The installed CLI is cached on its own, by the pinned rev: no prebuilt tear is checksummed
-      # for that rev (its install.sh pins none for linux-gnu), so the install builds tear-cli, 95 s.
+      # The installed CLI is cached on its own, by the pinned rev. The pinned rev is the v0.4.0
+      # release, so the install downloads its prebuilt archive and checks it against the SHA-256
+      # scripts/tear-install.sh pins; a rev that is no release builds tear-cli instead (95 s).
       - id: tear-rev
         run: echo "rev=$(sed -n 's/^tear-host = .*rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
       - id: tear-bin
@@ -550,8 +551,40 @@ jobs:
           tool: cargo-deny
       - run: cargo deny --locked check advisories bans sources
 
+  # Whether this run needs CodeQL (#1348): a pull request only when it changes a path CodeQL reads
+  # (scripts/codeql-scope.sh); every other run always. Fails safe: if the script fails, CodeQL runs.
+  codeql-scope:
+    runs-on: ubuntu-latest
+    cache-mode: none
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      codeql: ${{ steps.scope.outputs.codeql }}
+    steps:
+      # A pull request's checkout is its merge commit; its first parent is the base branch.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: scope
+        run: |
+          set -o pipefail
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            echo codeql=true > scope.txt
+          elif ! git diff --no-renames --name-only HEAD^1 HEAD | bash scripts/codeql-scope.sh > scope.txt; then
+            echo "::warning::codeql-scope.sh failed: running CodeQL"
+            echo codeql=true > scope.txt
+          fi
+          cat scope.txt
+          grep -E '^codeql=' scope.txt >> "$GITHUB_OUTPUT"
+          rm scope.txt
+
   # CodeQL over the Rust workspace and the workflows. Rust needs no build (build-mode none).
+  # Skipped only on a pull request that changes nothing it reads; ci-ok accepts that one skip.
   codeql-analysis:
+    needs: codeql-scope
+    if: ${{ !cancelled() && needs.codeql-scope.outputs.codeql != 'false' }}
     runs-on: ubuntu-latest
     cache-mode: none
     timeout-minutes: 60
@@ -590,6 +623,8 @@ jobs:
         run: ./scripts/check-cache-save.sh
       - name: Test the Rust CI scope script
         run: ./scripts/test-rust-ci-scope.sh
+      - name: Test the CodeQL scope and the ci-ok gate
+        run: ./scripts/test-codeql-gate.sh
       - name: Test the tracker dataset refresh script
         run: ./scripts/test-intel-refresh.sh
       - name: Test the frozen-properties check
@@ -630,13 +665,16 @@ jobs:
   # One stable check for the green-main ruleset (#729): it fails unless every job below
   # succeeded, so renaming a job or a linux-distros matrix value no longer strands a required
   # check name. A skipped job fails the gate too: required jobs never skip on their own, so a skip
-  # means a job it needs failed. `docs` stays its own required check because
+  # means a job it needs failed. The one exception is codeql-analysis skipped because
+  # codeql-scope succeeded and said `codeql=false` (scripts/ci-ok.sh, tested by
+  # scripts/test-codeql-gate.sh). `docs` stays its own required check because
   # scripts/ci-backend.sh moves it between GitHub and Buildkite.
   ci-ok:
     if: always()
     needs:
       - check-licenses
       - codeql-analysis
+      - codeql-scope
       - complexity
       - core-boundary
       - linux-distros
@@ -649,13 +687,15 @@ jobs:
       - validate-workflows
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      contents: read
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - env:
           RESULTS: ${{ toJSON(needs) }}
-        run: |
-          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          echo "$RESULTS" | jq -e 'all(.[]; .result == "success")' >/dev/null
+        run: ./scripts/ci-ok.sh
 
   # Runs on Buildkite instead while CI_ON_BUILDKITE is true (see the buildkite job).
   docs:
