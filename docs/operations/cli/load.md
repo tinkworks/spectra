@@ -51,8 +51,14 @@ these are being asked for (it stops after 10 idle minutes), so a call diffs
 against a reading already at least the window old and returns in tens of
 milliseconds instead of sleeping through `--sample` or `--window`;
 `cpu_window_ms` / `window_ms` give the window actually measured, which can be
-a little longer than asked. The first call after a quiet spell still waits
-the window. `spectra-mcp` keeps the same tracker in-process for its `load`
+a little longer than asked. Each reading also holds the host's CPU ticks, on
+macOS as well, so `host_cpu_pct` comes from the same held reading instead of
+a fresh `--sample` sleep. On macOS the daemon also holds the process table and
+working directories (`ps` and `lsof`, most of a local call's time) for a few
+seconds and refreshes them in the background while calls keep coming, so the
+attribution (`top_cpu`, `families`, `dirs`, `devices`) can be up to 30 seconds
+old while the verdict's inputs are read for each call. The first call after a
+quiet spell still waits the window. `spectra-mcp` keeps the same tracker in-process for its `load`
 and `idle` tools. `--no-daemon` (or `SPECTRA_NO_DAEMON=1`) measures locally;
 a missing or older daemon falls back to local measurement silently.
 

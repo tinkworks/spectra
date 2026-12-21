@@ -1,7 +1,9 @@
 //! Recent `/proc` CPU readings held by a long-lived process (Go's `tracker.go`), so a windowed CPU
 //! question is answered by diffing against a reading already held instead of sleeping through the
-//! window. It reads only while in use: the first [`Tracker::baseline`] call starts a reading
-//! loop that stops once nobody has asked for `idle`. Off Linux it does nothing.
+//! window. It reads only while in use: the first [`Tracker::baseline`] or
+//! [`Tracker::host_baseline`] call starts a reading loop that stops once nobody has asked for
+//! `idle` or `load`. Each reading also holds the host's CPU ticks, so `load`'s host CPU window
+//! needs no sleep either (#1363). Off Linux it holds only those ticks, from [`Tracker::cpu_ticks`].
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -17,6 +19,10 @@ use super::cgroup::read_cpu_stat;
 use super::cgroupcpu::CpuStatReading;
 use super::sample::{Baseline, read_times};
 use crate::goerr::parse_int;
+use crate::hostcpu::{self, Ticks};
+
+/// The host's CPU ticks off Linux (Mach on macOS).
+pub type TicksFn = Arc<dyn Fn() -> Option<Ticks> + Send + Sync>;
 
 /// One reading a second.
 pub const DEFAULT_TRACK_INTERVAL: Duration = Duration::from_secs(1);
@@ -52,6 +58,9 @@ pub struct Tracker {
     pub idle: Duration,
     /// Leaves reading to [`Tracker::record`], for tests.
     pub no_loop: bool,
+    /// Where host CPU ticks come from off Linux; `None` holds none there. Linux reads
+    /// `/proc/stat` through `fs`.
+    pub cpu_ticks: Option<TicksFn>,
     state: Mutex<State>,
 }
 
@@ -75,6 +84,7 @@ impl Tracker {
             keep: DEFAULT_TRACK_KEEP,
             idle: DEFAULT_TRACK_IDLE,
             no_loop: false,
+            cpu_ticks: None,
             state: Mutex::new(State::default()),
         }
     }
@@ -84,7 +94,23 @@ impl Tracker {
     /// qualifies; the caller then samples the slow way while the started loop warms up for the
     /// next call.
     pub fn baseline(self: &Arc<Self>, window: Duration) -> Option<Baseline> {
-        if self.os.resolve() != Kind::Linux || window.is_zero() {
+        if self.os.resolve() != Kind::Linux {
+            return None;
+        }
+        self.pick(window)
+    }
+
+    /// [`Tracker::baseline`] for the host CPU window alone, on any host with ticks: the reading
+    /// it returns carries [`Baseline::host`]. Off Linux its process times are empty.
+    pub fn host_baseline(self: &Arc<Self>, window: Duration) -> Option<Baseline> {
+        if self.os.resolve() != Kind::Linux && self.cpu_ticks.is_none() {
+            return None;
+        }
+        self.pick(window).filter(|b| b.host.is_some())
+    }
+
+    fn pick(self: &Arc<Self>, window: Duration) -> Option<Baseline> {
+        if window.is_zero() {
             return None;
         }
         let mut st = lock(&self.state);
@@ -125,7 +151,9 @@ impl Tracker {
 
     /// Takes one reading now and drops readings older than `keep`.
     pub fn record(&self) {
-        let times = self.read_all();
+        let linux = self.os.resolve() == Kind::Linux;
+        let times = if linux { self.read_all() } else { BTreeMap::new() };
+        let host = if linux { hostcpu::read(Kind::Linux, self.fs.as_ref()) } else { self.cpu_ticks.as_ref().and_then(|f| f()) };
         let dirs: Vec<String> = lock(&self.state).cgroups.keys().cloned().collect();
         let cgroup_cpu = dirs
             .into_iter()
@@ -135,7 +163,7 @@ impl Tracker {
         let at = self.clock.now();
         let cut = st.ring.iter().take_while(|b| since(at, b.at) > self.keep).count();
         st.ring.drain(..cut);
-        st.ring.push(Baseline { at, times, cgroup_cpu });
+        st.ring.push(Baseline { at, times, cgroup_cpu, host });
     }
 
     /// How many readings are held.

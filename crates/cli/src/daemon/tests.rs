@@ -379,11 +379,17 @@ struct LiveDaemon {
 
 impl LiveDaemon {
     fn start(version: &str) -> LiveDaemon {
-        let dir = std::path::PathBuf::from(format!("/tmp/sd-cli-{}", std::process::id()));
+        LiveDaemon::start_with("cli", version, |_| {})
+    }
+
+    /// A live daemon in `/tmp/sd-<name>-<pid>` with `register` adding its methods.
+    fn start_with(name: &str, version: &str, register: impl FnOnce(&Server)) -> LiveDaemon {
+        let dir = std::path::PathBuf::from(format!("/tmp/sd-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir(&dir).expect("temp dir");
         let paths = Paths::in_dir(&dir.join("d").to_string_lossy());
         let server = Server::new(Options { paths: paths.clone(), version: version.into(), ..Options::default() });
+        register(&server);
         let running = server.clone();
         let done = std::thread::spawn(move || {
             let _ = running.run_blocking(std::future::pending());
@@ -480,4 +486,107 @@ fn daemon_focus_without_local_reading_asks_only_the_daemon() {
     assert_eq!(src.frontmost(), None);
     assert_eq!(src.recorded(), None);
     assert!(runner.calls().is_empty());
+}
+
+/// #1363: through a warm daemon `spectra load` answers from the daemon's held CPU reading (and,
+/// on macOS, its held process table) instead of sleeping through `--sample` and running `ps`
+/// and `lsof`, so a call stays far below 100 ms; on main before the fix it took about 900 ms.
+/// Against the real host: the event waited for is a call the daemon answered without sleeping
+/// (its `elapsed_ms` below the window), within a generous cap, and the bound is on the median
+/// of five calls, so one slow call on a loaded CI runner does not fail it.
+#[test]
+fn a_warm_daemon_answers_load_without_sampling_again() {
+    let host = Ctx { os: Kind::current(), ..Ctx::system("dev") };
+    let live = LiveDaemon::start_with("load", "dev", |server| {
+        let opts = spectra_daemon::daemonhost::Options {
+            collectors: collectors::host_collectors(&host),
+            clock: Arc::clone(&host.clock),
+            timeout: Duration::ZERO,
+            answer_within: Duration::ZERO,
+        };
+        Arc::new(spectra_daemon::daemonhost::Service::new(opts)).register(server);
+    });
+    let ctx = live.ctx("dev");
+    let opts = crate::load::Options::default();
+    let window_ms = opts.sample.0 / 1_000_000;
+    let mut err = Vec::new();
+    let mut ask = || crate::reports::load_via_daemon(&ctx, &opts, &mut err).expect("the daemon answers load.report");
+    let cap = std::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let rep = ask();
+        if rep.elapsed_ms < window_ms {
+            break;
+        }
+        assert!(std::time::Instant::now() < cap, "the daemon still sleeps through the window: {} ms", rep.elapsed_ms);
+    }
+    let mut took: Vec<Duration> = (0..5)
+        .map(|_| {
+            let t = std::time::Instant::now();
+            let rep = ask();
+            // macOS's aggregate HOST_CPU_LOAD_INFO often stands still for a second, so a window
+            // there can count no ticks and report no host CPU, held or slept (#1360 moves it).
+            assert!(rep.host_cpu_pct.is_some() || ctx.os.resolve() != Kind::Linux, "host CPU comes from the held reading");
+            assert!(!rep.top_rss.is_empty(), "the processes are attributed");
+            t.elapsed()
+        })
+        .collect();
+    took.sort();
+    assert!(took[2] < Duration::from_millis(100), "load through a warm daemon took {:?} (median of {took:?})", took[2]);
+    assert!(err.is_empty(), "{}", String::from_utf8_lossy(&err));
+}
+
+/// A macOS context whose `ps` and `lsof` answer one process, on a clock the test moves.
+fn table_ctx(clock: &Arc<spectra_base::clock::FakeClock>) -> (Ctx, Arc<FakeRunner>) {
+    use spectra_host::process::{FixedProcesses, PS_COLUMNS};
+    let runner = Arc::new(FakeRunner::new());
+    runner.on_stdout(
+        spectra_base::proc::match_exact("ps", &["-axwwo", PS_COLUMNS]),
+        "9 1 0.0 1000 100 501 me Sat May 2 22:37:01 2026 /usr/bin/other\n",
+    );
+    runner.on_stdout(spectra_base::proc::match_exact("ps", &["-axwwo", "pid=,comm="]), "");
+    runner.on_stdout(Box::new(|c| c.name == "lsof"), "p9\nfcwd\nn/work\n");
+    let ctx = Ctx {
+        os: Kind::Darwin,
+        clock: Arc::clone(clock) as _,
+        runner: Arc::clone(&runner) as _,
+        processes: Arc::new(FixedProcesses::default()),
+        ..Ctx::system("dev")
+    };
+    (ctx, runner)
+}
+
+fn ps_runs(r: &FakeRunner) -> usize {
+    r.calls().iter().filter(|c| c.name == "ps").count()
+}
+
+// #1363: the daemon holds `load`'s process table, serves it while young, refreshes it in the
+// background once a second old, and collects anew once it is too old to serve.
+#[test]
+fn the_held_load_table_is_served_refreshed_and_expired() {
+    use super::loadtable::{LoadTable, REFRESH_AFTER, SERVE_WITHIN};
+    let clock = Arc::new(spectra_base::clock::FakeClock::new(jiff::Timestamp::from_second(1_000_000).expect("time")));
+    let (ctx, runner) = table_ctx(&clock);
+    let held = Arc::new(LoadTable::new(&ctx));
+    let first = held.get(&ctx).expect("a table on macOS");
+    assert_eq!((first.procs.len(), first.cwds.get(&9).map(String::as_str)), (1, Some("/work")));
+    assert_eq!(ps_runs(&runner), 2, "collected once: the table and the comm listing");
+    held.get(&ctx).expect("held");
+    assert_eq!(ps_runs(&runner), 2, "a young table is served as held");
+
+    clock.advance(REFRESH_AFTER);
+    let at = held.held_at();
+    held.get(&ctx).expect("served while it refreshes");
+    let cap = std::time::Instant::now() + Duration::from_secs(10);
+    while held.held_at() == at {
+        assert!(std::time::Instant::now() < cap, "the background refresh never landed");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(ps_runs(&runner), 4, "refreshed once in the background");
+
+    clock.advance(SERVE_WITHIN + Duration::from_secs(1));
+    held.get(&ctx).expect("collected anew");
+    assert_eq!(ps_runs(&runner), 6, "a table too old to serve is collected by the call");
+
+    let linux = Ctx { os: Kind::Linux, ..ctx };
+    assert!(Arc::new(LoadTable::new(&linux)).get(&linux).is_none(), "Linux collects its own");
 }

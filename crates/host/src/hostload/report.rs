@@ -161,6 +161,8 @@ impl ReportOptions {
 }
 
 type PathFn<'a> = &'a dyn Fn(&str) -> Option<String>;
+/// Working directories by pid.
+pub type CwdsFn<'a> = &'a dyn Fn(&[i64]) -> BTreeMap<i64, String>;
 
 /// The seams [`build_report`] uses so tests need no real host.
 pub struct ReportDeps<'a> {
@@ -179,6 +181,12 @@ pub struct ReportDeps<'a> {
     pub sleeper: Option<&'a dyn Sleeper>,
     /// Supplies an earlier CPU reading (a tracker's) so sampling need not sleep.
     pub baseline: Option<&'a dyn Fn(Duration) -> Option<Baseline>>,
+    /// Off Linux, an earlier reading with host CPU ticks (a tracker's), so the host CPU window
+    /// need not sleep.
+    pub host_baseline: Option<&'a dyn Fn(Duration) -> Option<Baseline>>,
+    /// Working directories by pid, in place of [`Host::cwds`] (a daemon's recent table); `None`
+    /// reads them now.
+    pub cwds: Option<CwdsFn<'a>>,
     /// Makes roots absolute (cwds are absolute); `None` leaves them as typed.
     pub abs: Option<PathFn<'a>>,
     /// Resolves roots; `None` means no resolution.
@@ -274,6 +282,7 @@ pub fn build_report(opts: &ReportOptions, deps: &ReportDeps<'_>) -> Result<Repor
         clock: Some(deps.clock),
         sleeper: deps.sleeper,
         baseline: deps.baseline.map(|_| &baseline as &dyn Fn(Duration) -> Option<Baseline>),
+        host_baseline: deps.host_baseline,
         before_sleep: Some(&before_sleep),
         cpu_ticks: Some(&cpu_ticks),
     };
@@ -291,7 +300,10 @@ pub fn build_report(opts: &ReportOptions, deps: &ReportDeps<'_>) -> Result<Repor
     };
     let pids: Vec<i64> = procs.iter().map(|p| p.pid).collect();
     let root_list = resolve_roots(&opts.roots, deps.abs, deps.eval_symlinks);
-    let cwds: BTreeMap<i64, String> = deps.host.cwds(&pids);
+    let cwds: BTreeMap<i64, String> = match deps.cwds {
+        Some(f) => f(&pids),
+        None => deps.host.cwds(&pids),
+    };
     let an = analyze::analyze(
         &procs,
         &cwds,

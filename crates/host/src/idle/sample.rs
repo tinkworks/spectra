@@ -59,6 +59,7 @@ impl HostSampler<'_> {
             clock: Some(self.clock),
             sleeper: Some(self.sleeper),
             baseline: self.baseline,
+            host_baseline: None,
             before_sleep: None,
             cpu_ticks: None,
         };

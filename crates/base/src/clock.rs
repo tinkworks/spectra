@@ -89,6 +89,22 @@ impl Sleeper for FakeSleeper {
     }
 }
 
+/// Sleeps `d` through `inner` in slices of at most `slice`, until `stop` says so, for a wait that
+/// must end promptly on a signal or a cancelled call. Each slice is cut to what `clock` says is
+/// left, so the timer slack of every short sleep does not add up: on macOS 25 sleeps of 20 ms took
+/// about 165 ms longer than one sleep of 500 ms (#1363). A clock that does not move (a test's)
+/// still ends after the slices `d` adds up to.
+pub fn sleep_sliced(inner: &dyn Sleeper, clock: &dyn Clock, d: Duration, slice: Duration, stop: &dyn Fn() -> bool) {
+    let start = clock.now();
+    let mut left = d;
+    while !left.is_zero() && !stop() {
+        let step = left.min(slice);
+        inner.sleep(step);
+        let gone = clock.now().duration_since(start).unsigned_abs();
+        left = (left - step).min(d.saturating_sub(gone));
+    }
+}
+
 /// Locks, recovering the data if another thread panicked while holding the lock: these mutexes
 /// guard plain values that are never left half-written.
 pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -108,6 +124,41 @@ mod tests {
         assert_eq!(c.now(), Timestamp::new(1_795_785_301, 500_000_000).expect("ts"));
         c.set(start);
         assert_eq!(c.now(), start);
+    }
+
+    /// A sleeper that moves a fake clock by more than it was asked, as macOS's timer slack does.
+    struct Slack<'a> {
+        clock: &'a FakeClock,
+        slept: FakeSleeper,
+        extra: Duration,
+    }
+
+    impl Sleeper for Slack<'_> {
+        fn sleep(&self, d: Duration) {
+            self.slept.sleep(d);
+            self.clock.advance(d + self.extra);
+        }
+    }
+
+    #[test]
+    fn sliced_sleeps_do_not_add_up_their_slack() {
+        let clock = FakeClock::new(Timestamp::UNIX_EPOCH);
+        let s = Slack { clock: &clock, slept: FakeSleeper::new(), extra: Duration::from_millis(5) };
+        sleep_sliced(&s, &clock, Duration::from_millis(100), Duration::from_millis(20), &|| false);
+        let slept: Duration = s.slept.slept().iter().sum();
+        assert_eq!(slept, Duration::from_millis(80), "slices are cut to what the clock says is left: {:?}", s.slept.slept());
+        assert_eq!(clock.now(), Timestamp::UNIX_EPOCH + Duration::from_millis(100), "the wait ends on time");
+    }
+
+    #[test]
+    fn sliced_sleeps_on_a_still_clock_add_up_to_the_wait() {
+        let clock = FakeClock::new(Timestamp::UNIX_EPOCH);
+        let s = FakeSleeper::new();
+        sleep_sliced(&s, &clock, Duration::from_millis(50), Duration::from_millis(20), &|| false);
+        assert_eq!(s.slept(), [Duration::from_millis(20), Duration::from_millis(20), Duration::from_millis(10)]);
+        let stopped = FakeSleeper::new();
+        sleep_sliced(&stopped, &clock, Duration::from_secs(60), Duration::from_millis(20), &|| true);
+        assert!(stopped.slept().is_empty(), "a stopped wait does not sleep");
     }
 
     #[test]

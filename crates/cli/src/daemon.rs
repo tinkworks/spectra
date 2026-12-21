@@ -26,6 +26,7 @@ pub mod collectors;
 pub mod crash;
 pub mod gatekeeper;
 pub mod jvm;
+pub mod loadtable;
 pub mod procinfo;
 pub mod profile;
 mod source;

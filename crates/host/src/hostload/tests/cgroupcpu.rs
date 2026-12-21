@@ -194,6 +194,8 @@ fn report_counting_sleeps(
         tz: &tz,
         sleeper: Some(&sleeper),
         baseline: Some(&tracked),
+        host_baseline: None,
+        cwds: None,
         abs: None,
         eval_symlinks: None,
         spotlight: SpotlightProbe {
@@ -316,6 +318,7 @@ fn baseline_500ms_ago(cgroup_cpu: &[(&str, CpuStat)]) -> Baseline {
         at,
         times: Default::default(),
         cgroup_cpu: cgroup_cpu.iter().map(|(d, s)| ((*d).to_string(), CpuStatReading { stat: *s, at })).collect(),
+        host: None,
     }
 }
 
