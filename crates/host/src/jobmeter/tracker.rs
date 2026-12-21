@@ -151,6 +151,8 @@ pub(super) struct Tracker {
     pub peak_sum_kib: i64,
     pub peak_processes: i64,
     pub root_state: RootState,
+    /// Candidates the last scan could not tell the mark of: read again at the next.
+    undetermined: usize,
     sem: Semantics,
     scan: u32,
 }
@@ -177,6 +179,7 @@ impl Tracker {
             peak_sum_kib: 0,
             peak_processes: 0,
             root_state: RootState::Alive,
+            undetermined: 0,
             sem,
             scan: 0,
         };
@@ -190,6 +193,11 @@ impl Tracker {
 
     pub fn seen(&self) -> usize {
         self.members.len()
+    }
+
+    /// How many processes the last scan could not tell the mark of.
+    pub fn undetermined(&self) -> usize {
+        self.undetermined
     }
 
     pub fn survivors(&self) -> usize {
@@ -258,6 +266,7 @@ impl Tracker {
     /// mark with whatever is beneath it. A child can come before its parent in the table, so the
     /// children are indexed by parent first.
     fn grow(&mut self, rows: &[Row], source: &dyn Source) {
+        self.undetermined = 0;
         let mut children: HashMap<i64, Vec<&Row>> = HashMap::new();
         for r in rows {
             children.entry(r.ppid).or_default().push(r);
@@ -303,10 +312,13 @@ impl Tracker {
         if row.zombie || row.start < self.members[self.root].start || self.rejected.contains(&key) {
             return false;
         }
-        if source.marked(row.pid, mark) == Some(true) {
-            return true;
+        match source.marked(row.pid, mark) {
+            Some(true) => return true,
+            Some(false) => {
+                self.rejected.insert(key);
+            }
+            None => self.undetermined += 1,
         }
-        self.rejected.insert(key);
         false
     }
 

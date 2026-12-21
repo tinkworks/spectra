@@ -681,3 +681,54 @@ fn with_the_known_processes_read_first_the_reading_before_the_child_went_is_the_
     let rec = run_pid(10, Some(Duration::from_millis(35)), &params(&src, &sim, &never)).expect("record");
     assert_eq!(rec.disk_write_bytes, Some(21_000), "not 32 000");
 }
+
+#[test]
+fn a_process_caught_in_execve_is_looked_at_again_after_the_job_ends() {
+    // The first looks at the sleeper read an empty environment (it is mid-exec): not a rejection.
+    struct Exec(std::sync::atomic::AtomicUsize);
+    impl Source for Exec {
+        fn scan(&self) -> Result<Vec<Row>, String> {
+            Ok(vec![row(10, 1, 100, 10, (0, 0, 0, 0)), row(20, 1, 110, 10, (1, 0, 0, 0))])
+        }
+        fn detail(&self, _: &Row) -> Detail {
+            Detail::default()
+        }
+        fn marked(&self, pid: i64, _: &Mark) -> Option<bool> {
+            if pid != 20 {
+                return Some(false);
+            }
+            (self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= 3).then_some(true)
+        }
+    }
+    let sim = Sim::new();
+    let src = Exec(0.into());
+    let rec = run_command(&job(10, 0, None), &cmd(), mark(), &params(&src, &sim, &never)).expect("record");
+    assert_eq!(rec.survivors, 1, "{rec:?}");
+}
+
+#[test]
+fn an_empty_environment_is_unknown_unless_it_is_a_kernel_thread() {
+    let fs = MapFs::new([
+        ("/proc/30/environ", ""),
+        ("/proc/30/stat", "30 (sh) S 1 30 30 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 500 0 10 0"),
+        ("/proc/31/environ", ""),
+        ("/proc/31/stat", "31 (kworker/0:1) S 2 0 0 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 500 0 0 0"),
+    ]);
+    let src = super::LinuxSource { fs: &fs, page_size: 4096 };
+    assert_eq!(src.marked(30, &mark()), None);
+    assert_eq!(src.marked(31, &mark()), Some(false));
+}
+
+#[test]
+fn an_environment_cut_short_cannot_say_no() {
+    // A process being exec'd shows part of its environment: no NUL at the end.
+    let fs = MapFs::new([
+        ("/proc/40/environ", "A=b\0SPECTRA_MEASURE=x\0LONG=val"),
+        ("/proc/41/environ", "A=b\0LONG=val"),
+        ("/proc/42/environ", "A=b\0LONG=val\0"),
+    ]);
+    let src = super::LinuxSource { fs: &fs, page_size: 4096 };
+    assert_eq!(src.marked(40, &mark()), Some(true), "the mark was in the part that was read");
+    assert_eq!(src.marked(41, &mark()), None, "cut short, so it is not known");
+    assert_eq!(src.marked(42, &mark()), Some(false), "a whole environment without it");
+}

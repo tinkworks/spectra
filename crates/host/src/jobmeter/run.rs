@@ -15,6 +15,10 @@ use super::{EXIT_POLL, Mark, Row, Scan, Semantics, Source};
 /// The longest a running command is waited for in one go, so a signal is acted on within it.
 const SLICE: Duration = Duration::from_millis(20);
 
+/// How many more times the process table is read after a job ends, while a candidate's mark is
+/// still unknown.
+const UNDETERMINED_LOOKS: usize = 20;
+
 /// Signals received so far: how many, and the number of the latest.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Interrupt {
@@ -140,6 +144,14 @@ pub fn run_command(spawner: &dyn Spawner, cmd: &Cmd, mark: Mark, p: &Params<'_>)
     // One more look, now the root is reaped, to see what outlived it and to read the members
     // that were reparented.
     meter.sample(p);
+    // A process caught in the middle of `execve` cannot be told yet: look again, a moment later.
+    for _ in 0..UNDETERMINED_LOOKS {
+        if meter.tree.undetermined() == 0 {
+            break;
+        }
+        p.sleeper.sleep(EXIT_POLL);
+        meter.sample(p);
+    }
     Ok(finish(&meter, MODE_COMMAND, &cmd.display(), wall, &ended, p))
 }
 

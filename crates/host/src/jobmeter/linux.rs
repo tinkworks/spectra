@@ -54,8 +54,18 @@ impl Source for LinuxSource<'_> {
 
     fn marked(&self, pid: i64, mark: &Mark) -> Option<bool> {
         let environ = self.fs.read(Path::new(&format!("/proc/{pid}/environ"))).ok()?;
+        if environ.is_empty() {
+            // A process in the middle of `execve` (a fork that has not yet replaced its memory)
+            // reads as an empty environment, which says nothing about it. A kernel thread has
+            // none, and is no job's.
+            let stat = self.fs.read_to_string(Path::new(&format!("/proc/{pid}/stat"))).ok()?;
+            return parse_stat(pid, &stat, self.page_size).filter(|r| r.ppid == 2 || pid == 2).map(|_| false);
+        }
         let want = format!("{}={}", mark.key, mark.value);
-        Some(environ.split(|b| *b == 0).any(|kv| kv == want.as_bytes()))
+        let found = environ.split(|b| *b == 0).any(|kv| kv == want.as_bytes());
+        // Every entry ends in a NUL, so a read that does not is cut short: a process being exec'd
+        // shows a part of its environment (seen: 64 bytes of a few KiB). Only a whole one can say no.
+        (found || environ.last() == Some(&0)).then_some(found)
     }
 }
 
