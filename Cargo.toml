@@ -10,7 +10,7 @@ exclude = ["desktop"]
 version = "0.3.0"
 edition = "2024"
 rust-version = "1.99"
-license = "MIT"
+license = "FSL-1.1-ALv2"
 repository = "https://github.com/tinkworks/spectra"
 homepage = "https://github.com/tinkworks/spectra"
 # Unpublished by default. The crates in `kae-spectra`'s dependency closure leave out

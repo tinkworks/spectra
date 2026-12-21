@@ -1,7 +1,7 @@
 Third-party notices for Spectra
 ===============================
 
-Spectra is distributed under the MIT License (see LICENSE). Parts of the Rust
+Spectra is distributed under the Functional Source License, Version 1.1, ALv2 Future License (see LICENSE-FSL.md). Parts of the Rust
 source were ported from, or derive their behaviour from, the following
 projects. Their notices follow. Rust crates pulled in through Cargo carry their
 own licenses; `cargo deny check licenses` gates those.

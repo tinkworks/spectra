@@ -7,7 +7,7 @@ name = "spectra-desktop"
 # workspace cannot inherit it.
 version = "0.3.0"
 edition = "2024"
-license = "MIT"
+license = "FSL-1.1-ALv2"
 description = "Diagnosis-first JVM desktop app for Spectra, built with Rune"
 publish = false
 

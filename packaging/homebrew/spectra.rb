@@ -14,7 +14,7 @@ class Spectra < Formula
   desc "Host-aware app and JVM diagnostics (macOS + Linux)"
   homepage "https://github.com/tinkworks/spectra"
   version "@VERSION@"
-  license "MIT"
+  license "FSL-1.1-ALv2"
 
   on_macos do
     on_arm do
@@ -45,7 +45,7 @@ class Spectra < Formula
     pkgshare.install "agent/spectra-agent.jar" if File.exist?("agent/spectra-agent.jar")
     (pkgshare/"systemd").install Dir["systemd/*.service"] if OS.linux?
     doc.install Dir["docs/*.md"]
-    prefix.install "LICENSE"
+    prefix.install "LICENSE-FSL.md"
     prefix.install "THIRD_PARTY_NOTICES"
     prefix.install "README.md" if File.exist?("README.md")
   end
