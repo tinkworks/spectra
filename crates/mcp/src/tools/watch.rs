@@ -94,7 +94,10 @@ fn alerts(deps: &Deps, _: &CallCtx, raw: Option<&RawValue>) -> ToolResult {
         "ack" => one(deps.link.with(|c| c.ack(id))),
         "mark" => one(deps.link.with(|c| c.mark(id, mark, by, note))),
         "unmark" => one(deps.link.with(|c| c.mark(id, "", "", ""))),
-        "export" => match deps.link.with(|c| c.export(if mark.is_empty() { "marked" } else { mark }, *limit)) {
+        "export" => match deps
+            .link
+            .with(|c| c.export(if mark.is_empty() { "marked" } else { mark }, if *limit == 0 { EXPORT_LIMIT } else { *limit }))
+        {
             Ok(rows) => deps.envelope(summary, Some(rows)),
             Err(f) => daemon::tool_error(&f),
         },
@@ -104,6 +107,9 @@ fn alerts(deps: &Deps, _: &CallCtx, raw: Option<&RawValue>) -> ToolResult {
         },
     }
 }
+
+/// How many alerts `export` returns when the call gives no `limit`, as `spectra alerts export` does.
+const EXPORT_LIMIT: i64 = 100;
 
 /// The `alerts` tool's arguments, defaulted and checked.
 struct AlertsRequest {

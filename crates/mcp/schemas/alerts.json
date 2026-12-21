@@ -22,7 +22,7 @@
         "type": "string"
       },
       "limit": {
-        "description": "Maximum alerts (1..2000).",
+        "description": "Maximum alerts (1..2000). For export the default is 100.",
         "type": "integer"
       },
       "mark": {

@@ -161,16 +161,12 @@ impl Db {
         Ok(())
     }
 
-    /// Go's `PruneHostSamples`: samples older than `keep_days` (0 keeps 7), except those in a
-    /// marked alert's sample window.
+    /// Go's `PruneHostSamples`: samples older than `keep_days` (0 keeps 7).
     pub fn prune_host_samples(&self, keep_days: i64) -> Result<i64, Error> {
         let keep_days = if keep_days <= 0 { 7 } else { keep_days };
         let n = self
             .conn()
-            .execute(
-                "DELETE FROM host_samples WHERE at_nano<?1 AND NOT EXISTS (SELECT 1 FROM alerts WHERE mark_label IS NOT NULL AND host_samples.at_nano BETWEEN alerts.fired_at_nano-?2 AND alerts.fired_at_nano+?3)",
-                params![days_before_nano(self.now(), keep_days), ALERT_WINDOW_BEFORE_NANOS, ALERT_WINDOW_AFTER_NANOS],
-            )
+            .execute("DELETE FROM host_samples WHERE at_nano<?", [days_before_nano(self.now(), keep_days)])
             .map_err(|e| Error::wrap("store: prune host samples", super::sqlite_text(&e)))?;
         Ok(i64::try_from(n).unwrap_or(i64::MAX))
     }
@@ -298,16 +294,12 @@ impl Db {
         conn.query_row(&format!("SELECT {ALERT_SELECT} FROM alerts WHERE id=?"), [id], alert_row).optional()?.ok_or(Error::NotFound)
     }
 
-    /// Go's `PruneResolvedAlerts`: resolved alerts older than `keep_days` (0 keeps 30). A marked
-    /// alert is kept: it is training data.
+    /// Go's `PruneResolvedAlerts`: resolved alerts older than `keep_days` (0 keeps 30).
     pub fn prune_resolved_alerts(&self, keep_days: i64) -> Result<i64, Error> {
         let keep_days = if keep_days <= 0 { 30 } else { keep_days };
         let n = self
             .conn()
-            .execute(
-                "DELETE FROM alerts WHERE state='resolved' AND resolved_at_nano<? AND mark_label IS NULL",
-                [days_before_nano(self.now(), keep_days)],
-            )
+            .execute("DELETE FROM alerts WHERE state='resolved' AND resolved_at_nano<?", [days_before_nano(self.now(), keep_days)])
             .map_err(|e| Error::wrap("store: prune alerts", super::sqlite_text(&e)))?;
         Ok(i64::try_from(n).unwrap_or(i64::MAX))
     }

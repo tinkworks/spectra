@@ -273,9 +273,8 @@ run of failed flushes. The two-hour in-memory window of host samples that alerts
 evaluate is trimmed in place.
 
 The watch stores JSON samples for seven days and resolved alerts for 30 days
-in the Spectra SQLite database. A marked alert (useful or noise, below) is kept past
-30 days, and so are the samples of its window, from 15 minutes before it fired to 5
-minutes after, so marked alerts can become training data. `SPECTRA_WATCH_DB` overrides the database path
+in the Spectra SQLite database; a marked alert (useful or noise, below) is pruned like any
+other. `SPECTRA_WATCH_DB` overrides the database path
 for isolated runs. Process metrics are aggregated each minute. The RPC methods
 are `watch.current`, `watch.samples` (`since`, `limit`), `alerts.list` (`state`,
 `limit`, `mark`), `alerts.ack` (`id`), `alerts.mark` (`id`, `mark`, `by`, `note`;

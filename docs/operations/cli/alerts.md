@@ -10,7 +10,10 @@ unless `--by` names someone), when, and a note of at most 280 characters.
 column once a listed alert is marked. `spectra alerts export [--mark useful|noise|marked] [--limit N]`
 prints the marked alerts as JSON Lines, the framing `alerts watch --json` uses: one
 `{"alert": ..., "samples": [...]}` object per line, the samples being the stored host
-samples from 15 minutes before the alert fired to 5 minutes after, oldest first. `spectra alerts health
+samples from 15 minutes before the alert fired to 5 minutes after, oldest first, and
+`--limit` defaults to 100 (the MCP `export` too). Marks get no longer retention: samples last 7
+days and resolved alerts 30, so export marked alerts within a week to keep their windows.
+`spectra alerts health
 [--json]` summarizes load, memory, disk, processes, and active alerts.
 `spectra alerts watch [--samples] [--json]` streams daemon notifications.
 These commands require a running daemon. `spectra whatswrong [--json]` keeps its

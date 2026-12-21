@@ -127,7 +127,7 @@ fn a_mark_on_an_unknown_alert_or_with_a_bad_label_or_note_is_an_error() {
 }
 
 #[test]
-fn the_sample_window_is_read_oldest_first_and_kept_from_pruning_while_marked() {
+fn the_sample_window_is_read_oldest_first_and_a_marked_alert_is_pruned_like_any_other() {
     let now = "2026-12-20T12:00:00Z";
     let db = open_test_db_with(Options { clock: Some(fake_clock(now)), ..Options::default() });
     let fired = unix_nano(t("2026-12-01T12:00:00Z").instant);
@@ -143,11 +143,10 @@ fn the_sample_window_is_read_oldest_first_and_kept_from_pruning_while_marked() {
     assert_eq!(window, [br#"{"n":1}"#.to_vec(), br#"{"n":2}"#.to_vec(), br#"{"n":3}"#.to_vec()], "both edges in, oldest first");
 
     db.mark_alert("a", Some(&mark("useful", "cli", now, ""))).expect("mark");
-    // 19 days old: past the 7 days samples are kept and the 1 day this prune keeps alerts.
-    assert_eq!(db.prune_host_samples(7).expect("prune samples"), 2, "only the samples outside the window go");
-    assert_eq!(db.alert_window_samples(&alert).expect("window").len(), 3);
-    assert_eq!(db.prune_resolved_alerts(1).expect("prune alerts"), 0, "a marked alert is kept");
-    db.mark_alert("a", None).expect("clear");
-    assert_eq!(db.prune_host_samples(7).expect("prune again"), 3);
-    assert_eq!(db.prune_resolved_alerts(1).expect("prune unmarked"), 1);
+    // 19 days old: past the 7 days samples last and the 1 day this prune keeps alerts. A mark
+    // changes neither: the alert and every sample, in the window or not, go.
+    assert_eq!(db.prune_host_samples(7).expect("prune samples"), 5);
+    assert!(db.alert_window_samples(&alert).expect("window").is_empty());
+    assert_eq!(db.prune_resolved_alerts(1).expect("prune alerts"), 1);
+    assert!(db.list_alerts_marked("all", "", 0).expect("list").is_empty());
 }
