@@ -11,6 +11,7 @@ use std::fmt;
 use std::io::Write;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use spectra_base::gojson::{Encoder, GoDuration};
 use spectra_host::hostload::{
@@ -75,11 +76,40 @@ impl ProcessSource for NoDetails<'_> {
 pub struct Extras<'a> {
     /// An earlier CPU reading (the daemon's tracker's), so Linux need not sleep through the window.
     pub baseline: Option<&'a dyn Fn(std::time::Duration) -> Option<hostload::Baseline>>,
+    /// An earlier reading with host CPU ticks (the daemon's tracker's), so macOS need not sleep
+    /// through the host CPU window either.
+    pub host_baseline: Option<&'a dyn Fn(std::time::Duration) -> Option<hostload::Baseline>>,
+    /// The process table and its working directories (the daemon's, see [`table`]) in place of
+    /// collecting them now. Called only when the answer is attributed, and it must give the same
+    /// table each time it is called.
+    pub table: Option<&'a dyn Fn() -> Arc<Table>>,
+    /// Whether an answer with this verdict is attributed (`hostload::ReportDeps::attribute`);
+    /// `None` attributes every answer.
+    pub attribute: Option<&'a dyn Fn(hostload::verdict::Verdict) -> bool>,
     /// Whose cgroup the report describes; zero is this process's.
     pub cgroup_pid: i64,
     /// Asks the tracker behind `baseline` to read this cgroup directory's `cpu.stat` with every
     /// reading, so a later baseline carries the first reading of the cgroup CPU check's window.
     pub watch_cgroup_cpu: Option<&'a dyn Fn(&str)>,
+}
+
+/// The process table and working directories the report attributes CPU and memory to.
+#[derive(Clone, Debug, Default)]
+pub struct Table {
+    pub procs: Vec<process::Info>,
+    pub cwds: BTreeMap<i64, String>,
+}
+
+/// Collects the [`Table`] as [`collect`] does: `ps` and `lsof` on macOS, `/proc` on Linux.
+pub fn table(ctx: &Ctx) -> Table {
+    let os = ctx.os.resolve();
+    let source = NoDetails(ctx.processes.as_ref());
+    let seams = process::Seams { source: &source, ..ctx.process_seams(os) };
+    let procs = process::collect_all(&seams, &CollectOptions::default());
+    let host = Host { os, runner: ctx.runner.as_ref(), fs: ctx.fs.as_ref(), cpus: ctx.load.cpus(), cgroup_pid: 0 };
+    let pids: Vec<i64> = procs.iter().map(|p| p.pid).collect();
+    let cwds = host.cwds(&pids);
+    Table { procs, cwds }
 }
 
 /// Go's `hostload.BuildReport` over `ctx`'s seams (Go's `DefaultReportDeps`).
@@ -99,7 +129,11 @@ pub fn collect_with(ctx: &Ctx, opts: &Options, extras: &Extras<'_>) -> Result<Re
     }
     let source = NoDetails(ctx.processes.as_ref());
     let seams = process::Seams { source: &source, ..ctx.process_seams(os) };
-    let procs = || process::collect_all(&seams, &CollectOptions::default());
+    let procs = || match extras.table {
+        Some(t) => t().procs.clone(),
+        None => process::collect_all(&seams, &CollectOptions::default()),
+    };
+    let held_cwds = |_: &[i64]| extras.table.map(|t| t().cwds.clone()).unwrap_or_default();
     let exists = |p: &str| ctx.fs.symlink_metadata(Path::new(p)).is_ok();
     let abs = |p: &str| resolve::abs(p, ctx.load.cwd().as_deref());
     let eval = |p: &str| resolve::eval_symlinks(ctx.fs.as_ref(), p).ok();
@@ -114,6 +148,8 @@ pub fn collect_with(ctx: &Ctx, opts: &Options, extras: &Extras<'_>) -> Result<Re
         tz: &ctx.tz,
         sleeper: Some(ctx.sleeper.as_ref()),
         baseline: extras.baseline,
+        host_baseline: extras.host_baseline,
+        cwds: extras.table.map(|_| &held_cwds as hostload::CwdsFn<'_>),
         abs: Some(&abs),
         eval_symlinks: Some(&eval),
         spotlight: SpotlightProbe::for_host(
@@ -124,6 +160,7 @@ pub fn collect_with(ctx: &Ctx, opts: &Options, extras: &Extras<'_>) -> Result<Re
             Box::new(read_file),
             Box::new(size),
         ),
+        attribute: extras.attribute,
     };
     hostload::build_report(opts, &deps).map_err(Error::Measure)
 }
@@ -333,7 +370,7 @@ pub fn write_text(w: &mut dyn Write, r: &Report) {
             let _ = writeln!(w, "host-cpu {}% busy", f(p, 1));
         }
     }
-    let _ = writeln!(w, "cause    {}  {}", r.cause.kind, r.cause.detail);
+    let _ = writeln!(w, "cause    {}  {}{}", r.cause.kind, r.cause.detail, attribution_age(r.attribution_age_ms));
     for n in &r.notes {
         let _ = writeln!(w, "note     {n}");
     }
@@ -360,6 +397,16 @@ pub fn write_text(w: &mut dyn Write, r: &Report) {
     write_devices(w, &r.devices);
     write_spotlight(w, &r.spotlight);
     let _ = writeln!(w, "elapsed  {} ms", r.elapsed_ms);
+}
+
+/// How old the process table behind the cause and the rows below it is, when this call did not
+/// read it itself (a daemon's held table), so an older attribution never reads as this call's.
+fn attribution_age(ms: Option<i64>) -> String {
+    match ms {
+        None => String::new(),
+        Some(ms) if ms < 1000 => format!("  (processes as of {ms} ms ago)"),
+        Some(ms) => format!("  (processes as of {} s ago)", f(ms as f64 / 1000.0, 1)),
+    }
 }
 
 fn gib(b: u64) -> f64 {
