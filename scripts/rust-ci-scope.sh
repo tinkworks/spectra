@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 # Which Rust CI jobs a change needs (the `changes` job of .github/workflows/rust.yml).
 #
-#   git diff --no-renames --name-only BASE HEAD | scripts/rust-ci-scope.sh
+#   git -c core.quotePath=false diff -z --no-renames --name-only BASE HEAD | scripts/rust-ci-scope.sh
 #   scripts/rust-ci-scope.sh --all
+#
+# Reads NUL-separated paths (-z leaves every byte of a path as it is, like scripts/codeql-scope.sh). A
+# path that starts with a double quote is a C-quoted one that got through anyway: it can't be
+# classified, so it counts as in scope for every job.
 #
 # Prints `rust=true|false`: whether any changed path can affect the Rust workspace's formatting
 # or packaging; and `desktop=true|false`: whether one can reach the desktop app (desktop/, its
@@ -93,7 +97,7 @@ if [[ ${1:-} == --all ]]; then
   exit 0
 fi
 if [[ $# -gt 0 ]]; then
-  echo "usage: scripts/rust-ci-scope.sh [--all] < changed-paths" >&2
+  echo "usage: scripts/rust-ci-scope.sh [--all] < changed-paths (NUL-separated)" >&2
   exit 2
 fi
 
@@ -102,8 +106,12 @@ desktop=false
 flow=false
 mobile=false
 concurrency=false
-while IFS= read -r path; do
+while IFS= read -r -d '' path || [[ -n $path ]]; do
   [[ -n $path ]] || continue
+  if [[ $path == '"'* ]]; then
+    rust=true desktop=true flow=true mobile=true concurrency=true
+    continue
+  fi
   if affects_rust "$path"; then
     rust=true
   fi
