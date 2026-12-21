@@ -31,12 +31,13 @@ allow = [
     "CDLA-Permissive-2.0",
     "ISC",
     "MIT",
+    "FSL-1.1-ALv2",
     "Unicode-3.0",
     "Zlib",
 ]
 # The embedded Exodus Privacy tracker list is ODbL 1.0 (owner decision 2026-12-06, #1173).
 exceptions = [
-    { crate = "kae-spectra-intel", allow = ["ODbL-1.0"] },
+    { crate = "kae-spectra-intel", allow = ["ODbL-1.0", "FSL-1.1-ALv2"] },
     # UniFFI (mobile bindings, #1174) is MPL-2.0: file-level copyleft, allowed for these crates only
     # (owner decision 2026-12-07).
     { crate = "uniffi", allow = ["MPL-2.0"] },

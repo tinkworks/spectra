@@ -135,7 +135,7 @@ check "lychee links valid" ./scripts/lychee/validate_lychee.sh
 echo ""
 echo "Files:"
 check "README.md exists" test -f README.md
-check "LICENSE exists" test -f LICENSE
+check "LICENSE-FSL.md exists" test -f LICENSE-FSL.md
 check "THIRD_PARTY_NOTICES exists" test -f THIRD_PARTY_NOTICES
 check "mkdocs.yml exists" test -f mkdocs.yml
 check "dist script exists" test -x scripts/dist.sh
