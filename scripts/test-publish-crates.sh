@@ -107,20 +107,20 @@ run ok --
 check "clean publish" 0 "$status"
 check "clean publish runs once" "--workspace --locked" "$calls"
 
-run exists:kae-spectra-base exists:kae-spectra-sys ok --
+run exists:kae-spectra-base exists:spectra-sys ok --
 check "resume excludes published crates" 0 "$status"
 check "resume excludes one crate per run" "--workspace --locked
 --workspace --locked --exclude kae-spectra-base
---workspace --locked --exclude kae-spectra-base --exclude kae-spectra-sys" "$calls"
+--workspace --locked --exclude kae-spectra-base --exclude spectra-sys" "$calls"
 
 run exists:kae-spectra-protocol exists:kae-spectra --
 check "a rerun with every crate published succeeds" 0 "$status"
 check "a rerun with every crate published stops before an empty cargo run" "--workspace --locked
 --workspace --locked --exclude kae-spectra-protocol" "$calls"
 
-run uploaded:kae-spectra-host ok --
+run uploaded:spectra-host ok --
 check "already uploaded resumes from the Uploading line" "--workspace --locked
---workspace --locked --exclude kae-spectra-host" "$calls"
+--workspace --locked --exclude spectra-host" "$calls"
 
 run exists:kae-spectra-base exists:kae-spectra-base --
 check "a crate found published twice stops the run" 1 "$status"

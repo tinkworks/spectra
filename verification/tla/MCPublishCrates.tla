@@ -11,13 +11,13 @@
 EXTENDS PublishCrates
 
 \* Four of the publishable crates, with their dependency edges among them.
-MCCrates == {"kae-spectra-sys", "kae-spectra-base", "kae-spectra-host", "kae-spectra"}
+MCCrates == {"spectra-sys", "kae-spectra-base", "spectra-host", "kae-spectra"}
 
 MCDeps == [c \in MCCrates |->
-              CASE c = "kae-spectra-sys" -> {}
+              CASE c = "spectra-sys" -> {}
                 [] c = "kae-spectra-base" -> {}
-                [] c = "kae-spectra-host" -> {"kae-spectra-base", "kae-spectra-sys"}
-                [] c = "kae-spectra" -> {"kae-spectra-base", "kae-spectra-host"}]
+                [] c = "spectra-host" -> {"kae-spectra-base", "spectra-sys"}
+                [] c = "kae-spectra" -> {"kae-spectra-base", "spectra-host"}]
 
 TypeOK ==
     /\ pre \in Closed

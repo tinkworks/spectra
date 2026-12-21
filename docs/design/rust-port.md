@@ -20,7 +20,7 @@ crates.io once the owner confirms the crate names and the first version.
   `#[cfg]` where the code is pure Rust, so Linux paths stay testable on macOS.
 - **Testability.** Time, env, subprocess and filesystem go through the traits in
   `spectra-base`. `clippy.toml` denies the direct std calls everywhere else.
-- **Unsafe code** is forbidden in every crate except `kae-spectra-sys`, which holds the Mach,
+- **Unsafe code** is forbidden in every crate except `spectra-sys`, which holds the Mach,
   sysctl and IOReport FFI.
 - **Nothing publishes** to crates.io without the owner's explicit yes on names and version. The
   owner approved the `kae-spectra-*` names for the CLI's dependency closure (#819); the release
@@ -39,15 +39,15 @@ library names are `spectra_*`, and crates refer to each other through `spectra-*
 | Package | Holds |
 | --- | --- |
 | `kae-spectra-protocol` | Capabilities contract, error codes, framing, limits, the signed release manifest's format |
-| `kae-spectra-sys` | All `unsafe` FFI |
+| `spectra-sys` | All `unsafe` FFI |
 | `kae-spectra-base` | Seams: `hostos`, `Runner`, `Clock`, `Env`, `Fs`, atomic writes, the Go-compatible JSON writer |
-| `kae-spectra-host` | Cross-platform collectors (memory, processes, network, storage, toolchain, load...) |
+| `spectra-host` | Cross-platform collectors (memory, processes, network, storage, toolchain, load...) |
 | `kae-spectra-macos` | `.app` inspection, launchd, TCC and macOS tool wrappers |
 | `kae-spectra-jvm` | JVM, heap, GC log, attach; embeds `agent/spectra-agent.jar` |
 | `kae-spectra-store` | SQLite store (same schema), snapshots, cache, diff, metrics |
 | `kae-spectra-rules` | CEL and YAML rules, issues, whatswrong, playbooks, fleet |
 | `kae-spectra-flow` | Raw IP packets to flows (IPv4/IPv6, TCP/UDP, DNS names, TLS SNI/ALPN/JA4 over TCP and QUIC v1/v2 Initial packets, a pcap reader); no I/O, for the mobile core; bolero fuzz targets in `crates/flow/tests/fuzz.rs` |
-| `kae-spectra-netcore` | Network analysis without I/O for the mobile core: the X.509 reader and signature checks, chain verification against given roots, chain analysis, DNS/TLS ClientHello/HTTP parsers; `kae-spectra-host` re-exports it |
+| `kae-spectra-netcore` | Network analysis without I/O for the mobile core: the X.509 reader and signature checks, chain verification against given roots, chain analysis, DNS/TLS ClientHello/HTTP parsers; `spectra-host` re-exports it |
 | `kae-spectra-intel` | Tracker and SDK intelligence without I/O for the mobile core: the embedded Exodus Privacy tracker list (ODbL 1.0 data) and its hostname and class-name lookups; [Tracker intelligence](../reference/intel.md) |
 | `kae-spectra-daemon` | Unix-socket JSON-RPC server and typed client, hostwatch, peer credentials |
 | `kae-spectra-helper` | Privileged helper binary, kept small |
