@@ -24,7 +24,7 @@ and [the Rust port design](../design/rust-port.md). In short:
   `default-features = false` and must pass `cargo deny check`.
 - Time, environment, subprocesses and the filesystem go through the seams in `spectra_base`
   (`clock`, `env`, `proc`, `fs`); `clippy.toml` denies the direct std calls.
-- `unsafe` only in `kae-spectra-sys` (`crates/sys`).
+- `unsafe` only in `spectra-sys` (`crates/sys`).
 - App-inspection logic lives in `crates/macos/src/detect/`. Per-collector functions are short
   and single-purpose; a new sub-detection adds its own function rather than overloading an
   existing one, and its result is a new field, not new behavior on an existing one. The schema

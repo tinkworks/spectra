@@ -29,7 +29,7 @@ spectra-contract = { path = "crates/contract" }
 spectra-daemon = { package = "kae-spectra-daemon", path = "crates/daemon", version = "0.3.0" }
 spectra-flow = { package = "kae-spectra-flow", path = "crates/flow", version = "0.3.0" }
 spectra-helper = { package = "kae-spectra-helper", path = "crates/helper", version = "0.3.0" }
-spectra-host = { package = "kae-spectra-host", path = "crates/host", version = "0.3.0" }
+spectra-host = { path = "crates/host", version = "0.3.0" }
 spectra-intel = { package = "kae-spectra-intel", path = "crates/intel", version = "0.3.0" }
 spectra-jvm = { package = "kae-spectra-jvm", path = "crates/jvm", version = "0.3.0" }
 spectra-macos = { package = "kae-spectra-macos", path = "crates/macos", version = "0.3.0" }
@@ -39,7 +39,7 @@ spectra-protocol = { package = "kae-spectra-protocol", path = "crates/protocol",
 # Without default features: members that need the rule catalog, fleet and issues ask for `rules`.
 spectra-rules = { package = "kae-spectra-rules", path = "crates/rules", version = "0.3.0", default-features = false }
 spectra-store = { package = "kae-spectra-store", path = "crates/store", version = "0.3.0", default-features = false }
-spectra-sys = { package = "kae-spectra-sys", path = "crates/sys", version = "0.3.0" }
+spectra-sys = { path = "crates/sys", version = "0.3.0" }
 
 base64 = { version = "0.23", default-features = false, features = ["std"] }
 # Fuzz targets (dev-dependency of crates/flow and crates/protocol): property tests on stable,
@@ -95,11 +95,12 @@ sha2 = { version = "0.11", default-features = false }
 stringprep = { version = "0.1", default-features = false }
 # Model tests (#1289): the host side of tear's protocol, for the test-only `crates/*/tear` binaries
 # that `tear test` runs (make tear). Same repository and rev as tear-pbt; never in a shipped binary.
-tear-host = { git = "https://github.com/anomalyco/tear", rev = "695788dcfbdb1fefc7060e66b47790cad859880f", default-features = false }
+# The rev is the v0.4.0 release (scripts/tear-install.sh installs that release's CLI by checksum).
+tear-host = { git = "https://github.com/anomalyco/tear", rev = "5826b5cf4a0fd8bbbca91c3977c6ddde7ec1e434", default-features = false }
 # Property tests (`tests/*_pbt.rs` in the library crates; dev-dependency only, never shipped). Not on
 # crates.io, so a git source pinned to a rev, not a branch; `[sources] allow-git` in deny.toml names the
 # repository. Owner-approved in chat 2026-12-07 (#1288).
-tear-pbt = { git = "https://github.com/anomalyco/tear", rev = "695788dcfbdb1fefc7060e66b47790cad859880f", default-features = false }
+tear-pbt = { git = "https://github.com/anomalyco/tear", rev = "5826b5cf4a0fd8bbbca91c3977c6ddde7ec1e434", default-features = false }
 # The per-user daemon's socket server (crates/daemon only): Unix listener, per-connection tasks,
 # timers and SIGTERM. Elsewhere only crates/store's `db` feature uses it, as the current-thread
 # runtime tokio-postgres needs.
@@ -119,7 +120,7 @@ uniffi = { version = "0.33", default-features = false }
 x509-cert = { version = "0.3", default-features = false }
 
 [workspace.lints.rust]
-# kae-spectra-sys (FFI) is the one crate that opts out of this, with its own [lints] table.
+# spectra-sys (FFI) is the one crate that opts out of this, with its own [lints] table.
 unsafe_code = "forbid"
 unused_must_use = "deny"
 # `cfg(kani)` gates the Kani proofs (scripts/kani.sh), which only `cargo kani` compiles.

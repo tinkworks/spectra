@@ -4,7 +4,7 @@
 //! roots) with rustls-webpki for server auth, then the host name, and [`webpki_text`] turns
 //! webpki's error into one readable line. [`darwin_text`] maps the macOS platform verifier's
 //! outcome to the texts Go's `systemVerify` gives there; the outcome itself comes from the
-//! platform verifier, which lives with the probes in `kae-spectra-host`.
+//! platform verifier, which lives with the probes in `spectra-host`.
 
 use std::net::IpAddr;
 

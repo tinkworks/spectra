@@ -24,7 +24,6 @@ kae-spectra-base = { path = "../crates/base" }
 # The daemon's typed client: the persistent connection the desktop's daemon calls go through,
 # the host-watch subscription, the daemon's paths, and its status and host-watch types.
 kae-spectra-daemon = { path = "../crates/daemon" }
-kae-spectra-host = { path = "../crates/host" }
 # The JVM inspection types (running JVMs, thread dumps, heap histograms and dumps, GC, NMT,
 # flight recordings) the command layer answers in.
 kae-spectra-jvm = { path = "../crates/jvm" }
@@ -37,6 +36,7 @@ kae-spectra-rules = { path = "../crates/rules", default-features = false }
 # The stored-history types the command layer answers in: snapshot rows, a snapshot diff, memory
 # anomalies and the timeline. Without `db`, as the command layer is built here.
 kae-spectra-store = { path = "../crates/store", default-features = false }
+spectra-host = { path = "../crates/host" }
 
 rune = { git = "https://github.com/anomalyco/rune", rev = "abfa9dbb48d3654453f2eef44dc3a12bb22eae55", features = ["tooling"] }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "abfa9dbb48d3654453f2eef44dc3a12bb22eae55", default-features = false }
@@ -46,7 +46,7 @@ serde_json = "1"
 [dev-dependencies]
 # Tests pin the command layer's kernel seam (sock_diag, statvfs) to `NoKernel`, so fixtures
 # never read the test machine's sockets or filesystems.
-kae-spectra-sys = { path = "../crates/sys" }
+spectra-sys = { path = "../crates/sys" }
 
 # Rune's vendored forks; Cargo doesn't inherit patches from a dependency. Keep every rev equal
 # to the rune rev above.
