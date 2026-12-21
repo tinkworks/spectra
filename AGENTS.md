@@ -52,7 +52,9 @@ same PR, and the PR body lists every changed case and why.
 - `tear-pbt` (property tests, `crates/*/tests/*_pbt.rs`) is the one git dependency, a dev-dependency pinned
   to a `rev` in root `[workspace.dependencies]` and named in `deny.toml` `[sources] allow-git`
   (owner decision 2026-12-07, #1288). `tear-host`, from the same repository and `rev`, is used only by
-  the test-only model-test hosts (`crates/*/tear`, #1289). Any other git source stays denied. See
+  the test-only model-test hosts (`crates/*/tear`, #1289). The `rev` is a release's commit (v0.4.0,
+  #1348), so `scripts/tear-install.sh` installs that release's `tear` by the SHA-256 it pins from the
+  release's `SHA256SUMS`; a bump updates both. Any other git source stays denied. See
   [docs/development/testing.md](docs/development/testing.md) for when to write a property or a model.
 - `github.com/kaeawc/spectra-protocol` defines the capabilities contract that
   `kae-spectra-protocol` implements, and the release manifest format (`release/v1`) that
@@ -164,7 +166,9 @@ Living docs in `docs/`. mkdocs nav at `mkdocs.yml`. Validation:
 - `complexity` — clippy `cognitive_complexity` (threshold 15 in `clippy.toml`).
 - `static-analysis` — `cargo clippy --all-targets --all-features -D warnings`.
 - `check-licenses` / `security` — `cargo deny check licenses` / `advisories bans sources`.
-- `codeql-analysis` — CodeQL for Rust and the workflows.
+- `codeql-analysis` — CodeQL for Rust and the workflows. A pull request runs it only when it
+  changes a path CodeQL reads (`codeql-scope`, `scripts/codeql-scope.sh`); pushes to `main` always do.
+  `ci-ok` accepts that one skip and no other (`scripts/ci-ok.sh`).
 - `core-boundary` — `scripts/check_no_remote_rust.sh`.
 - `validate-workflows` — `shellcheck` + YAML parse on `.github/`, script tests.
 - `docs` — mkdocs nav + lychee + `mkdocs build --strict`.
