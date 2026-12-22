@@ -11,11 +11,12 @@ use serde_json::value::RawValue;
 use spectra_base::gojson::{self, GoTime};
 use spectra_base::logger::Value;
 use spectra_base::proc::CancelToken;
-use spectra_host::spawnorigin;
+use spectra_host::{procstorm, spawnorigin};
 
+use super::engine::STORM_KEY;
 use super::model::{Alert, Condition, Event, LimitUsage, Sample, SpawnState, usage};
 use super::service::{Notification, Service, lock, to_row};
-use super::spawn::{SpawnProcess, SpawnTracker, attribute_spawn, evaluate_spawn, spawn_detail, truncate_runes};
+use super::spawn::{SpawnProcess, SpawnTracker, attribute_spawn, evaluate_spawn, spawn_detail};
 use crate::stop::{Stop, join_within};
 
 /// How many persistence items may wait before new ones are dropped.
@@ -140,18 +141,27 @@ impl Service {
         let (uid_limit, total_limit) = backend.as_ref().map_or((0, 0), |b| b.limits());
         let mut tracker = lock(&self.spawn.tracker);
         let mut state = tracker.update(*started, processes, self.uid, uid_limit, total_limit);
+        if let Some(b) = backend.as_deref() {
+            tracker.find_storm(&self.cfg, &mut state, processes, b);
+        }
+        let storm = state.storm.as_ref().map(|s| Condition::new(STORM_KEY, &s.severity, "Process storm", s.detail.clone()));
         let mut conditions = evaluate_spawn(&self.cfg, &mut tracker, &state);
-        if !conditions.is_empty() || self.spawn_has_active() {
+        if !conditions.is_empty() || storm.is_some() || self.spawn_has_active() {
             if let Some(b) = backend.as_deref() {
                 attribute_spawn(&mut state, processes, b, false);
                 if self.cfg.spawn.details {
                     self.fill_spawn_argv(&mut tracker, &mut state, b);
                 }
             }
-            let detail = spawn_detail(&state);
+            // A storm's own sentence names the job behind the numbers.
+            let detail = state.storm.as_ref().map_or_else(|| spawn_detail(&state), |s| s.detail.clone());
             for c in &mut conditions {
                 c.detail.clone_from(&detail);
             }
+        }
+        // Beside another alert of this probe a new one would only repeat it.
+        if conditions.is_empty() || lock(&self.core).engine.active.contains_key(STORM_KEY) {
+            conditions.extend(storm);
         }
         (state, conditions)
     }
@@ -161,12 +171,8 @@ impl Service {
         let cache = tracker.argv.get_or_insert_with(BTreeMap::new);
         cache.retain(|pid, _| state.top_parents.iter().any(|p| p.pid == *pid));
         for parent in &mut state.top_parents {
-            if !cache.contains_key(&parent.pid)
-                && let Ok(argv) = backend.argv(parent.pid)
-            {
-                cache.insert(parent.pid, truncate_runes(&argv, 200));
-            }
-            parent.argv = cache.get(&parent.pid).cloned().unwrap_or_default();
+            let read = || procstorm::outline(&parent.comm, &backend.args(parent.pid));
+            parent.argv = cache.entry(parent.pid).or_insert_with(read).clone();
         }
     }
 

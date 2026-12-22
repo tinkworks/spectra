@@ -24,10 +24,10 @@ same PR, and the PR body lists every changed case and why.
 - **Injected seams.** Time, environment, subprocesses and the filesystem go through
   `spectra_base::{clock::Clock, env::Env, proc::Runner, fs::Fs}`, carried by the command's
   `Ctx`; a command that needs a running child's pid (`spectra measure`) starts it through
-  `spectra_base::job::Spawner`, whose `wait4` call lives in `kae-spectra-sys`. `clippy.toml` denies the direct std calls (`SystemTime::now`, `std::env::var`,
+  `spectra_base::job::Spawner`, whose `wait4` call lives in `spectra-sys`. `clippy.toml` denies the direct std calls (`SystemTime::now`, `std::env::var`,
   `Command::new`, `std::fs::*`, `thread::sleep`, ...); only the real implementations in
   `spectra-base` allow them locally.
-- **`unsafe` only in `kae-spectra-sys`** (`crates/sys`: Mach, sysctl, libproc, IOReport FFI).
+- **`unsafe` only in `spectra-sys`** (`crates/sys`: Mach, sysctl, libproc, IOReport FFI).
   Every other crate forbids unsafe code.
 - **Host-OS aware.** Anything that invokes or shells out to another tool selects the binary,
   path and parser per OS through `spectra_base::hostos::Kind`, while `proc::Runner` stays the
@@ -52,7 +52,9 @@ same PR, and the PR body lists every changed case and why.
 - `tear-pbt` (property tests, `crates/*/tests/*_pbt.rs`) is the one git dependency, a dev-dependency pinned
   to a `rev` in root `[workspace.dependencies]` and named in `deny.toml` `[sources] allow-git`
   (owner decision 2026-12-07, #1288). `tear-host`, from the same repository and `rev`, is used only by
-  the test-only model-test hosts (`crates/*/tear`, #1289). Any other git source stays denied. See
+  the test-only model-test hosts (`crates/*/tear`, #1289). The `rev` is a release's commit (v0.4.0,
+  #1348), so `scripts/tear-install.sh` installs that release's `tear` by the SHA-256 it pins from the
+  release's `SHA256SUMS`; a bump updates both. Any other git source stays denied. See
   [docs/development/testing.md](docs/development/testing.md) for when to write a property or a model.
 - `github.com/kaeawc/spectra-protocol` defines the capabilities contract that
   `kae-spectra-protocol` implements, and the release manifest format (`release/v1`) that
@@ -100,9 +102,9 @@ For docs changes: `make docs-validate` (mkdocs nav + lychee link check).
 | Path | Package | Holds |
 | --- | --- | --- |
 | `crates/protocol/` | `kae-spectra-protocol` | Wire contract: envelopes, framing, error codes, capabilities, release manifest |
-| `crates/sys/` | `kae-spectra-sys` | All `unsafe` FFI |
+| `crates/sys/` | `spectra-sys` | All `unsafe` FFI |
 | `crates/base/` | `kae-spectra-base` | Seams (`hostos`, `proc`, `clock`, `env`, `fs`), `fsutil`, `gojson`, plist |
-| `crates/host/` | `kae-spectra-host` | Cross-platform collectors: memory, processes, network, storage, toolchain, load |
+| `crates/host/` | `spectra-host` | Cross-platform collectors: memory, processes, network, storage, toolchain, load |
 | `crates/macos/` | `kae-spectra-macos` | `.app` inspection (`detect`), launchd, TCC, crash reports, macOS tool wrappers |
 | `crates/jvm/` | `kae-spectra-jvm` | JVM discovery, thread dumps, heap, GC, attach; embeds the agent jar |
 | `crates/store/` | `kae-spectra-store` | SQLite store, snapshots, blob cache, diffs, database inspection |
@@ -164,7 +166,9 @@ Living docs in `docs/`. mkdocs nav at `mkdocs.yml`. Validation:
 - `complexity` — clippy `cognitive_complexity` (threshold 15 in `clippy.toml`).
 - `static-analysis` — `cargo clippy --all-targets --all-features -D warnings`.
 - `check-licenses` / `security` — `cargo deny check licenses` / `advisories bans sources`.
-- `codeql-analysis` — CodeQL for Rust and the workflows.
+- `codeql-analysis` — CodeQL for Rust and the workflows. A pull request runs it only when it
+  changes a path CodeQL reads (`codeql-scope`, `scripts/codeql-scope.sh`); pushes to `main` always do.
+  `ci-ok` accepts that one skip and no other (`scripts/ci-ok.sh`).
 - `core-boundary` — `scripts/check_no_remote_rust.sh`.
 - `validate-workflows` — `shellcheck` + YAML parse on `.github/`, script tests.
 - `docs` — mkdocs nav + lychee + `mkdocs build --strict`.

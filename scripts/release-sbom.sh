@@ -118,7 +118,7 @@ doc = {
             "bom-ref": root_ref,
             "name": product,
             "version": tag,
-            "licenses": [{"license": {"id": "MIT"}}],
+            "licenses": [{"license": {"id": "FSL-1.1-ALv2"}}],
         },
     },
     "components": [components[k] for k in sorted(components)],

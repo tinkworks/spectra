@@ -173,6 +173,7 @@ fn replay(case: &Case) {
         clock: clock.clone(),
         timeout: Duration::from_millis(input.timeout_ms),
         answer_within: Duration::from_millis(input.answer_within_ms),
+        alerts: None,
     }));
     let paths = Paths::in_dir(&dir);
     let server = Server::new(ServerOptions { paths: paths.clone(), version: "dev".into(), ..ServerOptions::default() });

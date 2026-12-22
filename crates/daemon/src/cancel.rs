@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use spectra_base::clock::Sleeper;
+use spectra_base::clock::{Clock, Sleeper, sleep_sliced};
 use spectra_base::proc::{CancelToken, Cmd, Output, RunError, Runner};
 
 /// Runs every command so that it is killed once `token` is cancelled.
@@ -45,18 +45,15 @@ impl Drop for CancelOnDrop {
 /// Sleeps in short slices and returns early once `token` is cancelled.
 pub struct CancelSleeper {
     pub inner: Arc<dyn Sleeper>,
+    /// Cuts each slice to what is left of the wait (see [`sleep_sliced`]).
+    pub clock: Arc<dyn Clock>,
     pub token: CancelToken,
 }
 
 impl Sleeper for CancelSleeper {
     fn sleep(&self, d: Duration) {
         const SLICE: Duration = Duration::from_millis(20);
-        let mut left = d;
-        while !left.is_zero() && !self.token.is_cancelled() {
-            let step = left.min(SLICE);
-            self.inner.sleep(step);
-            left -= step;
-        }
+        sleep_sliced(self.inner.as_ref(), self.clock.as_ref(), d, SLICE, &|| self.token.is_cancelled());
     }
 }
 
@@ -64,7 +61,7 @@ impl Sleeper for CancelSleeper {
 mod tests {
     use std::sync::Mutex;
 
-    use spectra_base::clock::FakeSleeper;
+    use spectra_base::clock::{FakeClock, FakeSleeper};
 
     use super::*;
 
@@ -101,11 +98,12 @@ mod tests {
     fn a_cancelled_sleep_ends_early() {
         let inner = Arc::new(FakeSleeper::default());
         let token = CancelToken::new();
-        let s = CancelSleeper { inner: inner.clone(), token: token.clone() };
+        let clock: Arc<dyn Clock> = Arc::new(FakeClock::new(jiff::Timestamp::UNIX_EPOCH));
+        let s = CancelSleeper { inner: inner.clone(), clock: Arc::clone(&clock), token: token.clone() };
         token.cancel();
         s.sleep(Duration::from_secs(60));
         assert!(inner.slept().is_empty());
-        let live = CancelSleeper { inner: inner.clone(), token: CancelToken::new() };
+        let live = CancelSleeper { inner: inner.clone(), clock, token: CancelToken::new() };
         live.sleep(Duration::from_millis(50));
         assert_eq!(inner.slept(), [Duration::from_millis(20), Duration::from_millis(20), Duration::from_millis(10)]);
     }

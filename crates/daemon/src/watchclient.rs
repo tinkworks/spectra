@@ -15,7 +15,7 @@ use spectra_base::gojson::GoTime;
 use spectra_host::spawnorigin::{Query, Response};
 
 use crate::client::{CallError, Client, check_version};
-use crate::hostwatch::{Alert, Event, METHOD_PROCESS_ORIGINS, Sample};
+use crate::hostwatch::{Alert, Event, LabeledAlert, METHOD_PROCESS_ORIGINS, Sample};
 use crate::metrics;
 use crate::paths::Paths;
 use crate::stop::Stop;
@@ -110,6 +110,40 @@ impl WatchClient {
             limit: i64,
         }
         self.c.call("alerts.list", Some(&Params { state, limit }), self.timeout())
+    }
+
+    /// `alerts.list` filtered by mark (`useful`, `noise`, `marked`, `unmarked`; `""` is any).
+    pub fn alerts_marked(&self, state: &str, mark: &str, limit: i64) -> Result<Option<Vec<Alert>>, CallError> {
+        #[derive(Serialize)]
+        struct Params<'a> {
+            state: &'a str,
+            limit: i64,
+            mark: &'a str,
+        }
+        self.c.call("alerts.list", Some(&Params { state, limit, mark }), self.timeout())
+    }
+
+    /// `alerts.mark`: sets alert `id`'s mark (`useful` or `noise`) as `by`, or clears it when
+    /// `mark` is empty.
+    pub fn mark(&self, id: &str, mark: &str, by: &str, note: &str) -> Result<Alert, CallError> {
+        #[derive(Serialize)]
+        struct Params<'a> {
+            id: &'a str,
+            mark: &'a str,
+            by: &'a str,
+            note: &'a str,
+        }
+        self.c.call("alerts.mark", Some(&Params { id, mark, by, note }), self.timeout())
+    }
+
+    /// `alerts.export`: the marked alerts with their sample windows.
+    pub fn export(&self, mark: &str, limit: i64) -> Result<Option<Vec<LabeledAlert>>, CallError> {
+        #[derive(Serialize)]
+        struct Params<'a> {
+            mark: &'a str,
+            limit: i64,
+        }
+        self.c.call("alerts.export", Some(&Params { mark, limit }), self.timeout())
     }
 
     /// `alerts.ack`.

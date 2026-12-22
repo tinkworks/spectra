@@ -19,9 +19,12 @@ enum Scope {
     Sustained,
 }
 
+/// The spawn probe's process storm alert.
+pub const STORM_KEY: &str = "process.storm";
+
 /// Whether `key` belongs to the spawn probe.
 pub fn spawn_key(key: &str) -> bool {
-    key == "spawn.rate" || key == "procs.uid" || key == "procs.total"
+    key == "spawn.rate" || key == "procs.uid" || key == "procs.total" || key == STORM_KEY
 }
 
 fn within_scope(scope: Scope, key: &str) -> bool {
@@ -166,6 +169,13 @@ impl Engine {
     pub fn restore(&mut self, alerts: &[Alert]) {
         for a in alerts.iter().filter(|a| a.state == "firing") {
             self.active.insert(a.key.clone(), a.clone());
+        }
+    }
+
+    /// Sets the active alert `id`'s mark, so `watch.current` and later events carry it.
+    pub fn set_mark(&mut self, id: &str, mark: Option<super::model::AlertMark>) {
+        if let Some(a) = self.active.values_mut().find(|a| a.id == id) {
+            a.mark = mark;
         }
     }
 

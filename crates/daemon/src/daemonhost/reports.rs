@@ -9,7 +9,7 @@ use serde_json::value::RawValue;
 use spectra_base::gojson::GoDuration;
 use spectra_base::proc::CancelToken;
 use spectra_host::goerr::quote;
-use spectra_host::hostload::ReportOptions as LoadOptions;
+use spectra_host::hostload::{FiringAlert, ReportOptions as LoadOptions};
 use spectra_host::idle::ReportOptions as IdleOptions;
 
 use super::{METHOD_IDLE, METHOD_LOAD};
@@ -27,6 +27,8 @@ pub struct LoadRequest {
     pub options: LoadOptions,
     /// Whose cgroup the report describes; zero for the daemon's own.
     pub caller_pid: i64,
+    /// The host watch's firing critical alerts.
+    pub alerts: Vec<FiringAlert>,
 }
 
 /// One idle report asked for.
@@ -44,9 +46,14 @@ pub type LoadFn = Arc<dyn Fn(&LoadRequest, &CancelToken) -> Result<Box<RawValue>
 /// Builds the idle report, encoded as the CLI prints it.
 pub type IdleFn = Arc<dyn Fn(&IdleRequest, &CancelToken) -> Result<Box<RawValue>, String> + Send + Sync>;
 
+/// The host watch's firing critical alerts now.
+pub type AlertsFn = Arc<dyn Fn() -> Vec<FiringAlert> + Send + Sync>;
+
 pub(super) struct Reports {
     pub(super) load: Option<LoadFn>,
     pub(super) idle: Option<IdleFn>,
+    /// `None` reports no alerts.
+    pub(super) alerts: Option<AlertsFn>,
 }
 
 const MS: i64 = 1_000_000;
@@ -65,11 +72,13 @@ impl Reports {
     pub(super) fn register(&self, server: &Server) {
         if let Some(load) = &self.load {
             let load = Arc::clone(load);
+            let alerts = self.alerts.clone();
             server.register(
                 METHOD_LOAD,
                 Arc::new(move |req| {
                     let load = Arc::clone(&load);
-                    Box::pin(async move { load_rpc(&load, req).await })
+                    let alerts = alerts.as_ref().map(|f| f()).unwrap_or_default();
+                    Box::pin(async move { load_rpc(&load, alerts, req).await })
                 }),
             );
         }
@@ -100,7 +109,7 @@ fn absolute(roots: &[String]) -> Result<(), HandlerError> {
     }
 }
 
-async fn load_rpc(load: &LoadFn, req: Request) -> HandlerResult {
+async fn load_rpc(load: &LoadFn, alerts: Vec<FiringAlert>, req: Request) -> HandlerResult {
     // `spectra load`'s flags; durations are milliseconds and roots must be absolute, since the
     // daemon's working directory is not the caller's (Go's `LoadParams`).
     const SPEC: Spec = Spec {
@@ -135,7 +144,7 @@ async fn load_rpc(load: &LoadFn, req: Request) -> HandlerResult {
     };
     options.validate().map_err(|e| HandlerError::invalid_params(e.to_string()))?;
     absolute(&options.roots)?;
-    let request = LoadRequest { options, caller_pid: Scalar::int(&p, "caller_pid").max(0) };
+    let request = LoadRequest { options, caller_pid: Scalar::int(&p, "caller_pid").max(0), alerts };
     let load = Arc::clone(load);
     run(&req.done, LOAD_REPORT_TIMEOUT, move |token| load(&request, token)).await
 }

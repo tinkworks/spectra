@@ -363,7 +363,7 @@ mod tests {
     }
 
     /// The one live smoke test: a real two-sample read on Apple Silicon hardware. Opt-in
-    /// (`cargo test -p kae-spectra-sys -- --ignored`): on a macOS CI VM, IOReport's subscription
+    /// (`cargo test -p spectra-sys -- --ignored`): on a macOS CI VM, IOReport's subscription
     /// traps inside the framework before any Rust code can see an error.
     #[cfg(target_arch = "aarch64")]
     #[test]

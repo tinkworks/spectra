@@ -467,6 +467,7 @@ impl Test for RpcTest {
             concurrency: Some(2),
             allow_pending: None,
             processes: None,
+            cover: None,
         }
     }
 

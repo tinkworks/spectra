@@ -29,7 +29,7 @@ use spectra_base::proc::CancelToken;
 use spectra_daemon::hostwatch::{
     Alert, Config, JvmHistoryStore, Notifier, Sample, SampleStore, Sampler, Service, ServiceOptions, StoreResult,
 };
-use spectra_store::store::{AlertRow, HostSampleRow, ProcessMetricRow};
+use spectra_store::store::{AlertMarkRow, AlertRow, HostSampleRow, ProcessMetricRow};
 use tear_host::{Choice, Failure, Host, HostCtx, Hosts, Sent, Test, TestInfo, World};
 
 pub const BUG: &str = "no-debounce";
@@ -142,6 +142,15 @@ impl SampleStore for Recorder {
     }
     fn ack_alert(&self, _id: &str, _at: GoTime) -> StoreResult<AlertRow> {
         Err(spectra_daemon::hostwatch::StoreError::new("not stored"))
+    }
+    fn list_alerts_marked(&self, _state: &str, _mark: &str, _limit: i64) -> StoreResult<Vec<AlertRow>> {
+        Ok(Vec::new())
+    }
+    fn mark_alert(&self, _id: &str, _mark: Option<&AlertMarkRow>) -> StoreResult<AlertRow> {
+        Err(spectra_daemon::hostwatch::StoreError::new("not stored"))
+    }
+    fn alert_window_samples(&self, _alert: &AlertRow) -> StoreResult<Vec<HostSampleRow>> {
+        Ok(Vec::new())
     }
     fn jvm_history(&self) -> Option<&dyn JvmHistoryStore> {
         None
@@ -395,6 +404,7 @@ impl Test for AlertsTest {
             concurrency: None,
             allow_pending: None,
             processes: None,
+            cover: None,
         }
     }
 

@@ -10,7 +10,7 @@ fn at(secs: i64) -> GoTime {
 }
 
 fn row(pid: i64, start_sec: i64) -> SysProc {
-    SysProc { pid, ppid: 1, uid: 501, comm: format!("p{pid}"), start_sec, start_usec: 0, known: true }
+    SysProc { pid, ppid: 1, pgid: 0, uid: 501, comm: format!("p{pid}"), start_sec, start_usec: 0, known: true }
 }
 
 fn app(pid: i64) -> FocusedApp {

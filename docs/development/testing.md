@@ -136,7 +136,7 @@ from the same pinned tear `rev` as `tear-pbt` (#1289).
 | `mcp-jobs` | `crates/mcp/tear` | `JobStore` on a fake clock; gated tools start, finish, fail, cancel, are polled and are read, two actions per step | `one-terminal-state`, `cancelled-never-succeeds`, `results-kept-until-read` | `evict-early`: one finished job kept instead of 32 |
 
 ```bash
-scripts/tear-install.sh          # the tear CLI, from the checkout Cargo.lock pins (~/.cargo/bin)
+scripts/tear-install.sh          # the tear CLI of the pinned release, by SHA-256 (~/.cargo/bin)
 make tear                        # every model, 200 trials each (CI's `tear` job)
 make tear TEAR_ARGS='--plant-bug --runs 50'   # each model fails on its planted bug
 tear test crates/mcp/tear --test mcp-jobs --replay tpbt1_... --twice   # replay a failure twice
@@ -411,7 +411,7 @@ it goes in prose with its issue in [the Rust port design](../design/rust-port.md
 | `complexity` | clippy's `cognitive_complexity` only (threshold 15 in `clippy.toml`) |
 | `static-analysis` | `cargo clippy --all-targets --all-features -D warnings` |
 | `check-licenses` / `security` | `cargo deny check licenses` / `cargo deny check advisories bans sources`; `security` also runs `scripts/check-rules.sh` ([Written rules](#written-rules-and-cargolock-changes)) |
-| `codeql-analysis` | CodeQL for Rust and the workflows |
+| `codeql-analysis` | CodeQL for Rust and the workflows; on a pull request only when it changes a path CodeQL reads (`codeql-scope`, `scripts/codeql-scope.sh`) |
 | `core-boundary` | `scripts/check_no_remote_rust.sh` |
 | `docs` | mkdocs nav, lychee and `mkdocs build --strict` |
 
@@ -460,7 +460,10 @@ pass. `ci.yml`'s `ci-ok` job is the stable one to require: it needs `test`,
 `complexity`, `static-analysis`, `security`, `check-licenses`,
 `codeql-analysis`, `core-boundary`, `validate-workflows` and every
 `mcp-stdio-linux` matrix entry, and fails unless each of them succeeded (a
-skip counts as a failure). Keep `docs` required on its own, because `scripts/ci-backend.sh`
+skip counts as a failure). The one accepted skip is `codeql-analysis` on a pull request that
+changes no path CodeQL reads: `codeql-scope` succeeded and said `codeql=false`
+(`scripts/ci-ok.sh`, tested by `scripts/test-codeql-gate.sh`). A job skipped by its `if:` reports
+success, so the ruleset's own `codeql-analysis` check doesn't wait on it. Keep `docs` required on its own, because `scripts/ci-backend.sh`
 moves that check between GitHub and Buildkite. `JUnit Test Report` and
 `CodeQL` are reported by apps, not jobs, so the gate does not cover them.
 

@@ -1662,16 +1662,16 @@ dependencies = [
  "kae-spectra-base",
  "kae-spectra-daemon",
  "kae-spectra-helper",
- "kae-spectra-host",
  "kae-spectra-jvm",
  "kae-spectra-macos",
  "kae-spectra-protocol",
  "kae-spectra-rules",
  "kae-spectra-store",
- "kae-spectra-sys",
  "lexopt",
  "serde",
  "serde_json",
+ "spectra-host",
+ "spectra-sys",
 ]
 
 [[package]]
@@ -1679,12 +1679,12 @@ name = "kae-spectra-base"
 version = "0.3.0"
 dependencies = [
  "jiff",
- "kae-spectra-sys",
  "plist",
  "regex",
  "ryu",
  "serde",
  "serde_json",
+ "spectra-sys",
 ]
 
 [[package]]
@@ -1693,14 +1693,14 @@ version = "0.3.0"
 dependencies = [
  "jiff",
  "kae-spectra-base",
- "kae-spectra-host",
  "kae-spectra-jvm",
  "kae-spectra-store",
- "kae-spectra-sys",
  "regex",
  "saphyr-parser",
  "serde",
  "serde_json",
+ "spectra-host",
+ "spectra-sys",
  "tokio",
 ]
 
@@ -1711,25 +1711,11 @@ dependencies = [
  "base64",
  "jiff",
  "kae-spectra-base",
- "kae-spectra-host",
  "kae-spectra-macos",
- "kae-spectra-sys",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "kae-spectra-host"
-version = "0.3.0"
-dependencies = [
- "jiff",
- "kae-spectra-base",
- "kae-spectra-netcore",
- "kae-spectra-sys",
- "rustls",
- "rustls-platform-verifier",
- "serde",
- "serde_json",
+ "spectra-host",
+ "spectra-sys",
 ]
 
 [[package]]
@@ -1748,11 +1734,11 @@ dependencies = [
  "flate2",
  "jiff",
  "kae-spectra-base",
- "kae-spectra-host",
  "kae-spectra-macos",
  "regex",
  "serde",
  "serde_json",
+ "spectra-host",
 ]
 
 [[package]]
@@ -1762,13 +1748,13 @@ dependencies = [
  "flate2",
  "jiff",
  "kae-spectra-base",
- "kae-spectra-host",
- "kae-spectra-sys",
  "plist",
  "regex",
  "serde",
  "serde_json",
  "sha2",
+ "spectra-host",
+ "spectra-sys",
 ]
 
 [[package]]
@@ -1800,7 +1786,6 @@ version = "0.3.0"
 dependencies = [
  "jiff",
  "kae-spectra-base",
- "kae-spectra-host",
  "kae-spectra-intel",
  "kae-spectra-jvm",
  "kae-spectra-macos",
@@ -1809,6 +1794,7 @@ dependencies = [
  "saphyr-parser",
  "serde",
  "serde_json",
+ "spectra-host",
 ]
 
 [[package]]
@@ -1818,20 +1804,13 @@ dependencies = [
  "base64",
  "jiff",
  "kae-spectra-base",
- "kae-spectra-host",
  "kae-spectra-jvm",
  "kae-spectra-macos",
- "kae-spectra-sys",
  "rusqlite",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "kae-spectra-sys"
-version = "0.3.0"
-dependencies = [
- "libc",
+ "spectra-host",
+ "spectra-sys",
 ]
 
 [[package]]
@@ -3852,16 +3831,37 @@ dependencies = [
  "kae-spectra",
  "kae-spectra-base",
  "kae-spectra-daemon",
- "kae-spectra-host",
  "kae-spectra-jvm",
  "kae-spectra-macos",
  "kae-spectra-rules",
  "kae-spectra-store",
- "kae-spectra-sys",
  "rune",
  "rune-kit",
  "serde",
  "serde_json",
+ "spectra-host",
+ "spectra-sys",
+]
+
+[[package]]
+name = "spectra-host"
+version = "0.3.0"
+dependencies = [
+ "jiff",
+ "kae-spectra-base",
+ "kae-spectra-netcore",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde",
+ "serde_json",
+ "spectra-sys",
+]
+
+[[package]]
+name = "spectra-sys"
+version = "0.3.0"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

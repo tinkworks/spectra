@@ -210,6 +210,7 @@
   "cpu_window_ms": 0,
   "cpu_basis": "recent",
   "host_cpu_pct": 40,
+  "host_cpu_window_ms": 500,
   "elapsed_ms": 500,
   "process_count": 12
 }

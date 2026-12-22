@@ -36,6 +36,15 @@ pub(super) fn migrate(conn: &Connection) -> Result<(), Error> {
         conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN proc_start_unix INTEGER NOT NULL DEFAULT 0"))
             .map_err(|e| Error::Other(format!("store: add {table}.proc_start_unix: {}", super::sqlite_text(&e))))?;
     }
+    // An alert's useful-or-noise mark. Nullable, and no build before it names these columns, so
+    // that build still reads and writes a migrated table.
+    for (column, ty) in [("mark_label", "TEXT"), ("mark_by", "TEXT"), ("mark_at_nano", "INTEGER"), ("mark_note", "TEXT")] {
+        if has_column(conn, "alerts", column) {
+            continue;
+        }
+        conn.execute_batch(&format!("ALTER TABLE alerts ADD COLUMN {column} {ty}"))
+            .map_err(|e| Error::Other(format!("store: add alerts.{column}: {}", super::sqlite_text(&e))))?;
+    }
     Ok(())
 }
 

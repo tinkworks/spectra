@@ -29,7 +29,8 @@ fn counting(calls: &Arc<AtomicU32>) -> CollectFn {
 
 fn service(collectors: Collectors) -> (Arc<Service>, Arc<FakeClock>) {
     let clock = Arc::new(FakeClock::new(jiff::Timestamp::from_second(1000).expect("ts")));
-    let svc = Service::new(Options { collectors, clock: clock.clone(), timeout: Duration::ZERO, answer_within: Duration::ZERO });
+    let svc =
+        Service::new(Options { collectors, clock: clock.clone(), timeout: Duration::ZERO, answer_within: Duration::ZERO, alerts: None });
     (Arc::new(svc), clock)
 }
 
@@ -126,8 +127,13 @@ fn the_slow_methods_time_out_below_the_clients_budget() {
     assert!(w == DEFAULT_WHATSWRONG_TIMEOUT && w < Duration::from_secs(20));
     assert_eq!(svc.method(METHOD_MEMORY).expect("memory").policy().timeout, DEFAULT_TIMEOUT);
     let clock = Arc::new(FakeClock::new(jiff::Timestamp::from_second(0).expect("ts")));
-    let svc =
-        Service::new(Options { collectors: all_constant("1"), clock, timeout: Duration::from_secs(1), answer_within: Duration::ZERO });
+    let svc = Service::new(Options {
+        collectors: all_constant("1"),
+        clock,
+        timeout: Duration::from_secs(1),
+        answer_within: Duration::ZERO,
+        alerts: None,
+    });
     assert_eq!(svc.method(METHOD_POWER).expect("power").policy().timeout, Duration::from_secs(1));
 }
 
@@ -224,6 +230,27 @@ fn a_load_call_hands_its_flags_to_the_builder_and_answers_with_its_report() {
     );
     assert_eq!((o.sample.0, o.boot_window.0), (0, 60_000_000_000));
     assert_eq!(seen[0].caller_pid, 0);
+}
+
+#[test]
+fn a_load_call_carries_what_is_firing_at_that_moment() {
+    let load = Seen::default();
+    let firing: Arc<Mutex<Vec<spectra_host::hostload::FiringAlert>>> = Arc::default();
+    let now = Arc::clone(&firing);
+    let (_, clock) = service(Collectors::default());
+    let svc = Service::new(Options {
+        collectors: Collectors { load: Some(load_collector(&load)), ..Collectors::default() },
+        clock,
+        timeout: Duration::ZERO,
+        answer_within: Duration::ZERO,
+        alerts: Some(Arc::new(move || now.lock().expect("lock").clone())),
+    });
+    let (_running, client) = serve(&Arc::new(svc));
+    let _: Value = client.call(METHOD_LOAD, Some(&load_params()), T).expect("load");
+    firing.lock().expect("lock").push(spectra_host::hostload::FiringAlert { key: "procs.uid".into(), ..Default::default() });
+    let _: Value = client.call(METHOD_LOAD, Some(&load_params()), T).expect("load");
+    let seen = load.lock().expect("lock");
+    assert_eq!(seen.iter().map(|r| r.alerts.len()).collect::<Vec<_>>(), [0, 1]);
 }
 
 // Go: TestLoadReportReadsCallerCgroup.

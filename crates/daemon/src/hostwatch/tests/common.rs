@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use spectra_base::gojson::GoTime;
 use spectra_base::proc::CancelToken;
-use spectra_store::store::{AlertRow, Db, HostSampleRow, ProcessMetricRow};
+use spectra_store::store::{AlertMarkRow, AlertRow, Db, HostSampleRow, ProcessMetricRow};
 
 use super::at;
 use crate::hostwatch::{
@@ -178,6 +178,18 @@ impl SampleStore for TestStore {
         SampleStore::ack_alert(&*self.db, id, at)
     }
 
+    fn list_alerts_marked(&self, state: &str, mark: &str, limit: i64) -> StoreResult<Vec<AlertRow>> {
+        SampleStore::list_alerts_marked(&*self.db, state, mark, limit)
+    }
+
+    fn mark_alert(&self, id: &str, mark: Option<&AlertMarkRow>) -> StoreResult<AlertRow> {
+        SampleStore::mark_alert(&*self.db, id, mark)
+    }
+
+    fn alert_window_samples(&self, alert: &AlertRow) -> StoreResult<Vec<HostSampleRow>> {
+        SampleStore::alert_window_samples(&*self.db, alert)
+    }
+
     fn jvm_history(&self) -> Option<&dyn JvmHistoryStore> {
         SampleStore::jvm_history(&*self.db)
     }
@@ -243,7 +255,7 @@ impl SpawnBackend for FakeSpawnBackend {
 }
 
 pub fn spawn_processes(first: i64, n: i64, ppid: i64, comm: &str) -> Vec<SpawnProcess> {
-    (0..n).map(|i| SpawnProcess { pid: first + i, ppid, uid: 501, comm: comm.to_string(), start: GoTime::zero() }).collect()
+    (0..n).map(|i| SpawnProcess { pid: first + i, ppid, pgid: 0, uid: 501, comm: comm.to_string(), start: GoTime::zero() }).collect()
 }
 
 /// Counts notifications.

@@ -11,6 +11,7 @@
 //! - [`cgroup`]: the slice of the host this process's cgroup allows.
 //! - [`cgroupcpu`]: whether the cgroup itself is CPU-saturated or throttled at its quota.
 //! - [`spotlight`]: whether each `--root` is excluded from indexing.
+//! - `storm`: whether one job starts processes without end ([`crate::procstorm`]).
 //! - [`report`]: the document `spectra load --json` prints.
 
 pub mod analyze;
@@ -25,6 +26,7 @@ pub mod sample;
 mod size;
 pub mod source;
 pub mod spotlight;
+mod storm;
 pub mod tracker;
 pub mod verdict;
 
@@ -33,10 +35,11 @@ pub use cgroup::{Cgroup, CgroupCpuSource, effective_slice};
 pub use cgroupcpu::{CgroupCpu, CgroupCpuCheck, CpuStat, CpuStatReading, CpuWindow};
 pub use collect::{Host, parse_lsof_cwd, parse_mem_available, parse_proc_loadavg, parse_sysctl_loadavg, parse_vm_stat_available};
 pub use devices::{DEFAULT_BOOT_WINDOW, Device, Devices, RootDevices, avd_name, collect_devices};
-pub use report::{InvalidOptions, Report, ReportDeps, ReportOptions, build_report, resolve_roots};
+pub use report::{CwdsFn, InvalidOptions, Report, ReportDeps, ReportOptions, build_report, resolve_roots};
 pub use sample::{Baseline, CpuBasis, Sampler};
 pub use source::{DiskAnswer, FixedLoad, HostLoad, LoadSource, RootSize, SizeAnswer};
 pub use spotlight::{RootSpotlight, SpotlightProbe, SpotlightStatus, SpotlightVolume};
+pub use storm::FiringAlert;
 pub use tracker::Tracker;
 pub use verdict::{Decision, Reading, Thresholds, Verdict, decide};
 

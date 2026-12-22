@@ -1,22 +1,43 @@
 {
-  "description": "List or acknowledge daemon alerts.",
+  "description": "List, acknowledge, mark, unmark or export daemon alerts. A mark records whether an alert was useful or noise; export answers the marked alerts with their host sample windows.",
   "inputSchema": {
     "properties": {
       "action": {
         "default": "list",
         "enum": [
           "list",
-          "ack"
+          "ack",
+          "mark",
+          "unmark",
+          "export"
         ],
         "type": "string"
       },
+      "by": {
+        "description": "For mark: who or what sets it (default mcp).",
+        "type": "string"
+      },
       "id": {
-        "description": "Alert ID for ack.",
+        "description": "Alert ID for ack, mark and unmark.",
         "type": "string"
       },
       "limit": {
-        "description": "Maximum alerts (1..2000).",
+        "description": "Maximum alerts (1..2000). For export the default is 100.",
         "type": "integer"
+      },
+      "mark": {
+        "description": "For mark: useful or noise. For list: filter by useful, noise, marked or unmarked. For export: useful, noise or marked (the default).",
+        "enum": [
+          "useful",
+          "noise",
+          "marked",
+          "unmarked"
+        ],
+        "type": "string"
+      },
+      "note": {
+        "description": "For mark: a short note kept with it (at most 280 characters).",
+        "type": "string"
       },
       "state": {
         "default": "firing",

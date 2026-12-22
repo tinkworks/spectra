@@ -22,13 +22,14 @@ use spectra_host::process::{self, CollectOptions};
 use spectra_rules::whatswrong::WatchClient;
 use spectra_rules::whatswrong::watch::{Alert, Sample};
 
+use super::loadtable::LoadTable;
 use crate::api::Ctx;
 
 /// `ctx` with its commands and sleeps ending when `token` is cancelled.
 pub fn bound(ctx: &Ctx, token: &CancelToken) -> Ctx {
     let mut c = ctx.clone();
     c.runner = Arc::new(CancelRunner { inner: Arc::clone(&ctx.runner), token: token.clone() });
-    c.sleeper = Arc::new(CancelSleeper { inner: Arc::clone(&ctx.sleeper), token: token.clone() });
+    c.sleeper = Arc::new(CancelSleeper { inner: Arc::clone(&ctx.sleeper), clock: Arc::clone(&ctx.clock), token: token.clone() });
     c.cancel = Some(token.clone());
     c
 }
@@ -47,7 +48,10 @@ fn collect<T: Serialize>(ctx: &Ctx, f: impl Fn(&Ctx) -> Result<T, String> + Send
 /// `DefaultWhatswrong(nil)`, `daemonhost`'s default); `spectra daemon run` replaces it through
 /// [`watched_whatswrong`] once its host-watch service exists.
 pub fn host_collectors(ctx: &Ctx) -> Collectors {
-    let tracker = Arc::new(Tracker::new(ctx.os, Arc::clone(&ctx.fs), Arc::clone(&ctx.clock), Arc::clone(&ctx.sleeper)));
+    let mut tracker = Tracker::new(ctx.os, Arc::clone(&ctx.fs), Arc::clone(&ctx.clock), Arc::clone(&ctx.sleeper));
+    let source = Arc::clone(&ctx.load);
+    tracker.cpu_ticks = Some(Arc::new(move || source.cpu_ticks()));
+    let tracker = Arc::new(tracker);
     Collectors {
         memory: Some(collect(ctx, |c| crate::memory::collect(c, &crate::memory::Options::default()).map_err(|e| e.to_string()))),
         thermal: Some(collect(ctx, |c| crate::thermal::collect(c, &crate::thermal::Options::default()).map_err(|e| e.to_string()))),
@@ -103,14 +107,31 @@ fn retype<A: Serialize, B: DeserializeOwned>(v: &A) -> Result<B, String> {
     serde_json::to_value(v).and_then(serde_json::from_value).map_err(|e| format!("json: {e}"))
 }
 
+/// `load.report`: the CPU windows from the tracker's readings and, off Linux, the process table
+/// from [`LoadTable`] (see [`super::loadtable::report`]), so a warm daemon neither sleeps nor
+/// runs `ps` and `lsof` for most calls. `elapsed_ms` covers the whole call, a table this call
+/// collected included.
 fn load(ctx: &Ctx, tracker: &Arc<Tracker>) -> LoadFn {
     let (ctx, tracker) = (ctx.clone(), Arc::clone(tracker));
+    let held = Arc::new(LoadTable::new(&ctx));
     Arc::new(move |req, token| {
         let c = bound(&ctx, token);
+        let start = c.clock.now();
         let baseline = |window: Duration| -> Option<Baseline> { tracker.baseline(window) };
+        let host_baseline = |window: Duration| -> Option<Baseline> { tracker.host_baseline(window) };
         let watch = |dir: &str| tracker.watch_cgroup_cpu(dir);
-        let extras = crate::load::Extras { baseline: Some(&baseline), cgroup_pid: req.caller_pid, watch_cgroup_cpu: Some(&watch) };
-        let report = crate::load::collect_with(&c, &req.options, &extras).map_err(|e| e.to_string())?;
+        let extras = crate::load::Extras {
+            baseline: Some(&baseline),
+            host_baseline: Some(&host_baseline),
+            cgroup_pid: req.caller_pid,
+            watch_cgroup_cpu: Some(&watch),
+            alerts: &req.alerts,
+            ..crate::load::Extras::default()
+        };
+        let mut report = super::loadtable::report(&held, &c, &req.options, extras).map_err(|e| e.to_string())?;
+        let took = i64::try_from(c.clock.now().duration_since(start).as_millis()).unwrap_or(0);
+        report.storm_checked = true;
+        report.elapsed_ms = report.elapsed_ms.max(took);
         encode(&report)
     })
 }

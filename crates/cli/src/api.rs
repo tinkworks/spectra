@@ -155,18 +155,14 @@ impl Interrupt for NoInterrupt {
 /// Sleeps in short slices so Ctrl-C ends a wait promptly, as Go's `select` on the signal does.
 struct InterruptibleSleeper {
     inner: Arc<dyn Sleeper>,
+    clock: Arc<dyn Clock>,
     interrupt: Arc<dyn Interrupt>,
 }
 
 impl Sleeper for InterruptibleSleeper {
     fn sleep(&self, d: Duration) {
         const SLICE: Duration = Duration::from_millis(20);
-        let mut left = d;
-        while !left.is_zero() && !self.interrupt.raised() {
-            let step = left.min(SLICE);
-            self.inner.sleep(step);
-            left -= step;
-        }
+        spectra_base::clock::sleep_sliced(self.inner.as_ref(), self.clock.as_ref(), d, SLICE, &|| self.interrupt.raised());
     }
 }
 
@@ -348,7 +344,7 @@ impl Ctx {
             runner,
             rusage: Arc::new(HostRusage),
             schedule: Arc::new(spectra_macos::schedule::HostSchedule),
-            sleeper: Arc::new(InterruptibleSleeper { inner: Arc::new(SystemSleeper), interrupt }),
+            sleeper: Arc::new(InterruptibleSleeper { inner: Arc::new(SystemSleeper), clock: Arc::new(SystemClock), interrupt }),
             snapshot_host: Arc::new(spectra_store::snapshot::host::LiveHost),
             soc: Arc::new(HostSoc),
             spawner: Arc::new(spectra_base::job::OsSpawner),

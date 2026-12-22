@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use serde_json::value::RawValue;
-use spectra_base::clock::Sleeper;
+use spectra_base::clock::{Clock, Sleeper, sleep_sliced};
 use spectra_base::gojson::GoDuration;
 use spectra_base::proc::CancelToken;
 use spectra_host::process::{self, CollectOptions};
@@ -71,7 +71,7 @@ fn impact(deps: &Deps, ctx: &CallCtx, mut pids: Vec<i64>, duration_seconds: i64,
     if ctx.is_cancelled() {
         cancel.cancel();
     }
-    let sleeper = CancelSleeper { inner: cli.sleeper.as_ref(), cancel: ctx.cancel.clone() };
+    let sleeper = CancelSleeper { inner: cli.sleeper.as_ref(), clock: cli.clock.as_ref(), cancel: ctx.cancel.clone() };
     let sampler = EnergySampler { interval: total, reader: cli.rusage.as_ref(), sleeper: &sleeper, cancel: Some(cancel) };
     // Held across the sample: the guard stops the ticker when it drops (Go's `stop()`).
     let progress = ctx.progress.as_ref().map(|p| p.elapsed(&ctx.cancel, total, Box::new(progress_message)));
@@ -114,17 +114,13 @@ fn round_100ms(d: Duration) -> i64 {
 /// `defaultSleep` selects on `ctx.Done()`).
 struct CancelSleeper<'a> {
     inner: &'a dyn Sleeper,
+    clock: &'a dyn Clock,
     cancel: Cancel,
 }
 
 impl Sleeper for CancelSleeper<'_> {
     fn sleep(&self, d: Duration) {
         const SLICE: Duration = Duration::from_millis(20);
-        let mut left = d;
-        while !left.is_zero() && !self.cancel.is_cancelled() {
-            let step = left.min(SLICE);
-            self.inner.sleep(step);
-            left -= step;
-        }
+        sleep_sliced(self.inner, self.clock, d, SLICE, &|| self.cancel.is_cancelled());
     }
 }

@@ -131,6 +131,21 @@ at 120/s for one. `procs.uid` warns at 40% and is critical at 70% of
 health` shows the latest process counts and spawn rate, including top parents
 while an alert is active.
 
+`process.storm` fires when the same probe finds, twice in a row (`spawn.storm`), one job that
+starts processes without end or holds very many: the check of
+[`spectra load`](cli/load.md), with the system time measured between two probes. Its
+detail names the process group or command, how many are alive, the rate, the
+oldest living parent, the folder and the share of the user's process limit, and
+`spawn.storm` has the same as fields; `since` is the start of the oldest process
+or the first probe that saw it. It is `critical` at 50% of the per-user limit
+and `warn` below, and resolves after three clear probes. Of the command lines in
+this alert and of the top parents only the program, subcommand, paths and the number of
+other arguments are shown and stored. It covers what the other three miss: a job
+whose processes start and end between two probes, so the count of new PIDs stays low.
+While `spawn.rate`, `procs.uid` or `procs.total` fires, no separate alert starts; their
+detail is then the storm's sentence. Critical alerts that fire also reach
+[`spectra load`](cli/load.md), where most hold new work.
+
 A sustained-CPU detector catches long-lived busy daemons that the
 instantaneous probes miss, such as `diagnosticd`, `OSLogService`, or
 `mds_stores` pinned for hours. Each regular tick adds one `ps -A` call (pid,
@@ -273,10 +288,12 @@ run of failed flushes. The two-hour in-memory window of host samples that alerts
 evaluate is trimmed in place.
 
 The watch stores JSON samples for seven days and resolved alerts for 30 days
-in the Spectra SQLite database. `SPECTRA_WATCH_DB` overrides the database path
+in the Spectra SQLite database; a marked alert (useful or noise, below) is pruned like any
+other. `SPECTRA_WATCH_DB` overrides the database path
 for isolated runs. Process metrics are aggregated each minute. The RPC methods
 are `watch.current`, `watch.samples` (`since`, `limit`), `alerts.list` (`state`,
-`limit`), `alerts.ack` (`id`), `alerts.subscribe` (`samples`), and
+`limit`, `mark`), `alerts.ack` (`id`), `alerts.mark` (`id`, `mark`, `by`, `note`;
+an empty `mark` clears it), `alerts.export` (`mark`, `limit`), `alerts.subscribe` (`samples`), and
 `process.history` (`pid`, `limit`), and `process.origins` (`processes`: up to
 4,096 `{pid, start_time}` pairs; a start time matches within two seconds). A subscription sends `alerts.event`
 notifications and optionally `watch.sample` notifications until its connection
