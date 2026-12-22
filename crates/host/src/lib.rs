@@ -8,6 +8,7 @@
 //! - [`pressure`]: Linux PSI and cgroup v2 accounting (Go's `internal/pressure`).
 //! - [`procdiag`]: why a Linux process is slow or stuck, from two `/proc` samples (Go's
 //!   `internal/procdiag`).
+//! - [`procstorm`]: one job that starts processes without end, from one process listing.
 //! - [`process`]: the process table, families, trees and argv (Go's `internal/process`), with
 //!   macOS facts through a [`process::ProcessSource`].
 //! - [`lineage`]: a process's ancestors and descendant subtree (Go's `internal/lineage`).
@@ -82,6 +83,7 @@ pub mod powerreport;
 pub mod pressure;
 pub mod procdiag;
 pub mod process;
+pub mod procstorm;
 pub mod spawnorigin;
 pub mod spawntrace;
 pub mod storagegrowth;

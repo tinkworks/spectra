@@ -33,7 +33,9 @@ Exit codes:
   0  admit    load, memory and free disk space are within limits
   3  hold     1-minute load is at or above its limit, available memory is below
              --min-free-gb, free disk space on --path is below --min-free-disk-gb,
-             or available memory or free disk space could not be read
+             available memory or free disk space could not be read, one job floods
+             the process table, or the daemon has a critical alert firing (other
+             than load and disk, which the limits above judge)
   4  backoff  available memory is below --backoff-free-gb or free disk space on
              --path is below --backoff-free-disk-gb
   1  error

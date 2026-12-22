@@ -58,6 +58,7 @@ pub trait HostSys: Send + Sync {
 pub struct SysProc {
     pub pid: i64,
     pub ppid: i64,
+    pub pgid: i64,
     pub uid: i64,
     pub comm: String,
     pub start_sec: i64,
@@ -170,6 +171,7 @@ impl HostSys for RealSys {
             .map(|r| SysProc {
                 pid: i64::from(r.pid),
                 ppid: i64::from(r.ppid),
+                pgid: i64::from(r.pgid),
                 uid: if r.known { i64::from(r.uid) } else { -1 },
                 comm: r.comm,
                 start_sec: r.start_sec,

@@ -79,6 +79,7 @@ fn read_proc(s: &Seams<'_>, root: &str, pid: i64, boot: Option<i64>, now: Timest
     let mut info = Info {
         pid,
         ppid: st.ppid,
+        pgid: st.pgrp,
         command: st.comm.clone(),
         rss_kib: st.rss_pages.wrapping_mul(page_kib),
         vsize_kib: st.vsize / 1024,
@@ -118,6 +119,7 @@ fn read_proc(s: &Seams<'_>, root: &str, pid: i64, boot: Option<i64>, now: Timest
 struct LinuxStat {
     comm: String,
     ppid: i64,
+    pgrp: i64,
     utime: i64,
     stime: i64,
     threads: i64,
@@ -143,6 +145,7 @@ fn parse_linux_stat(data: &[u8]) -> Option<LinuxStat> {
     Some(LinuxStat {
         comm: s[open + 1..end].to_string(),
         ppid: n(4),
+        pgrp: n(5),
         utime: n(14),
         stime: n(15),
         threads: n(20),

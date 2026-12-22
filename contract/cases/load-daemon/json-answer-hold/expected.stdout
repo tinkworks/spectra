@@ -121,6 +121,9 @@
       }
     ]
   },
+  "notes": [
+    "the daemon is older than this spectra and did not look for a process storm; restart it"
+  ],
   "cpu_window_ms": 0,
   "cpu_basis": "recent",
   "elapsed_ms": 0,

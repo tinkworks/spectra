@@ -61,11 +61,18 @@ impl CpuBasis {
     }
 }
 
-/// Host-wide CPU over the sample window: busy share in percent and the measured window.
+/// Host-wide CPU over the sample window: busy and system shares in percent and the measured window.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HostCpuSample {
     pub pct: f64,
+    pub system_pct: f64,
     pub window_ms: i64,
+}
+
+impl HostCpuSample {
+    fn of(cpu: &hostcpu::HostCpu, window: i64) -> HostCpuSample {
+        HostCpuSample { pct: 100.0 * cpu.busy(), system_pct: 100.0 * cpu.system, window_ms: window / 1_000_000 }
+    }
 }
 
 /// The whole-second precision of process start times.
@@ -130,9 +137,7 @@ impl Sampler<'_> {
         if window.0 <= 0 {
             return (procs, GoDuration(0), CpuBasis::Lifetime, None);
         }
-        let host_cpu = before_ticks
-            .zip(after_ticks)
-            .and_then(|(b, a)| hostcpu::between(&b, &a).map(|c| HostCpuSample { pct: 100.0 * c.busy(), window_ms: window.0 / 1_000_000 }));
+        let host_cpu = before_ticks.zip(after_ticks).and_then(|(b, a)| hostcpu::between(&b, &a).map(|c| HostCpuSample::of(&c, window.0)));
         let mut diffed = 0;
         for p in &mut procs {
             if apply_window(p, &before, &after, t0, window) {
@@ -172,7 +177,7 @@ impl Sampler<'_> {
             return None;
         }
         let cpu = hostcpu::between(&before, &after)?;
-        Some(HostCpuSample { pct: 100.0 * cpu.busy(), window_ms: window / 1_000_000 })
+        Some(HostCpuSample::of(&cpu, window))
     }
 
     fn read_times(&self, procs: &[Info]) -> BTreeMap<i64, CpuTimes> {

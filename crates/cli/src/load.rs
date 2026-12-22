@@ -91,6 +91,8 @@ pub struct Extras<'a> {
     /// Asks the tracker behind `baseline` to read this cgroup directory's `cpu.stat` with every
     /// reading, so a later baseline carries the first reading of the cgroup CPU check's window.
     pub watch_cgroup_cpu: Option<&'a dyn Fn(&str)>,
+    /// The daemon's firing critical alerts; empty without one.
+    pub alerts: &'a [hostload::FiringAlert],
 }
 
 /// The process table and working directories the report attributes CPU and memory to.
@@ -161,6 +163,7 @@ pub fn collect_with(ctx: &Ctx, opts: &Options, extras: &Extras<'_>) -> Result<Re
             Box::new(size),
         ),
         attribute: extras.attribute,
+        alerts: extras.alerts,
     };
     hostload::build_report(opts, &deps).map_err(Error::Measure)
 }
@@ -185,7 +188,9 @@ Exit codes:
   0  admit    load, memory and free disk space are within limits
   3  hold     1-minute load is at or above its limit, available memory is below
              --min-free-gb, free disk space on --path is below --min-free-disk-gb,
-             or available memory or free disk space could not be read
+             available memory or free disk space could not be read, one job floods
+             the process table, or the daemon has a critical alert firing (other
+             than load and disk, which the limits above judge)
   4  backoff  available memory is below --backoff-free-gb or free disk space on
              --path is below --backoff-free-disk-gb
   1  error
@@ -371,6 +376,13 @@ pub fn write_text(w: &mut dyn Write, r: &Report) {
         }
     }
     let _ = writeln!(w, "cause    {}  {}{}", r.cause.kind, r.cause.detail, attribution_age(r.attribution_age_ms));
+    for a in &r.critical_alerts {
+        let _ = writeln!(w, "alert    critical  {}  {}: {}", a.key, a.title, a.detail);
+    }
+    // The cause already has the sentence, unless the disk is the cause.
+    if let Some(s) = r.process_storm.as_ref().filter(|s| s.detail != r.cause.detail) {
+        let _ = writeln!(w, "storm    {}  {}", s.severity, s.detail);
+    }
     for n in &r.notes {
         let _ = writeln!(w, "note     {n}");
     }

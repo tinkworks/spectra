@@ -19,9 +19,12 @@ enum Scope {
     Sustained,
 }
 
+/// The spawn probe's process storm alert.
+pub const STORM_KEY: &str = "process.storm";
+
 /// Whether `key` belongs to the spawn probe.
 pub fn spawn_key(key: &str) -> bool {
-    key == "spawn.rate" || key == "procs.uid" || key == "procs.total"
+    key == "spawn.rate" || key == "procs.uid" || key == "procs.total" || key == STORM_KEY
 }
 
 fn within_scope(scope: Scope, key: &str) -> bool {
