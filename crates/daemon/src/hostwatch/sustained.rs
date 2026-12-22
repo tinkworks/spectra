@@ -122,6 +122,12 @@ impl SustainedTracker {
             && (diff(at, last) > self.max_gap() || at < last)
         {
             self.reset_after_gap();
+            // When the clock went back, neither may stay ahead of it: an entry would not age out,
+            // and its load would have lasted a negative time.
+            for e in self.entries.values_mut() {
+                e.last_good = e.last_good.min(at);
+                e.since = e.since.map(|s| s.min(at));
+            }
         }
         self.last = Some(at);
         let mut seen = std::collections::BTreeSet::new();
@@ -157,8 +163,10 @@ impl SustainedTracker {
     /// alert carried across a suspend gap. A known `started` pins the process identity: only a
     /// process with that start time adopts the entry, so a reused pid with the same name does not.
     pub fn seed(&mut self, at: Timestamp, pid: i64, name: &str, since: Timestamp, started: Option<Timestamp>) {
-        self.entries
-            .insert(pid, Entry { name: name.to_string(), started, points: Vec::new(), since: Some(since), last_good: at, adopt: true });
+        self.entries.insert(
+            pid,
+            Entry { name: name.to_string(), started, points: Vec::new(), since: Some(since.min(at)), last_good: at, adopt: true },
+        );
     }
 
     /// The observation gap treated as a suspend. The service sets `max_gap` from the worst-case

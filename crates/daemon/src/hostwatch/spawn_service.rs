@@ -7,7 +7,9 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use jiff::Timestamp;
 use serde_json::value::RawValue;
+use spectra_base::clock::elapsed;
 use spectra_base::gojson::{self, GoTime};
 use spectra_base::logger::Value;
 use spectra_base::proc::CancelToken;
@@ -22,7 +24,7 @@ use crate::stop::{Stop, join_within};
 
 /// How many persistence items may wait before new ones are dropped.
 const PERSIST_QUEUE: usize = 16;
-const THIRTY_SECONDS: i64 = 30_000_000_000;
+const THIRTY_SECONDS: Duration = Duration::from_secs(30);
 /// The argv and cwd reads one probe makes, so a burst of new parents costs a few probes rather
 /// than one long one.
 const ORIGIN_DETAIL_PER_PROBE: usize = 32;
@@ -79,6 +81,17 @@ impl Default for SpawnRuntime {
             run: Mutex::new(Loop { overrun: false, cpu_at: None, cpu: 0 }),
         }
     }
+}
+
+/// Whether `then` is less than `limit` before `now`; not when the clock was set back past it.
+fn younger(now: &GoTime, then: &GoTime, limit: Duration) -> bool {
+    elapsed(now.instant, then.instant).is_some_and(|e| e < limit)
+}
+
+/// How long to wait for the tick after the one at `last`: never more than `interval`, also when the
+/// clock was set back in between.
+pub(super) fn wait_left(now: Timestamp, last: Timestamp, interval: Duration) -> Duration {
+    interval.saturating_sub(elapsed(now, last).unwrap_or(Duration::ZERO))
 }
 
 impl Service {
@@ -227,7 +240,7 @@ impl Service {
             if !severity_changed
                 && event.kind == "updated"
                 && let Some(prev) = persisted.get(&event.alert.key)
-                && super::evaluate::sub_nanos(&state.at, &prev.at) < THIRTY_SECONDS
+                && younger(&state.at, &prev.at, THIRTY_SECONDS)
             {
                 continue;
             }
@@ -239,7 +252,7 @@ impl Service {
         }
         for alert in active.iter().filter(|a| super::engine::spawn_key(&a.key)) {
             if let Some(prev) = persisted.get(&alert.key)
-                && (prev.detail == alert.detail || super::evaluate::sub_nanos(&state.at, &prev.at) < THIRTY_SECONDS)
+                && (prev.detail == alert.detail || younger(&state.at, &prev.at, THIRTY_SECONDS))
             {
                 continue;
             }
@@ -288,7 +301,7 @@ impl Service {
         if q.items.len() >= PERSIST_QUEUE {
             q.dropped += 1;
             let at = GoTime::utc(self.clock.now());
-            if q.warn_at.is_none_or(|w| super::evaluate::sub_nanos(&at, &w) >= THIRTY_SECONDS) {
+            if q.warn_at.is_none_or(|w| !younger(&at, &w, THIRTY_SECONDS)) {
                 self.logger.warn("spawn persistence queue full", &[("dropped", Value::from(q.dropped))]);
                 q.warn_at = Some(at);
             }
@@ -446,10 +459,9 @@ impl Service {
     }
 
     /// Waits for the next tick of the cadence; true when `stop` rose first.
-    fn wait_tick(&self, stop: &Stop, last_tick: &mut jiff::Timestamp, interval: Duration) -> bool {
-        let elapsed = super::sustained::diff(self.clock.now(), *last_tick);
-        let interval_ns = i64::try_from(interval.as_nanos()).unwrap_or(i64::MAX);
-        if elapsed < interval_ns && stop.wait_timeout(Duration::from_nanos(u64::try_from(interval_ns - elapsed).unwrap_or(0))) {
+    fn wait_tick(&self, stop: &Stop, last_tick: &mut Timestamp, interval: Duration) -> bool {
+        let left = wait_left(self.clock.now(), *last_tick, interval);
+        if !left.is_zero() && stop.wait_timeout(left) {
             return true;
         }
         *last_tick = self.clock.now();
@@ -462,6 +474,9 @@ impl Service {
 
     fn record_spawn_cpu(&self, at: &GoTime, cpu: i64) {
         let mut l = lock(&self.spawn.run);
+        if l.cpu_at.is_some_and(|start| elapsed(at.instant, start.instant).is_none()) {
+            (l.cpu_at, l.cpu) = (None, 0);
+        }
         let start = *l.cpu_at.get_or_insert(*at);
         l.cpu += cpu;
         let window = super::evaluate::sub_nanos(at, &start);

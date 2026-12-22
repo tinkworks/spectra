@@ -49,6 +49,8 @@ pub trait SampleStore: Send + Sync {
     fn prune_fd_samples(&self, keep_days: i64) -> StoreResult<i64>;
     fn list_host_samples(&self, since: GoTime, limit: i64) -> StoreResult<Vec<HostSampleRow>>;
     fn get_process_metrics(&self, pid: i64, limit: i64) -> StoreResult<Vec<ProcessMetricRow>>;
+    /// The stored rows of these minutes, each a pid and the minute's start.
+    fn process_metrics_at(&self, minutes: &[(i64, GoTime)]) -> StoreResult<Vec<ProcessMetricRow>>;
     fn ack_alert(&self, id: &str, at: GoTime) -> StoreResult<AlertRow>;
     /// Alerts in `state` with mark `mark` (`useful`, `noise`, `marked`, `unmarked`, or `""` for
     /// any), newest fired first.
@@ -107,6 +109,10 @@ impl SampleStore for Db {
 
     fn get_process_metrics(&self, pid: i64, limit: i64) -> StoreResult<Vec<ProcessMetricRow>> {
         Ok(Db::get_process_metrics(self, pid, limit)?)
+    }
+
+    fn process_metrics_at(&self, minutes: &[(i64, GoTime)]) -> StoreResult<Vec<ProcessMetricRow>> {
+        Ok(Db::process_metrics_at(self, minutes)?)
     }
 
     fn ack_alert(&self, id: &str, at: GoTime) -> StoreResult<AlertRow> {

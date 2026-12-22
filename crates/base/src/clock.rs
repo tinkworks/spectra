@@ -21,6 +21,23 @@ impl Clock for SystemClock {
     }
 }
 
+/// How far ahead of the clock a stored time may be and still count as now. Time servers step a
+/// clock by a second or two; a stored time further ahead means the clock was set back.
+pub const SMALL_STEP: Duration = Duration::from_secs(5);
+
+/// The time from `then` to `now`: zero when `then` is ahead by at most [`SMALL_STEP`], `None` when
+/// it is further ahead. After the clock was set back, `now - then` is negative until the clock has
+/// caught up, so "at least an interval old" stays false and "younger than its limit" stays true;
+/// a caller decides here what to do instead.
+pub fn elapsed(now: Timestamp, then: Timestamp) -> Option<Duration> {
+    let nanos = now.as_nanosecond() - then.as_nanosecond();
+    match u64::try_from(nanos) {
+        Ok(n) => Some(Duration::from_nanos(n)),
+        Err(_) if nanos >= 0 => Some(Duration::MAX),
+        Err(_) => (nanos.unsigned_abs() <= SMALL_STEP.as_nanos()).then_some(Duration::ZERO),
+    }
+}
+
 /// Time that only moves forward, for an age a wall-clock step must not freeze or stretch: the
 /// time since some fixed start. [`SystemMonotonic`] is std's `Instant`; a [`FakeClock`] is one
 /// too, moved only by [`FakeClock::advance`].
@@ -168,6 +185,17 @@ mod tests {
         c.set(start);
         assert_eq!(c.now(), start);
         assert_eq!(c.since_start(), Duration::from_millis(1500), "a wall-clock step leaves the monotonic time alone");
+    }
+
+    #[test]
+    fn elapsed_takes_a_small_step_back_for_now_and_reports_a_larger_one() {
+        let at = |ms: i64| Timestamp::from_millisecond(1_795_785_300_000 + ms).expect("ts");
+        assert_eq!(elapsed(at(1500), at(0)), Some(Duration::from_millis(1500)));
+        assert_eq!(elapsed(at(0), at(0)), Some(Duration::ZERO));
+        assert_eq!(elapsed(at(0), at(5000)), Some(Duration::ZERO), "a small step");
+        assert_eq!(elapsed(at(0), at(5001)), None, "the clock was set back");
+        assert_eq!(elapsed(Timestamp::MIN, Timestamp::MAX), None);
+        assert_eq!(elapsed(Timestamp::MAX, Timestamp::MIN), Some(Duration::MAX), "beyond u64 nanoseconds");
     }
 
     /// A sleeper that moves a fake clock by more than it was asked, as macOS's timer slack does.

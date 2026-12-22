@@ -806,3 +806,20 @@ fn ps_output_and_sample_reports_parse_like_go() {
     let linux = "11 2.0 worker\n12 80.5 hot thread\n13 9.0 io\n14 1.0 idle\n";
     assert_eq!(summarize_linux_threads(linux), "busiest threads: tid 12 hot thread 80% | tid 13 io 9% | tid 11 worker 2%");
 }
+
+#[test]
+fn the_stored_row_is_refreshed_after_the_clock_is_set_back() {
+    let (db, _dir) = test_db();
+    let s = script("x");
+    let store = TestStore::new(db);
+    let svc = darwin_service(s.runner.clone(), store.clone());
+    for m in 0..=30 {
+        tick(&svc, s.set_now(m));
+    }
+    let before = store.alerts.load(Ordering::SeqCst);
+    assert!(before > 0, "never fired");
+    for m in -60..=-30 {
+        tick(&svc, s.set_now(m));
+    }
+    assert!(store.alerts.load(Ordering::SeqCst) >= before + 5, "refreshed every five minutes of the new time");
+}

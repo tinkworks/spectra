@@ -25,7 +25,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
-use spectra_base::clock::{Clock, SystemClock};
+use spectra_base::clock::{Clock, SystemClock, elapsed};
 use spectra_base::gojson::GoTime;
 use spectra_base::logger::{self, Logger, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -598,10 +598,17 @@ impl Server {
         if opts.idle_timeout.is_zero() {
             return false;
         }
-        let last = lock(&self.inner.state).last_activity;
+        let now = opts.clock.now();
+        let idle_for = {
+            let mut st = lock(&self.inner.state);
+            // Activity from before the clock was set back counts from now on.
+            elapsed(now, st.last_activity).unwrap_or_else(|| {
+                st.last_activity = now;
+                Duration::ZERO
+            })
+        };
         let connected = self.inner.conns.load(Ordering::SeqCst) > 0;
-        let idle_for = opts.clock.now().duration_since(last);
-        !connected && idle_for >= jiff::SignedDuration::try_from(opts.idle_timeout).unwrap_or(jiff::SignedDuration::MAX)
+        !connected && idle_for >= opts.idle_timeout
     }
 
     async fn accept<L: Listener>(self, mut ln: L, closing: Signal, conns: WaitGroup, handlers: WaitGroup, errors: mpsc::Sender<Error>) {

@@ -16,6 +16,7 @@ use spectra_host::pressure::gopath;
 
 use super::classify::classify;
 use super::model::{LimitUsage, ProcStat, Sample, SpawnState, usage};
+use super::passes::ProcessHistory;
 use super::platform::HostSys;
 use super::proctable;
 use crate::metrics;
@@ -73,7 +74,7 @@ pub struct Collector {
     pub clock: Arc<dyn Clock>,
     pub fs: Arc<dyn Fs>,
     pub sys: Arc<dyn HostSys>,
-    pub metrics: Option<Arc<metrics::Collector>>,
+    pub metrics: Option<Arc<ProcessHistory>>,
     pub logger: Arc<dyn Logger>,
     pub overrides: Overrides,
     spawn: Mutex<Option<SpawnSource>>,
@@ -116,7 +117,7 @@ impl Collector {
     }
 
     /// With the per-process ring buffers the sampler feeds.
-    pub fn with_metrics(mut self, m: Arc<metrics::Collector>) -> Collector {
+    pub fn with_metrics(mut self, m: Arc<ProcessHistory>) -> Collector {
         self.metrics = Some(m);
         self
     }
@@ -402,7 +403,7 @@ fn is_java(command: &str) -> bool {
 
 /// Folds `ps -o pid=,ppid=,rss=,%cpu=,comm=` output into `s`' kinds and top processes, feeding
 /// `m` as it goes; returns the process count (Go's `parseProcesses`).
-pub(super) fn parse_processes(out: &[u8], java_args: &BTreeMap<i64, String>, s: &mut Sample, m: Option<&metrics::Collector>) -> i64 {
+pub(super) fn parse_processes(out: &[u8], java_args: &BTreeMap<i64, String>, s: &mut Sample, m: Option<&ProcessHistory>) -> i64 {
     let mut rows = Vec::new();
     for line in String::from_utf8_lossy(out).split('\n') {
         let f: Vec<&str> = line.split_whitespace().collect();
@@ -419,7 +420,7 @@ pub(super) fn parse_processes(out: &[u8], java_args: &BTreeMap<i64, String>, s: 
 
 /// Folds process rows into `s`' kinds and top processes, feeding `m` as it goes; returns the
 /// process count.
-fn fold_processes(rows: &[PsRow], java_args: &BTreeMap<i64, String>, s: &mut Sample, m: Option<&metrics::Collector>) -> i64 {
+fn fold_processes(rows: &[PsRow], java_args: &BTreeMap<i64, String>, s: &mut Sample, m: Option<&ProcessHistory>) -> i64 {
     let mut top: Vec<ProcStat> = Vec::with_capacity(TOP_CPU_COUNT);
     let mut count = 0;
     let kinds = s.kinds.get_or_insert_with(BTreeMap::new);

@@ -1,5 +1,7 @@
 //! Go's `cmd/spectra/anomalies_test.go`.
 
+use std::sync::Arc;
+
 use jiff::{SignedDuration, Timestamp};
 use spectra_base::gojson::GoTime;
 
@@ -121,4 +123,25 @@ fn size_text() {
     assert_eq!(mib_from_kib(2.5 * 1024.0), "2 MiB", "half rounds to even, as Go's %.0f does");
     assert_eq!(mib_from_kib(1024.0 * 1024.0), "1.0 GiB");
     assert_eq!(mib_from_kib(1_500_000.0), "1.4 GiB");
+}
+
+#[test]
+#[allow(clippy::disallowed_methods)] // a real database in a temp folder
+fn rows_dated_after_now_are_not_judged() {
+    let home = std::env::temp_dir().join(format!("spectra-anomalies-ahead-{}", std::process::id()));
+    std::fs::create_dir_all(&home).expect("temp dir");
+    let env = Arc::new(spectra_base::env::MapEnv::new([("HOME", home.to_str().expect("utf8"))]));
+    let ctx = Ctx { env, ..Ctx::system("test") };
+    let now = ctx.clock.now();
+    let row = |mins: i64| ProcessMetricRow {
+        pid: 1,
+        minute_at: GoTime::utc(now.round(jiff::Unit::Minute).expect("minute") + SignedDuration::from_mins(mins)),
+        ..ProcessMetricRow::default()
+    };
+    let path = spectra_store::store::default_path(ctx.env.as_ref()).expect("path");
+    // Two rows from before the clock was set back an hour, and two since.
+    Db::open(&path).expect("open").save_process_metrics(&[row(-3), row(-2), row(58), row(59)]).expect("save");
+    let got = load_metrics(&ctx).expect("rows");
+    std::fs::remove_dir_all(&home).expect("remove temp dir");
+    assert_eq!(got.iter().map(|r| r.minute_at).collect::<Vec<_>>(), [row(-2).minute_at, row(-3).minute_at]);
 }

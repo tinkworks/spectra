@@ -14,7 +14,9 @@ use spectra_base::proc::{CancelToken, FakeRunner, Output, match_exact};
 
 use super::at;
 use super::common::{ConstCollector, RunningServer, SequenceCollector, SlowCollector, TestStore, base_sample, test_db, wait_for};
-use crate::hostwatch::{Collector, FixedSys, KindStat, LimitUsage, Sample, Sampler, Service, ServiceOptions, SpawnState, register_methods};
+use crate::hostwatch::{
+    Collector, FixedSys, KindStat, LimitUsage, ProcessHistory, Sample, Sampler, Service, ServiceOptions, SpawnState, register_methods,
+};
 use crate::metrics;
 use crate::server::Server;
 use crate::stop::{Stop, Timer};
@@ -69,7 +71,7 @@ fn the_current_answer_nests_spawn_only_inside_the_sample() {
 // Go: TestCollectorSinglePSAndProcessMetrics (macOS: Linux reads /proc, see tests/proctable.rs).
 #[test]
 fn the_collector_runs_ps_once_and_feeds_the_metrics() {
-    let m = Arc::new(metrics::Collector::new());
+    let m = Arc::new(ProcessHistory::new());
     let runner = Arc::new(FakeRunner::new());
     runner.on(
         match_exact("ps", &["-Ao", "pid=,ppid=,rss=,%cpu=,comm="]),
@@ -268,7 +270,7 @@ fn the_rpc_methods_serve_a_subscription_the_window_and_process_history() {
     let (db, _dbdir) = test_db();
     let mut s = base_sample(0);
     s.data_free_gb = 4.0;
-    let m = Arc::new(metrics::Collector::new());
+    let m = Arc::new(ProcessHistory::new());
     let svc = Service::new(ServiceOptions {
         metrics: Some(Arc::clone(&m)),
         ..opts(TestStore::new(db), Arc::new(SequenceCollector::new(vec![s]).with_metrics(Arc::clone(&m))))
@@ -320,7 +322,7 @@ fn a_failed_process_metrics_save_is_retried_by_the_next_flush() {
     let (db, _dir) = test_db();
     let store = TestStore::new(Arc::clone(&db));
     store.fail_metrics.store(1, Ordering::SeqCst);
-    let m = Arc::new(metrics::Collector::new());
+    let m = Arc::new(ProcessHistory::new());
     let svc = Service::new(ServiceOptions { metrics: Some(Arc::clone(&m)), ..opts(store, Arc::new(ConstCollector)) });
     let sample = |secs: i64, rss: i64| metrics::Sample { taken_at: at(secs), pid: 42, rss_kib: rss, ..metrics::Sample::default() };
     m.add(sample(10, 100));

@@ -72,3 +72,23 @@ fn desktop_notifications_use_the_hosts_tool() {
     mk(Kind::Linux).notify(&CancelToken::new(), &alert).expect("a missing notify-send is not an error");
     assert_eq!(runner.calls().len(), 1, "only osascript ran");
 }
+
+#[test]
+fn a_clock_set_back_does_not_hold_notifications_until_it_has_caught_up() {
+    let start = "2026-01-01T12:00:00Z".parse::<jiff::Timestamp>().expect("timestamp");
+    let clock = Arc::new(FakeClock::new(start));
+    let inner = Arc::new(Count::default());
+    let n = RateLimitedNotifier::new(inner.clone(), Some(clock.clone()));
+    let notify = |key: &str| {
+        n.notify(&CancelToken::new(), &Alert { key: key.into(), severity: "warn".into(), ..Alert::default() }).expect("notify");
+        inner.0.load(Ordering::SeqCst)
+    };
+    for key in ["a", "b", "c", "d", "e", "f"] {
+        notify(key);
+    }
+    clock.set(start - jiff::SignedDuration::from_secs(2));
+    assert_eq!((notify("a"), notify("g")), (6, 6), "a small step changes nothing");
+    clock.set(start - jiff::SignedDuration::from_hours(3));
+    assert_eq!((notify("a"), notify("g")), (7, 8));
+    assert_eq!(notify("a"), 8, "the cooldown runs from the new time");
+}

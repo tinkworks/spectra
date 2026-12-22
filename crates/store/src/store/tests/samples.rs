@@ -14,7 +14,7 @@ use super::{TempDir, fake_clock, open_test_db, open_test_db_with, t};
 use crate::snapshot::history::{fd_samples_for, nmt_samples_for, samples_for};
 use crate::snapshot::{FdSample, JvmSample, Snapshot};
 use crate::store::samples::{AFTER_BEGIN_HOOK, proc_start_range};
-use crate::store::{Db, Options};
+use crate::store::{Db, Options, ProcessMetricRow};
 
 const BASE: &str = "2026-05-08T10:00:00Z";
 
@@ -526,9 +526,9 @@ fn load_nmt_only_samples_tolerates_start_jitter() {
         }])
         .expect("save");
     }
-    assert_eq!(db.load_nmt_only_samples(42, GoTime::utc(start.instant + secs(1))).expect("jitter").len(), 3);
-    assert!(db.load_nmt_only_samples(42, GoTime::utc(start.instant + mins(10))).expect("far").is_empty());
-    assert!(db.load_nmt_only_samples(42, GoTime::zero()).expect("unknown").is_empty());
+    assert_eq!(db.load_nmt_only_samples(42, GoTime::utc(start.instant + secs(1)), i64::MAX).expect("jitter").len(), 3);
+    assert!(db.load_nmt_only_samples(42, GoTime::utc(start.instant + mins(10)), i64::MAX).expect("far").is_empty());
+    assert!(db.load_nmt_only_samples(42, GoTime::zero(), i64::MAX).expect("unknown").is_empty());
 }
 
 #[test]
@@ -542,8 +542,8 @@ fn load_nmt_only_samples_isolated_by_process_lifetime() {
         ..jvm(42, base(), 0.0)
     }])
     .expect("save");
-    assert_eq!(db.load_nmt_only_samples(42, start).expect("own").len(), 1);
-    assert!(db.load_nmt_only_samples(42, plus(SignedDuration::from_hours(-2))).expect("other").is_empty());
+    assert_eq!(db.load_nmt_only_samples(42, start, i64::MAX).expect("own").len(), 1);
+    assert!(db.load_nmt_only_samples(42, plus(SignedDuration::from_hours(-2)), i64::MAX).expect("other").is_empty());
 }
 
 /// Go's `TestSaveJVMSamples_PanicRollsBackAndPoolStaysUsable`: a panic inside the open
@@ -581,4 +581,50 @@ fn save_jvm_samples_commit_waits_for_reader_then_succeeds() {
     release.join().expect("reader thread");
     assert_eq!(count(&db, "PRAGMA busy_timeout"), 60000);
     assert_eq!(count(&db, "SELECT count(*) FROM jvm_samples"), 1);
+}
+
+#[test]
+fn rows_dated_after_now_come_after_the_newest_ones() {
+    let clock = fake_clock(BASE);
+    let db = open_test_db_with(Options { clock: Some(clock.clone()), ids: None });
+    // Three minutes before now, then two an hour ahead: the clock was set back an hour.
+    let minutes = [-3, -2, -1, 60, 61];
+    for m in minutes {
+        let row = ProcessMetricRow { pid: 1, minute_at: plus(mins(m)), sample_count: 1, ..ProcessMetricRow::default() };
+        db.save_process_metrics(&[row.clone(), ProcessMetricRow { pid: 2, ..row }]).expect("save");
+        db.save_host_sample(plus(mins(m)), b"{}").expect("save");
+    }
+    let of = |at: GoTime| at.instant.duration_since(base().instant).as_mins();
+    let one = |limit| db.get_process_metrics(1, limit).expect("rows").iter().map(|r| of(r.minute_at)).collect::<Vec<_>>();
+    let all = |limit| db.get_all_process_metrics(limit).expect("rows").iter().map(|r| of(r.minute_at)).collect::<Vec<_>>();
+    let host = |limit| db.list_host_samples(GoTime::zero(), limit).expect("rows").iter().map(|r| of(r.at)).collect::<Vec<_>>();
+    assert_eq!((one(2), one(4), one(0)), (vec![-1, -2], vec![-1, -2, -3, 61], vec![-1, -2, -3, 61, 60]));
+    assert_eq!((all(3), all(7)), (vec![-1, -1, -2], vec![-1, -1, -2, -2, -3, -3, 61]));
+    assert_eq!((host(2), host(0)), (vec![-1, -2], vec![-1, -2, -3, 61, 60]));
+    clock.advance(std::time::Duration::from_secs(2 * 3600));
+    assert_eq!(one(2), [61, 60], "the clock has caught up");
+}
+
+#[test]
+fn a_trend_ends_at_the_snapshot() {
+    let db = open_test_db();
+    // From before the clock was set back: more than one trend holds, all later than the snapshot.
+    for m in 600..670 {
+        db.save_jvm_samples(&[jvm(42, plus(mins(m)), 90.0)]).expect("jvm");
+        db.save_fd_samples(&[fd(42, plus(mins(m)), 900)]).expect("fd");
+    }
+    db.save_jvm_samples(&[jvm(42, base(), 40.0)]).expect("jvm");
+    db.save_fd_samples(&[fd(42, base(), 100)]).expect("fd");
+    let mut snap = Snapshot {
+        taken_at: plus(mins(1)),
+        jvms: vec![JvmInfo { pid: 42, gc: gc(100.0, 50.0), ..JvmInfo::default() }],
+        processes: vec![proc_with(42, GoTime::zero(), 110)],
+        ..Snapshot::default()
+    };
+    db.attach_jvm_history(&mut snap).expect("jvm");
+    db.attach_fd_history(&mut snap).expect("fd");
+    let jvms = samples_for(&snap.jvm_history, 42).expect("jvm");
+    assert_eq!(jvms.iter().map(|s| s.old_gen_pct).collect::<Vec<_>>(), [40.0, 50.0]);
+    let fds = fd_samples_for(&snap.fd_history, 42).expect("fd");
+    assert_eq!(fds.iter().map(|s| s.open_fds).collect::<Vec<_>>(), [100, 110]);
 }

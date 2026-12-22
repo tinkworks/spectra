@@ -140,6 +140,9 @@ impl SampleStore for Recorder {
     fn get_process_metrics(&self, _pid: i64, _limit: i64) -> StoreResult<Vec<ProcessMetricRow>> {
         Ok(Vec::new())
     }
+    fn process_metrics_at(&self, _minutes: &[(i64, GoTime)]) -> StoreResult<Vec<ProcessMetricRow>> {
+        Ok(Vec::new())
+    }
     fn ack_alert(&self, _id: &str, _at: GoTime) -> StoreResult<AlertRow> {
         Err(spectra_daemon::hostwatch::StoreError::new("not stored"))
     }
