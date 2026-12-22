@@ -38,7 +38,9 @@ pub struct Exit {
 pub struct Usage {
     pub user_micros: u64,
     pub system_micros: u64,
-    /// The largest single process's peak resident set (not a sum over the tree).
+    /// The largest single process's peak resident set (not a sum over the tree). On Linux never
+    /// below what the process that started the job held at that moment: the kernel keeps the peak
+    /// over `execve`.
     pub max_rss_kib: u64,
 }
 

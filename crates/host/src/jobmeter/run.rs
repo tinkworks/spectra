@@ -311,7 +311,7 @@ fn finish(meter: &Meter, mode: &str, command: &str, wall_ms: i64, ended: &Ended,
     } else {
         rec.unavailable.insert("exit_code".into(), exit_reason(mode, ended).into());
     }
-    fill_memory(&mut rec, tree, usage, &totals);
+    fill_memory(&mut rec, tree, KernelPeak::new(usage, meter.sem, p.source), &totals);
     let unaccounted = fill_cpu(&mut rec, tree, usage, totals.cpu_read);
     fill_disk(&mut rec, &totals, meter.samples);
     notes(&mut rec, meter, ended, p, unaccounted && mode == MODE_COMMAND);
@@ -366,23 +366,61 @@ fn exit_reason(mode: &str, ended: &Ended) -> &'static str {
     }
 }
 
-fn fill_memory(rec: &mut Record, tree: &Tracker, usage: Option<Usage>, totals: &Totals) {
-    let reaped = usage.map(|u| i64::try_from(u.max_rss_kib).unwrap_or(i64::MAX));
+/// The kernel's total for the job's memory (`ru_maxrss`), and whose it is.
+struct KernelPeak {
+    /// The total, when it is the job's.
+    job_kib: Option<i64>,
+    /// Why it was not used, when there is one that may be this process's own memory.
+    not_the_jobs: Option<String>,
+    slack_kib: i64,
+}
+
+impl KernelPeak {
+    /// Made once the job has exited: this process's peak grows (but for the slack), so it is then at
+    /// least what the job was charged with at its exec.
+    fn new(usage: Option<Usage>, sem: Semantics, source: &dyn Source) -> KernelPeak {
+        let slack_kib = sem.rss_slack_kib;
+        let total = usage.map(|u| i64::try_from(u.max_rss_kib).unwrap_or(i64::MAX));
+        let Some(kib) = total.filter(|_| sem.spawn_shares_memory) else {
+            return KernelPeak { job_kib: total, not_the_jobs: None, slack_kib };
+        };
+        let own = source.own_peak_rss_kib();
+        if own.is_some_and(|own| kib > own.saturating_add(slack_kib)) {
+            return KernelPeak { job_kib: total, not_the_jobs: None, slack_kib };
+        }
+        let own = own.map_or_else(|| "could not be read".to_string(), |own| format!("is {own} KiB"));
+        let why = format!(
+            "the kernel's total for the job, {kib} KiB, can be spectra's own memory, whose peak {own}: Linux counts the memory a program was started from in that program's peak; no process the job's tree reaped held clearly more than {kib} KiB"
+        );
+        KernelPeak { job_kib: None, not_the_jobs: Some(why), slack_kib }
+    }
+}
+
+fn fill_memory(rec: &mut Record, tree: &Tracker, kernel: KernelPeak, totals: &Totals) {
+    let reaped = kernel.job_kib;
     let sampled = totals.peak_process_rss_kib;
     let process = reaped.unwrap_or(0).max(sampled);
-    // No process of the tree was ever read: nothing was seen and no kernel total exists.
+    // No memory of the tree was ever read, and there is no kernel total that is surely the job's.
     if process == 0 && tree.peak_sum_kib == 0 {
+        let mut why = "no sample read a resident set (the job ended before a sample could, or it is unreadable)".to_string();
+        if let Some(total) = kernel.not_the_jobs {
+            why = format!("{why}, and {total}");
+        }
         for f in ["peak_rss_kib", "peak_process_rss_kib"] {
-            rec.unavailable
-                .insert(f.into(), "no sample read a resident set (the job ended before the first sample, or it is unreadable)".into());
+            rec.unavailable.insert(f.into(), why.clone());
         }
         return;
+    }
+    if let Some(total) = kernel.not_the_jobs {
+        rec.notes.push(format!("peak_process_rss_kib: from samples, as {total}"));
     }
     rec.peak_process_rss_kib = Some(process);
     // The whole tree held at least what its largest process did.
     rec.peak_rss_kib = Some(tree.peak_sum_kib.max(process));
-    // The kernel's figure, unless a sample saw a process (one that left the tree, say) go higher.
-    let precision = if reaped.is_some_and(|r| r >= sampled) { Precision::REAPED } else { Precision::SAMPLED };
+    // The kernel's figure, unless a sample saw a process (one that left the tree, say) go higher
+    // than two readings of the same memory can differ.
+    let precision =
+        if reaped.is_some_and(|r| r.saturating_add(kernel.slack_kib) >= sampled) { Precision::REAPED } else { Precision::SAMPLED };
     rec.precision.insert("peak_process_rss_kib".into(), precision.into());
     rec.precision.insert("peak_rss_kib".into(), Precision::SAMPLED.into());
 }

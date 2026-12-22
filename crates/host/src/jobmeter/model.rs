@@ -242,8 +242,10 @@ fn run(model: &mut Model, rng: &mut Rng, scan_every: u64, sem: Semantics) -> Out
     Outcome { cpu: [wait4[0] + extra[0], wait4[1] + extra[1]], flagged, disk, knowable_unreaped: knowable, any_unreaped: any }
 }
 
-const LINUX: Semantics = Semantics { cpu_includes_reaped_children: true, io_includes_reaped_children: true };
-const MACOS: Semantics = Semantics { cpu_includes_reaped_children: false, io_includes_reaped_children: false };
+const LINUX: Semantics =
+    Semantics { cpu_includes_reaped_children: true, io_includes_reaped_children: true, spawn_shares_memory: true, rss_slack_kib: 1024 };
+const MACOS: Semantics =
+    Semantics { cpu_includes_reaped_children: false, io_includes_reaped_children: false, spawn_shares_memory: false, rss_slack_kib: 0 };
 
 #[test]
 fn every_parent_reaps_so_the_cpu_is_the_truth_and_nothing_is_flagged() {

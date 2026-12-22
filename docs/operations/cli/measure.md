@@ -61,7 +61,7 @@ process is not this run's to signal.
 | `exit_code`, `signal` | The command's exit code, or the signal that ended it. `null` when the job was not this run's child. |
 | `wall_ms` | Wall time. |
 | `peak_rss_kib` | The most resident memory the whole tree held at once, summed over its processes. Shared pages count once per process, so it over-counts a tree that shares memory. |
-| `peak_process_rss_kib` | The largest peak resident set of any one process in the tree: what `/usr/bin/time -v` reports as "Maximum resident set size". |
+| `peak_process_rss_kib` | The largest peak resident set of any one process in the tree: what `/usr/bin/time -v` reports as "Maximum resident set size", but never spectra's own memory (see [below](#peak-memory-and-spectras-own)). |
 | `cpu_user_ms`, `cpu_system_ms` | CPU time of the tree. |
 | `disk_write_bytes` | Bytes the tree caused to be written to storage (Linux: `write_bytes` in `/proc/<pid>/io`; macOS: `ri_diskio_byteswritten`). |
 | `processes_peak`, `processes_seen`, `survivors` | Most processes alive at one sample; distinct processes seen; tree members still running when measuring stopped. |
@@ -81,14 +81,15 @@ of its tree is available through `wait4`. `reaped` means exactly that and no
 more: the kernel's total for every process the job's tree reaped, however
 short-lived. A descendant that was double-forked or reparented away, or whose
 parent ignores SIGCHLD (the kernel reaps it for the parent), is not in it; a
-note says when the samples suggest that happened.
+note says when the samples suggest that happened. The peak memory on Linux has
+one more condition, [below](#peak-memory-and-spectras-own).
 
 | Field | Command mode | `--pid` |
 | --- | --- | --- |
 | `wall_ms` | `measured`: a thread waits for the exit and takes the time, so scanning does not lengthen it | `sampled`, to `--interval` |
 | `exit_code` | `measured` | `null` (not this run's child) |
 | `cpu_user_ms`, `cpu_system_ms` | `reaped`; processes that left the tree are added from samples, and then it says `sampled` with a note | `sampled` |
-| `peak_process_rss_kib` | `reaped` (`ru_maxrss` of the largest process reaped in the tree); `sampled` when a sample saw a process higher | `sampled`: the kernel's high-water mark (`VmHWM`) of each process, read while it was alive |
+| `peak_process_rss_kib` | `reaped` (`ru_maxrss` of the largest process reaped in the tree); `sampled` when a sample saw a process higher, or when on Linux the total is not above spectra's own peak; `null` when there is no sample then either | `sampled`: the kernel's high-water mark (`VmHWM`) of each process, read while it was alive |
 | `peak_rss_kib` | `sampled`; a lower bound, and never below the largest single process | `sampled` |
 | `disk_write_bytes` | `sampled` | `sampled` |
 
@@ -98,6 +99,34 @@ written is the weakest field for that reason, and it is not read at all for a
 process whose `/proc/<pid>/io` is not readable (another user's, or under
 `ptrace_scope` restrictions); the count of those processes is in `notes`. Raise
 accuracy with a smaller `--interval`.
+
+### Peak memory and spectra's own
+
+On Linux a command starts in the memory of the process that starts it, and
+the kernel keeps the peak of that memory in the command's `ru_maxrss` when it
+execs (`setmax_mm_hiwater_rss` in `exec_mmap`, `fs/exec.c`; read in 6.8, 6.17
+and 7.0). The total for a small command is then the size of the program that
+started it, here spectra. So:
+
+- The kernel's total is used, as `reaped`, only when it is more than 1 MiB above
+  spectra's own peak (`VmHWM` in `/proc/self/status`, read after the command
+  exits).
+- Otherwise the number comes from samples (`sampled`, a lower bound), and a note
+  gives the kernel's total: no process the tree reaped held clearly more than
+  that. A command so short that no sample read it has `null` for both
+  memory fields, with the same total in the reason.
+- A sample of the command from before its exec shows spectra's memory too, and
+  does not count. `/proc/<pid>/stat` says so in its flags (`PF_FORKNOEXEC`).
+
+The 1 MiB is for the kernel's own inexactness: since Linux 6.2 a resident set is
+counted in per-CPU parts, `ru_maxrss` leaves them out, and since 6.16 `VmHWM`
+adds them up. A sample can therefore be a little above the total for the very
+same process. Up to 1 MiB, the field stays `reaped` and holds the larger number.
+A process with threads on many CPUs can differ by more; then it says `sampled`.
+
+macOS does neither: `/usr/bin/true` had a peak of 1216 KiB from a parent of
+0 MiB and of 300 MiB, by `posix_spawn` and by `fork`, ten runs each, the same as
+`/usr/bin/time -l` says (macOS 26, Apple silicon, 2026-12-22).
 
 ### What each counter holds
 

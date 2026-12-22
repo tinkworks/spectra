@@ -21,7 +21,8 @@ pub struct Precision;
 
 impl Precision {
     /// The kernel's total for every process the job's tree reaped (`wait4`). A process that left
-    /// the tree, or whose parent ignores SIGCHLD, is not in it.
+    /// the tree, or whose parent ignores SIGCHLD, is not in it. For the peak memory on Linux: only
+    /// when that total is above what spectra itself held, which the kernel counts in it.
     pub const REAPED: &'static str = "reaped";
     /// Read directly, not summed from samples: the wall time (a thread waits for the exit) and
     /// the exit status.
@@ -51,7 +52,8 @@ pub struct Record {
     /// pages count once per process), as seen at a sample or as the largest single process's peak,
     /// whichever is higher.
     pub peak_rss_kib: Option<i64>,
-    /// The largest peak resident set of any one process in the tree.
+    /// The largest peak resident set of any one process in the tree, without what the job's own
+    /// process held of spectra's memory before its exec.
     pub peak_process_rss_kib: Option<i64>,
     pub cpu_user_ms: Option<i64>,
     pub cpu_system_ms: Option<i64>,

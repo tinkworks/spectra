@@ -148,6 +148,9 @@ pub(super) struct Tracker {
     rejected: HashSet<(i64, u64)>,
     mark: Option<Mark>,
     root: usize,
+    /// Whether the root's memory is known to be its own: a scan has shown it after its exec, or
+    /// it never held this process's.
+    root_owns_memory: bool,
     /// The most resident memory summed over the live members at one scan.
     pub peak_sum_kib: i64,
     pub peak_processes: i64,
@@ -158,6 +161,20 @@ pub(super) struct Tracker {
     unresolved_gone: usize,
     sem: Semantics,
     scan: u32,
+}
+
+/// The readings of a command that no earlier scan showed after its exec, with only the memory that
+/// is surely its own: none before the exec. After it, what `status` says when it is read later than
+/// `row`; `row` itself can hold the memory from before the exec beside the flags from after it, so
+/// it counts up to that. `early`: `detail` was read before `row`.
+fn without_the_starters_memory(row: &Row, mut detail: Detail, early: bool, source: &dyn Source) -> (Row, Detail) {
+    if row.pre_exec {
+        detail.peak_rss_kib = None;
+    } else if early {
+        detail.peak_rss_kib = source.detail(row).peak_rss_kib;
+    }
+    let rss_kib = row.rss_kib.min(detail.peak_rss_kib.unwrap_or(0));
+    (Row { rss_kib, ..row.clone() }, detail)
 }
 
 /// What the last scan said about the job's own process.
@@ -177,6 +194,8 @@ impl Tracker {
             members: vec![Member::new(row, None)],
             index: HashMap::from([((row.pid, row.start), 0)]),
             rejected: HashSet::new(),
+            // Only a command that was started here has a mark.
+            root_owns_memory: mark.is_none() || !sem.spawn_shares_memory,
             mark,
             root: 0,
             peak_sum_kib: 0,
@@ -226,12 +245,18 @@ impl Tracker {
         self.grow(rows, source);
         let mut sum = 0;
         let mut alive = 0;
-        for m in &mut self.members {
-            let Some(row) = by_pid.get(&m.pid).filter(|r| r.start == m.start) else { continue };
+        for (i, m) in self.members.iter_mut().enumerate() {
+            let Some(&row) = by_pid.get(&m.pid).filter(|r| r.start == m.start) else { continue };
             let pre = if row.zombie { None } else { early.remove(&(row.pid, row.start)) };
             let was_early = pre.is_some();
             let detail = if row.zombie { Detail::default() } else { pre.unwrap_or_else(|| source.detail(row)) };
-            m.take(row, detail, self.scan, was_early);
+            if i == self.root && !self.root_owns_memory {
+                self.root_owns_memory = !row.pre_exec;
+                let (row, detail) = without_the_starters_memory(row, detail, was_early, source);
+                m.take(&row, detail, self.scan, was_early);
+            } else {
+                m.take(row, detail, self.scan, was_early);
+            }
             if m.alive {
                 sum += m.rss_kib;
                 alive += 1;
