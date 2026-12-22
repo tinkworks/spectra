@@ -1,0 +1,15 @@
+/Users/user/wts/lane1  (root /Users/user/wts)  8 processes  68 MiB incl. descendants
+     810  user          3h0m0s        9 MiB    0.0% cpu  curl --user me:hunter2-a https://h.example/x?token=hunter2-b  /Users/user/wts/lane1  +0 descendants, 9 MiB  [cwd missing]
+          origin: /bin/zsh -c TOKEN=hunter2-l npm start (pid 200, shell) in /Users/user/wts/lane1; agent: claude --api-key hunter2-m (pid 100, ai_agent) in /Users/user/wts/lane1
+     811  user          3h0m0s        9 MiB    0.0% cpu  curl -d {"password": "hunter2-c"} /services/T0/hunter2-d  /Users/user/wts/lane1  +0 descendants, 9 MiB  [cwd missing]
+     812  user          3h0m0s        9 MiB    0.0% cpu  /usr/local/bin/helm install --set db.password=hunter2-e /Users/user/wts/lane1/chart  /Users/user/wts/lane1  +0 descendants, 9 MiB  [cwd missing]
+     813  user          3h0m0s        8 MiB    0.0% cpu  srv: --password hunter2-f  /Users/user/wts/lane1  +0 descendants, 8 MiB  [cwd missing]
+     814  user          3h0m0s        8 MiB    0.0% cpu  hunter2-g /tmp/in put/hunter2-h  /Users/user/wts/lane1  +0 descendants, 8 MiB  [cwd missing]
+     815  user          3h0m0s        8 MiB    0.0% cpu  env TOKEN=hunter2-i /usr/bin/git push  /Users/user/wts/lane1  +0 descendants, 8 MiB  [cwd missing]
+     816  user          3h0m0s        8 MiB    0.0% cpu  git push --key /tmp/hunter2-j  /Users/user/wts/lane1  +0 descendants, 8 MiB  [cwd missing]
+     817  user          3h0m0s        8 MiB    0.0% cpu  login hunter2-k  /Users/user/wts/lane1  +0 descendants, 8 MiB  [cwd missing]
+8 candidate processes
+note: PPID 1 is a heuristic: per-user launchd/systemd services, tools that daemonize on purpose, and anything started with nohup/disown also have PPID 1.
+note: This list is evidence, not a kill list: a candidate with descendants may be the parent of live work.
+note: Processes whose working directory cannot be read (other users) are skipped and counted.
+note: Origins come from the running daemon's spawn probe (every 5s by default, held in memory only): a process whose parent exited within one probe, or that started before the daemon, has an unknown origin.

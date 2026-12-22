@@ -110,7 +110,7 @@ fn attribution_names_the_biggest_parents_and_the_detail_is_bounded() {
     b.set_argv(10, &"a".repeat(250));
     b.set_argv(20, "other");
     let mut processes = vec![
-        SpawnProcess { pid: 10, uid: 501, comm: "go".into(), ..SpawnProcess::default() },
+        SpawnProcess { pid: 10, uid: 501, comm: "a".repeat(16), ..SpawnProcess::default() },
         SpawnProcess { pid: 20, uid: 501, comm: "shell".into(), ..SpawnProcess::default() },
     ];
     processes.extend(spawn_processes(100, 7, 10, "krit.test"));
@@ -118,7 +118,7 @@ fn attribution_names_the_biggest_parents_and_the_detail_is_bounded() {
     let mut s = SpawnState { uid: 501, procs_uid: processes.len() as i64, new_per_sec: 120.0, ..SpawnState::default() };
     super::super::spawn::attribute_spawn(&mut s, &processes, b.as_ref(), true);
     assert_eq!(s.top_parents.len(), 2);
-    assert!(s.top_parents[0].pid == 10 && s.top_parents[0].child_count == 7 && s.top_parents[0].argv.chars().count() == 200, "{s:?}");
+    assert!(s.top_parents[0].pid == 10 && s.top_parents[0].child_count == 7 && s.top_parents[0].argv.chars().count() == 201, "{s:?}");
     assert_eq!(s.top_commands[0].comm, "krit.test");
     assert_eq!(b.argv_calls.load(Ordering::SeqCst), 2);
     assert!(super::super::spawn::spawn_detail(&s).chars().count() <= 300, "detail too long");
@@ -325,7 +325,7 @@ fn a_blocked_store_never_blocks_probes_or_subscribers() {
     };
     for i in 0..22 {
         let pid = 10 + i;
-        b.set_argv(pid, &format!("/parent/{pid} argv"));
+        b.set_argv(pid, &format!("/tmp/{pid}/parent argv"));
         b.set(parent_rows(pid, 7));
         svc.tick_spawn(&CancelToken::new()).expect("probe");
         if i == 0 {
@@ -341,7 +341,7 @@ fn a_blocked_store_never_blocks_probes_or_subscribers() {
     assert!(wait_for(Duration::from_secs(1), || received.load(Ordering::SeqCst) >= 22));
     assert_eq!(received.load(Ordering::SeqCst), 22, "subscriber events");
     assert!(
-        last.lock().expect("lock").contains("/parent/31 (1 more argument)"),
+        last.lock().expect("lock").contains("/tmp/31/parent (1 more argument)"),
         "stale subscriber payload: {}",
         last.lock().expect("lock")
     );
@@ -352,7 +352,7 @@ fn a_blocked_store_never_blocks_probes_or_subscribers() {
     assert!(svc.spawn_persist_dropped_for_test() > 0, "expected persistence queue drops");
     assert!(
         alerts.len() == 1
-            && alerts[0].detail.contains("/parent/31 (1 more argument)")
+            && alerts[0].detail.contains("/tmp/31/parent (1 more argument)")
             && current.spawn.as_ref().is_some_and(|s| s.top_parents[0].pid == 31),
         "latest attribution: {:?} {alerts:?}",
         current.spawn

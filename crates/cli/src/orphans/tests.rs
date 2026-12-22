@@ -104,6 +104,7 @@ impl Fake<'_> {
             eval_symlinks: Some(&eval),
             origins: self.origins.as_deref(),
             roles: if self.roles { Some(&roles) } else { None },
+            shown: &spectra_host::outline::of_unread,
         };
         orphans::build_report(opts, &deps)
     }
@@ -171,18 +172,21 @@ fn pids_flag_and_daemons() {
     assert!(!r.out.contains("pids:"), "pids line printed without --pids:\n{}", r.out);
     let idx = r.out.find("Probably intentional (daemonize by design)").expect("daemon section");
     assert!(
-        r.out[idx..].contains("tmux new") && !r.out[..idx].contains("tmux new") && r.out.contains('\u{2026}'),
-        "daemon section/truncation wrong:\n{}",
+        r.out[idx..].contains("tmux (arguments not shown)") && !r.out[..idx].contains("tmux (") && !r.out.contains("xxx"),
+        "daemon section wrong:\n{}",
         r.out
     );
     let r = run_fake(&fake, &["--pids"]);
     assert!(r.out.contains("pids: 11 10\n"), "--pids output:\n{}", r.out);
     let r = run_fake(&fake, &["--json"]);
     assert!(
-        r.out.contains("\"daemon_by_design\": true") && r.out.contains(&"x".repeat(200)),
-        "json missing daemon flag or full command_line:\n{}",
+        r.out.contains("\"daemon_by_design\": true") && !r.out.contains("xxx"),
+        "json missing daemon flag, or with arguments:\n{}",
         r.out
     );
+    for args in [&["--full-command-lines"][..], &["--full-command-lines", "--json"]] {
+        assert!(run_fake(&fake, args).out.contains(&"x".repeat(200)), "{args:?}: not the whole line");
+    }
     // Only daemons: exit 0.
     let only =
         Fake { procs: vec![info(16, 1, "tmux", 0, ago(3600))], cwds: [(16, "/private/tmp/work/wt1".to_string())].into(), ..Fake::new() };
@@ -304,7 +308,7 @@ fn reports_recorded_origin() {
     assert!(
         o["known"] == true
             && o["parent"]["pid"] == 70
-            && o["parent"]["command_line"] == "zsh -c npm run dev"
+            && o["parent"]["command_line"] == "zsh (arguments not shown)"
             && o["parent"]["exited_at"] == exited.to_string(),
         "origin = {o}"
     );
@@ -313,7 +317,7 @@ fn reports_recorded_origin() {
     assert!(unrecorded["known"] == false && unrecorded["reason"] == REASON_NO_RECORD, "unrecorded origin = {unrecorded}");
     let r = run_fake(&fake, &[]);
     assert!(
-        r.out.contains("origin: zsh -c npm run dev (pid 70, exited by") && r.out.contains("agent: claude (pid 60, ai_agent)"),
+        r.out.contains("origin: zsh (arguments not shown) (pid 70, exited by") && r.out.contains("agent: claude (pid 60, ai_agent)"),
         "text output:\n{}",
         r.out
     );

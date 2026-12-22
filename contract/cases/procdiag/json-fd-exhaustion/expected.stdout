@@ -1,7 +1,7 @@
 {
   "pid": 21,
   "comm": "x",
-  "cmdline": "/usr/bin/app --serve",
+  "cmdline": "/usr/bin/app (1 more argument)",
   "state": "S",
   "interval_sec": 1,
   "cpu_pct": 0,

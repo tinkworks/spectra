@@ -116,7 +116,10 @@ pub fn collect_with(ctx: &Ctx, opts: &Options, extras: &Extras<'_>) -> Result<Re
     let timeout = opts.timeout;
     let timeout_err =
         || deadline.err().map(|e| format!("gave up after --timeout {}: {e}", goconv::format_duration(GoDuration::from_std(timeout))));
+    let live = ctx.process_seams(os);
+    let shown = |p: &process::Info| spectra_host::outline::of_listed(&live, p);
     let deps = ReportDeps {
+        shown: &shown,
         sample: &sample,
         cwds: &cwds,
         waits: &waits,

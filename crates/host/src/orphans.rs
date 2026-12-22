@@ -18,6 +18,7 @@ use spectra_base::hostos::Kind;
 
 use crate::hostload::{self, collect::DELETED_SUFFIX};
 use crate::lineage;
+use crate::outline;
 use crate::pressure::gopath;
 use crate::process::{Info, sub_nanos};
 
@@ -53,6 +54,8 @@ pub struct Process {
     pub cwd_missing: bool,
     pub cwd_unreadable: bool,
     pub command: String,
+    /// The part of it that may be shown, see [`crate::outline`], or all of it when
+    /// [`ReportOptions::full_command_lines`] asks for that.
     pub command_line: String,
     pub descendants: i64,
     pub subtree_rss_kib: i64,
@@ -246,9 +249,15 @@ fn too_young(p: &Info, opts: &Options<'_>) -> bool {
     a > 0 && a < min
 }
 
+/// What the listing alone lets a candidate show; [`build_report`] asks the kernel for more.
+fn shown(p: &Info) -> (String, String) {
+    let (command, line) = outline::of_unread(p);
+    if p.full_command_line.is_empty() { (command.clone(), command) } else { (command, line) }
+}
+
 fn new_process(p: &Info, cwd: &str, st: CwdStatus, now: &GoTime) -> Process {
     let cpu = if p.cpu_pct == 0.0 { p.cpu_percent } else { p.cpu_pct };
-    let line = if p.full_command_line.is_empty() { &p.command } else { &p.full_command_line };
+    let (command, command_line) = shown(p);
     Process {
         pid: p.pid,
         user: p.user.clone(),
@@ -258,8 +267,8 @@ fn new_process(p: &Info, cwd: &str, st: CwdStatus, now: &GoTime) -> Process {
         cwd: cwd.to_string(),
         cwd_missing: st.missing,
         cwd_unreadable: st.unreadable,
-        command: p.command.clone(),
-        command_line: line.clone(),
+        command,
+        command_line,
         daemon_by_design: daemon_by_design(p),
         ..Process::default()
     }

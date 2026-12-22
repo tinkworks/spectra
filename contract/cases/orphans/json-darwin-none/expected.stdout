@@ -19,7 +19,7 @@
           "cwd_missing": false,
           "cwd_unreadable": false,
           "command": "sleep",
-          "command_line": "/bin/sleep 1000",
+          "command_line": "/bin/sleep (arguments not shown)",
           "descendants": 0,
           "subtree_rss_kib": 6000,
           "daemon_by_design": false,

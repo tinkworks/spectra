@@ -12,6 +12,7 @@ use spectra_base::gojson::GoTime;
 use super::sample::HostCpuSample;
 use super::source::LoadSource;
 use super::{Host, ReportDeps, Root, analyze};
+use crate::outline::{self, Program};
 use crate::process::Info;
 use crate::procstorm::{self, Details, Newest, Proc, Reading, Storm, Thresholds};
 use spectra_base::hostos::Kind;
@@ -55,7 +56,11 @@ impl Details for HostDetails<'_> {
         if self.host.os() != Kind::Linux {
             return self.load.argv(pid);
         }
-        procstorm::linux_argv(self.host.fs, pid)
+        outline::linux_argv(self.host.fs, pid)
+    }
+
+    fn program(&self, pid: i64, comm: &str) -> Program {
+        if self.host.os() == Kind::Linux { Program::from_linux(self.host.fs, pid, comm) } else { Program::from_kernel(comm) }
     }
 
     fn cwd(&self, pid: i64) -> String {

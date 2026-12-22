@@ -1,0 +1,15 @@
+/Users/user/wts/lane1  (root /Users/user/wts)  8 processes  68 MiB incl. descendants
+     810  user          3h0m0s        9 MiB    0.0% cpu  curl (3 more arguments)  /Users/user/wts/lane1  +0 descendants, 9 MiB  [cwd missing]
+          origin: /bin/zsh (2 more arguments) (pid 200, shell) in /Users/user/wts/lane1; agent: claude (arguments not shown) (pid 100, ai_agent) in /Users/user/wts/lane1
+     811  user          3h0m0s        9 MiB    0.0% cpu  curl (3 more arguments)  /Users/user/wts/lane1  +0 descendants, 9 MiB  [cwd missing]
+     812  user          3h0m0s        9 MiB    0.0% cpu  /usr/local/bin/helm /Users/user/wts/lane1/chart (3 more arguments)  /Users/user/wts/lane1  +0 descendants, 9 MiB  [cwd missing]
+     813  user          3h0m0s        8 MiB    0.0% cpu  /usr/local/bin/srv (2 more arguments)  /Users/user/wts/lane1  +0 descendants, 8 MiB  [cwd missing]
+     814  user          3h0m0s        8 MiB    0.0% cpu  /Library/Dev/iOS 26.5.simruntime/RuntimeRoot/usr/libexec/agentd (1 more argument)  /Users/user/wts/lane1  +0 descendants, 8 MiB  [cwd missing]
+     815  user          3h0m0s        8 MiB    0.0% cpu  env /usr/bin/git (2 more arguments)  /Users/user/wts/lane1  +0 descendants, 8 MiB  [cwd missing]
+     816  user          3h0m0s        8 MiB    0.0% cpu  git push (2 more arguments)  /Users/user/wts/lane1  +0 descendants, 8 MiB  [cwd missing]
+     817  user          3h0m0s        8 MiB    0.0% cpu  login (arguments not shown)  /Users/user/wts/lane1  +0 descendants, 8 MiB  [cwd missing]
+8 candidate processes
+note: PPID 1 is a heuristic: per-user launchd/systemd services, tools that daemonize on purpose, and anything started with nohup/disown also have PPID 1.
+note: This list is evidence, not a kill list: a candidate with descendants may be the parent of live work.
+note: Processes whose working directory cannot be read (other users) are skipped and counted.
+note: Origins come from the running daemon's spawn probe (every 5s by default, held in memory only): a process whose parent exited within one probe, or that started before the daemon, has an unknown origin.

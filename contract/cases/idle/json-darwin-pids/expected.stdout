@@ -15,7 +15,7 @@
         "ppid": 1,
         "user": "user",
         "command": "slot",
-        "command_line": "/usr/local/bin/slot run --lane 1",
+        "command_line": "/usr/local/bin/slot (arguments not shown)",
         "matched": "pid",
         "started": "2026-11-23T03:15:00-06:00",
         "age_seconds": 2605,

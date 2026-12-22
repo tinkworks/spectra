@@ -5,9 +5,11 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 use spectra_base::gojson::{self, GoTime};
+use spectra_base::hostos::Kind;
 
 use super::FindResult;
 use crate::classify::{Input, Role};
+use crate::outline::{self, Program};
 use crate::process::Info;
 use crate::spawnorigin::{Answer, Key, Query, Record, Response, START_TOLERANCE, key_of};
 
@@ -44,6 +46,7 @@ pub struct Ancestor {
     #[serde(skip_serializing_if = "GoTime::is_zero")]
     pub start_time: GoTime,
     pub command: String,
+    /// As [`super::Process::command_line`].
     #[serde(skip_serializing_if = "gojson::is_empty")]
     pub command_line: String,
     #[serde(skip_serializing_if = "gojson::is_empty")]
@@ -54,6 +57,26 @@ pub struct Ancestor {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exited_at: Option<GoTime>,
     pub depth: i64,
+    /// What the daemon says may be shown of the command line; empty from one that predates it.
+    #[serde(skip)]
+    pub outline: String,
+}
+
+impl Ancestor {
+    /// Leaves only what may be shown. Until here the whole line is needed to classify the role.
+    pub(super) fn hide_arguments(&mut self, os: Kind) {
+        let mut program = Program { given: self.command.clone(), ..Program::default() };
+        if os.resolve() == Kind::Darwin {
+            program.kernel = std::mem::take(&mut program.given);
+            program.given.clone_from(&program.kernel);
+        }
+        if !self.outline.is_empty() {
+            self.command_line.clone_from(&self.outline);
+        } else if !self.command_line.is_empty() {
+            self.command_line = outline::unread(&program, &self.command_line);
+        }
+        self.command = program.name_beside(&self.command_line);
+    }
 }
 
 /// The daemon's answer, or why there is none.
@@ -217,6 +240,7 @@ fn ancestor_of(r: &Record, depth: i64, live: &HashMap<i64, GoTime>) -> Ancestor 
         start_time: r.start_time,
         command: r.comm.clone(),
         command_line: r.argv.clone(),
+        outline: r.outline.clone(),
         cwd: r.cwd.clone(),
         depth,
         ..Ancestor::default()

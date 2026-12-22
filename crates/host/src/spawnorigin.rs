@@ -16,11 +16,12 @@ use spectra_base::gojson::{self, GoTime};
 pub const START_TOLERANCE: Duration = Duration::from_secs(2);
 
 /// The store's defaults bound it to a few MB: argv, cwd and comm are truncated to these byte
-/// limits, so a record's strings total under 2 KiB.
+/// limits, so a record's strings total under 3 KiB.
 pub const DEFAULT_MAX_RECORDS: usize = 4096;
 pub const DEFAULT_EXITED_TTL: Duration = Duration::from_secs(24 * 3600);
 const MAX_ANCESTORS: usize = 32;
 const MAX_ARGV_BYTES: usize = 512;
+const MAX_OUTLINE_BYTES: usize = 1024;
 const MAX_CWD_BYTES: usize = 1024;
 const MAX_COMM_BYTES: usize = 64;
 
@@ -53,6 +54,10 @@ pub struct Record {
     pub comm: String,
     #[serde(skip_serializing_if = "gojson::is_empty")]
     pub argv: String,
+    /// The part of the arguments that may be shown, see [`crate::outline`]; a daemon from before
+    /// it leaves it out.
+    #[serde(skip_serializing_if = "gojson::is_empty")]
+    pub outline: String,
     #[serde(skip_serializing_if = "gojson::is_empty")]
     pub cwd: String,
     pub first_seen: GoTime,
@@ -229,11 +234,12 @@ impl Store {
         out.iter().map(|r| r.key()).collect()
     }
 
-    /// Stores the argv and cwd read for `k`. It marks `k` read even when both are empty, so an
+    /// Stores the argv, its outline and the cwd read for `k`. It marks `k` read even when both are empty, so an
     /// unreadable process is not retried every probe.
-    pub fn set_detail(&self, k: Key, argv: &str, cwd: &str) {
+    pub fn set_detail(&self, k: Key, argv: &str, outline: &str, cwd: &str) {
         if let Some(r) = lock(&self.inner).recs.get_mut(&k) {
             r.argv = truncate(argv, MAX_ARGV_BYTES);
+            r.outline = truncate(outline, MAX_OUTLINE_BYTES);
             r.cwd = truncate(cwd, MAX_CWD_BYTES);
             r.detailed = true;
         }

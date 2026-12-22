@@ -156,8 +156,10 @@ or is reparented, so:
   to pid 1 or a subreaper) is followed, counted, and reported in `survivors`;
   measuring stops when the job's own process exits, it does not wait for them.
   `survivors` are the members alive at the one scan taken after that exit, plus
-  any process the extra looks below find by its mark; the extra looks never
-  take a survivor away, and what a survivor uses during them is not counted;
+  any process the extra looks below find by its mark; those looks never take a
+  survivor away, and what a survivor uses during them is not counted. Only when
+  a signal arrived, survivors get up to 200 ms more to exit, looked at every
+  2 ms: the signal can end the job before the processes under it;
 - a process that moves to another session or process group (`setsid`, a double
   fork) is found by the environment variable `SPECTRA_MEASURE_ID`, which the
   command passes to its descendants. This works where `/proc/<pid>/environ` is
@@ -195,7 +197,9 @@ process started during the job cannot be told to carry the job's mark yet
 (above), up to 20 more reads of the process table, 2 ms apart: at most about
 40 ms plus the reads. They happen only on Linux, and only while such a process
 exists; on macOS, and for processes whose `environ` cannot be read, there are
-none.
+none. After a signal, while a process of the tree is still running, there are
+up to 100 more reads, on macOS too, and none starts once 200 ms and the 2 ms
+between two reads have passed.
 
 Its resident set is about 8 MiB. The measured job is not slowed by sampling
 (the reads are of `/proc`, not of the job), only by the CPU the sampler takes

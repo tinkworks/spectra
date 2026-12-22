@@ -2,10 +2,12 @@
 //! service, through `spectra_macos::xpcattr`. `sample` and `lsmp` run through `ctx.runner`; the
 //! process table comes from [`crate::process`]'s collector. macOS only.
 
+use std::cell::RefCell;
 use std::io::{self, Write};
 use std::time::Duration;
 
 use spectra_base::gojson::{Encoder, GoDuration};
+use spectra_host::outline;
 use spectra_host::process::{self, CollectOptions};
 use spectra_macos::xpcattr::{self, Attribution, SOURCE_LSMP};
 
@@ -41,8 +43,20 @@ pub fn collect(ctx: &Ctx, opts: &Options) -> Result<Attribution, String> {
         ..xpcattr::Options::default()
     }
     .with_tool_overrides(ctx.env.as_ref());
-    let procs = || process::collect_all(&ctx.process_seams(os), &CollectOptions::default());
-    xpcattr::capture_with_clock(&o, ctx.runner.as_ref(), &procs, ctx.clock.as_ref())
+    let seams = ctx.process_seams(os);
+    let listed = RefCell::new(Vec::new());
+    let procs = || {
+        let all = process::collect_all(&seams, &CollectOptions::default());
+        listed.borrow_mut().clone_from(&all);
+        all
+    };
+    let mut found = xpcattr::capture_with_clock(&o, ctx.runner.as_ref(), &procs, ctx.clock.as_ref())?;
+    for c in &mut found.clients {
+        if let Some(p) = listed.borrow().iter().find(|p| p.pid == c.pid) {
+            c.command_line = outline::of_listed(&seams, p).1;
+        }
+    }
+    Ok(found)
 }
 
 /// The `whois` command.
