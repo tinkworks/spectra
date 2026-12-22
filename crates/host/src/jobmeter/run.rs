@@ -19,6 +19,11 @@ const SLICE: Duration = Duration::from_millis(20);
 /// cannot be told yet, [`EXIT_POLL`] apart.
 const PENDING_LOOKS: usize = 20;
 
+/// How long the processes a signal reached get to exit after the job itself did, before they count
+/// as survivors: at most this long, and at most [`EXITING_LOOKS`] scans [`EXIT_POLL`] apart.
+const EXITING_WAIT: Duration = Duration::from_millis(200);
+const EXITING_LOOKS: usize = 100;
+
 /// Signals received so far: how many, and the number of the latest.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Interrupt {
@@ -126,11 +131,11 @@ impl Meter {
         self.samples += 1;
     }
 
-    /// A look after the job ended, for the candidates the last one could not tell yet.
-    fn look_again(&mut self, p: &Params<'_>) {
+    /// A look after the job ended, for what `ask` still wants of the tree.
+    fn look_again(&mut self, p: &Params<'_>, ask: impl FnOnce(&mut Tracker, &[Row])) {
         match p.source.scan() {
             Ok(rows) => {
-                self.tree.look_again(&rows, p.source);
+                ask(&mut self.tree, &rows);
                 self.samples += 1;
             }
             Err(e) => {
@@ -164,9 +169,25 @@ pub fn run_command(spawner: &dyn Spawner, cmd: &Cmd, mark: Mark, p: &Params<'_>)
             break;
         }
         p.sleeper.sleep(EXIT_POLL);
-        meter.look_again(p);
+        meter.look_again(p, |tree, rows| tree.look_again(rows, p.source));
+    }
+    if ended.interrupted.is_some() {
+        await_signalled(&mut meter, p);
     }
     Ok(finish(&meter, MODE_COMMAND, &cmd.display(), wall, &ended, p))
+}
+
+/// A signal reaches each process of the tree on its own, so the job can be gone while the others
+/// are still on their way out: gives them a moment before they are called survivors.
+fn await_signalled(meter: &mut Meter, p: &Params<'_>) {
+    let from = p.clock.now();
+    for _ in 0..EXITING_LOOKS {
+        if meter.tree.survivors() == 0 || since(p, from) >= EXITING_WAIT {
+            break;
+        }
+        p.sleeper.sleep(EXIT_POLL);
+        meter.look_again(p, |tree, rows| tree.drop_exited(rows));
+    }
 }
 
 /// Waits for the job, sampling its tree, and passes signals on to it: the first is forwarded and

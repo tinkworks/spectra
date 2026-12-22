@@ -54,9 +54,12 @@ fn retain_window() -> jiff::SignedDuration {
 }
 
 /// The most recent samples for one pid: at most [`MAX_SAMPLES`], and none older than
-/// [`DEFAULT_RETAIN_WINDOW`] before the newest. It is a circular buffer sized to what it holds,
-/// so a process sampled every 15 s costs about 120 samples rather than a fixed 1 Hz array, and a
-/// short-lived one a handful (Go's `RingBuffer`).
+/// [`DEFAULT_RETAIN_WINDOW`] before the newest, in the order they came. It is a circular buffer
+/// sized to what it holds, so a process sampled every 15 s costs about 120 samples rather than a
+/// fixed 1 Hz array, and a short-lived one a handful (Go's `RingBuffer`).
+///
+/// Only the oldest is ever dropped. After the clock went back, a sample from before that keeps the
+/// ones behind it past the window, until it is too old itself or the count cap drops it.
 #[derive(Clone, Debug, Default)]
 pub struct RingBuffer {
     buf: Vec<Sample>,

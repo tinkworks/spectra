@@ -53,7 +53,10 @@ fn minute_of(t: &GoTime) -> Timestamp {
 }
 
 /// The most recent samples of one pid: at most [`MAX_SAMPLES`], none older than the retain window
-/// before the newest (Go's `RingBuffer`).
+/// before the newest, in the order they came (Go's `RingBuffer`).
+///
+/// Only the oldest is ever dropped. After the clock went back, a sample from before that keeps the
+/// ones behind it past the window, until it is too old itself or the count cap drops it.
 #[derive(Clone, Debug, Default)]
 pub struct RingBuffer {
     samples: VecDeque<Sample>,

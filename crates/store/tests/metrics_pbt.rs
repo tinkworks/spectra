@@ -26,8 +26,14 @@ enum Op {
 
 fn ops() -> Gen<Vec<Op>> {
     let add = gens::tuple((
-        gens::frequency([(6, gens::i64_range(0..=20)), (2, gens::i64_range(500..=2000)), (1, gens::i64_range(-120..=-1))]),
-        gens::frequency([(8, gens::usize_range(1..=3)), (2, gens::usize_range(200..=1200))]),
+        gens::frequency([
+            (6, gens::i64_range(0..=20)),
+            (2, gens::i64_range(500..=2000)),
+            // About a window: what a clock step back left out of order is partly too old by now.
+            (2, gens::i64_range(WINDOW_SECS - 60..=WINDOW_SECS + 60)),
+            (2, gens::i64_range(-120..=-1)),
+        ]),
+        gens::frequency([(8, gens::usize_range(1..=3)), (3, gens::usize_range(200..=1200))]),
         gens::i64_range(0..=1000),
     ))
     .map(|(step, count, rss)| Op::Add { step, count, rss });
@@ -36,55 +42,77 @@ fn ops() -> Gen<Vec<Op>> {
 }
 
 /// Model: drop from the front while full or older than the window relative to the new sample,
-/// then append. Checks contents, order, capacity bounds and `tail` after every step.
+/// then append.
+fn model_add(model: &mut VecDeque<Sample>, s: Sample) {
+    let cutoff = s.taken_at.instant.as_second() - WINDOW_SECS;
+    while model.front().is_some_and(|f| model.len() >= MAX_SAMPLES || f.taken_at.instant.as_second() < cutoff) {
+        model.pop_front();
+    }
+    model.push_back(s);
+}
+
+/// Gives a ring buffer, a collector and the model the same samples as they come, and compares
+/// contents, order, capacity bounds and `recent` along the way. `label` hears what the run
+/// reached. Returns the samples held at the end.
+fn check_against_model(ops: Vec<Op>, mut label: impl FnMut(&'static str)) -> Vec<Sample> {
+    let mut rb = RingBuffer::new();
+    let c = Collector::new();
+    let mut model: VecDeque<Sample> = VecDeque::new();
+    let mut now = 0i64;
+    let mut seq = 0i64;
+    for op in ops {
+        match op {
+            Op::Add { step, count, rss } => {
+                now = (now + step).max(0);
+                for _ in 0..count {
+                    seq += 1;
+                    let s = Sample { taken_at: at(now), pid: 1, rss_kib: rss + seq, cpu_pct: 0.5, vsize_kib: seq };
+                    model_add(&mut model, s);
+                    rb.add(s);
+                    c.add(s);
+                }
+                if model.len() == MAX_SAMPLES {
+                    label("hit the count cap");
+                }
+                if model.iter().any(|m| m.taken_at.instant.as_second() < at(now).instant.as_second() - WINDOW_SECS) {
+                    label("holds samples older than the window");
+                }
+            }
+            Op::Recent(limit) => {
+                let n = model.len();
+                let k = if limit > 0 && (limit as usize) < n { limit as usize } else { n };
+                let want: Vec<Sample> = model.iter().skip(n - k).copied().collect();
+                prop_assert_eq!(c.recent(1, limit).unwrap_or_default(), want);
+            }
+        }
+        prop_assert_eq!(rb.len(), model.len());
+        prop_assert!(rb.capacity() >= rb.len() && rb.capacity() <= MAX_SAMPLES);
+        let want: Vec<Sample> = model.iter().copied().collect();
+        prop_assert_eq!(rb.samples(), want);
+    }
+    rb.samples()
+}
+
 #[tear_pbt::test]
 fn ring_buffer_matches_model() {
     property(ops(), |cx, ops| {
-        let mut rb = RingBuffer::new();
-        let mut model: VecDeque<Sample> = VecDeque::new();
-        let mut now = 0i64;
-        let mut seq = 0i64;
-        for op in ops {
-            match op {
-                Op::Add { step, count, rss } => {
-                    now = (now + step).max(0);
-                    for _ in 0..count {
-                        seq += 1;
-                        let s = Sample { taken_at: at(now), pid: 1, rss_kib: rss + seq, cpu_pct: 0.5, vsize_kib: seq };
-                        while let Some(f) = model.front() {
-                            if model.len() >= MAX_SAMPLES || f.taken_at.instant.as_second() < at(now).instant.as_second() - WINDOW_SECS {
-                                model.pop_front();
-                            } else {
-                                break;
-                            }
-                        }
-                        model.push_back(s);
-                        rb.add(s);
-                    }
-                    if model.len() == MAX_SAMPLES {
-                        cx.collect("hit the count cap");
-                    }
-                }
-                Op::Recent(limit) => {
-                    let c = Collector::new();
-                    for s in rb.samples() {
-                        c.add(s);
-                    }
-                    let got = c.recent(1, limit).unwrap_or_default();
-                    let n = model.len();
-                    let k = if limit > 0 && (limit as usize) < n { limit as usize } else { n };
-                    let want: Vec<Sample> = model.iter().skip(n - k).copied().collect();
-                    prop_assert_eq!(got, want);
-                }
-            }
-            prop_assert_eq!(rb.len(), model.len());
-            prop_assert!(rb.capacity() >= rb.len() && rb.capacity() <= MAX_SAMPLES);
-            let want: Vec<Sample> = model.iter().copied().collect();
-            prop_assert_eq!(rb.samples(), want);
-        }
+        check_against_model(ops, |l| cx.collect(l));
     })
     .show_stats(true)
     .check();
+}
+
+/// Regression for #1387. The clock goes back a second after the first sample. When the samples
+/// behind it get too old, it is not, so they stay with it; then the count cap drops it alone.
+/// The test used to add what the buffer held to a new collector, which found them too old.
+#[test]
+fn samples_after_a_clock_step_back_stay_until_they_are_oldest() {
+    let add = |step, count| Op::Add { step, count, rss: 0 };
+    let ops = vec![add(1, 1), add(-1, 1), add(0, 464), add(0, 497), add(0, 836), add(1801, 1), add(-1, 1), Op::Recent(0)];
+    let held = check_against_model(ops, |_| ());
+    // All 1,801 but the first, by the number each was given, in the order they came.
+    assert_eq!(held.iter().map(|s| s.vsize_kib).collect::<Vec<_>>(), (2..=1801).collect::<Vec<_>>());
+    assert_eq!([held[0], held[1797], held[1798], held[1799]].map(|s| s.taken_at), [at(0), at(0), at(1801), at(1800)]);
 }
 
 /// Aggregates partition the samples by minute: counts add up, avg lies between the minute's
