@@ -4,7 +4,7 @@ use std::path::Path;
 
 use spectra_base::fs::Fs;
 
-use super::{Cpu, Detail, Mark, Row, Scan, Semantics, Source};
+use super::{Cpu, Detail, Mark, Marked, Row, Scan, Semantics, Source};
 use crate::process::LINUX_CLK_TCK;
 
 /// `/proc` as a [`Source`].
@@ -52,20 +52,27 @@ impl Source for LinuxSource<'_> {
         Semantics { cpu_includes_reaped_children: true, io_includes_reaped_children: true }
     }
 
-    fn marked(&self, pid: i64, mark: &Mark) -> Option<bool> {
-        let environ = self.fs.read(Path::new(&format!("/proc/{pid}/environ"))).ok()?;
+    fn marked(&self, pid: i64, mark: &Mark) -> Marked {
+        // Another user's process (EACCES), or one already gone.
+        let Ok(environ) = self.fs.read(Path::new(&format!("/proc/{pid}/environ"))) else { return Marked::Unreadable };
         if environ.is_empty() {
             // A process in the middle of `execve` (a fork that has not yet replaced its memory)
             // reads as an empty environment, which says nothing about it. A kernel thread has
             // none, and is no job's.
-            let stat = self.fs.read_to_string(Path::new(&format!("/proc/{pid}/stat"))).ok()?;
-            return parse_stat(pid, &stat, self.page_size).filter(|r| r.ppid == 2 || pid == 2).map(|_| false);
+            let Some(row) =
+                self.fs.read_to_string(Path::new(&format!("/proc/{pid}/stat"))).ok().and_then(|s| parse_stat(pid, &s, self.page_size))
+            else {
+                return Marked::Unreadable;
+            };
+            return if row.ppid == 2 || pid == 2 { Marked::No } else { Marked::NotYet };
         }
         let want = format!("{}={}", mark.key, mark.value);
-        let found = environ.split(|b| *b == 0).any(|kv| kv == want.as_bytes());
+        if environ.split(|b| *b == 0).any(|kv| kv == want.as_bytes()) {
+            return Marked::Yes;
+        }
         // Every entry ends in a NUL, so a read that does not is cut short: a process being exec'd
         // shows a part of its environment (seen: 64 bytes of a few KiB). Only a whole one can say no.
-        (found || environ.last() == Some(&0)).then_some(found)
+        if environ.last() == Some(&0) { Marked::No } else { Marked::NotYet }
     }
 }
 

@@ -15,9 +15,9 @@ use super::{EXIT_POLL, Mark, Row, Scan, Semantics, Source};
 /// The longest a running command is waited for in one go, so a signal is acted on within it.
 const SLICE: Duration = Duration::from_millis(20);
 
-/// How many more times the process table is read after a job ends, while a candidate's mark is
-/// still unknown.
-const UNDETERMINED_LOOKS: usize = 20;
+/// How many more times the process table is read after a job ends, while a candidate's mark
+/// cannot be told yet, [`EXIT_POLL`] apart.
+const PENDING_LOOKS: usize = 20;
 
 /// Signals received so far: how many, and the number of the latest.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -125,6 +125,20 @@ impl Meter {
         self.tree.observe(&rows, &mut early, p.source);
         self.samples += 1;
     }
+
+    /// A look after the job ended, for the candidates the last one could not tell yet.
+    fn look_again(&mut self, p: &Params<'_>) {
+        match p.source.scan() {
+            Ok(rows) => {
+                self.tree.look_again(&rows, p.source);
+                self.samples += 1;
+            }
+            Err(e) => {
+                self.failed += 1;
+                self.last_error = Some(e);
+            }
+        }
+    }
 }
 
 /// Starts `cmd` and measures it until it exits. `mark` is put in its environment so descendants
@@ -145,12 +159,12 @@ pub fn run_command(spawner: &dyn Spawner, cmd: &Cmd, mark: Mark, p: &Params<'_>)
     // that were reparented.
     meter.sample(p);
     // A process caught in the middle of `execve` cannot be told yet: look again, a moment later.
-    for _ in 0..UNDETERMINED_LOOKS {
-        if meter.tree.undetermined() == 0 {
+    for _ in 0..PENDING_LOOKS {
+        if meter.tree.pending() == 0 {
             break;
         }
         p.sleeper.sleep(EXIT_POLL);
-        meter.sample(p);
+        meter.look_again(p);
     }
     Ok(finish(&meter, MODE_COMMAND, &cmd.display(), wall, &ended, p))
 }
@@ -294,6 +308,13 @@ fn notes(rec: &mut Record, meter: &Meter, ended: &Ended, p: &Params<'_>, unaccou
     }
     if meter.failed > 0 {
         rec.notes.push(format!("{} scan(s) of the process table failed and were skipped", meter.failed));
+    }
+    let unresolved = meter.tree.unresolved();
+    if unresolved > 0 {
+        rec.notes.push(format!(
+            "{unresolved} process(es) that started during the job could not be told to be its or not: their environment read empty or cut short until they exited or {PENDING_LOOKS} more looks, {} ms apart, had passed; they are not counted",
+            EXIT_POLL.as_millis()
+        ));
     }
     if rec.survivors > 0 {
         rec.notes.push(format!("{} process(es) of the tree were still running when measuring stopped", rec.survivors));

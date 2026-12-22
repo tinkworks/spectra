@@ -10,7 +10,7 @@ use spectra_base::proc::Cmd;
 
 use super::linux::{io_write_bytes, parse_stat, status_kib};
 use super::record::Precision;
-use super::{Cpu, Detail, Interrupt, Mark, Params, Row, Source, run_command, run_pid};
+use super::{Cpu, Detail, Interrupt, Mark, Marked, Params, Row, Source, run_command, run_pid};
 use crate::jobmeter::{END_EXITED, END_GONE, END_INTERRUPTED, END_TIMEOUT};
 use crate::testfs::MapFs;
 
@@ -36,14 +36,14 @@ impl Sleeper for Sim {
 }
 
 type DetailFn = Box<dyn Fn(&Row, usize) -> Detail + Send + Sync>;
+type MarkFn = Box<dyn Fn(i64) -> Marked + Send + Sync>;
 
 /// A process table that answers the n-th scan with the n-th frame (the last one after that).
 struct Frames {
     frames: Vec<Vec<Row>>,
     n: Mutex<usize>,
     detail: DetailFn,
-    marked: HashMap<i64, bool>,
-    can_mark: bool,
+    marks: MarkFn,
     sem: super::Semantics,
     /// Read the known processes before the table, as Linux does; otherwise after it.
     early_reads: bool,
@@ -55,8 +55,7 @@ impl Frames {
             frames,
             n: Mutex::new(0),
             detail: Box::new(|_, _| Detail::default()),
-            marked: HashMap::new(),
-            can_mark: true,
+            marks: Box::new(|_| Marked::No),
             early_reads: true,
             sem: super::Semantics { cpu_includes_reaped_children: true, io_includes_reaped_children: true },
         }
@@ -64,6 +63,11 @@ impl Frames {
 
     fn detail(mut self, f: impl Fn(&Row, usize) -> Detail + Send + Sync + 'static) -> Frames {
         self.detail = Box::new(f);
+        self
+    }
+
+    fn marks(mut self, f: impl Fn(i64) -> Marked + Send + Sync + 'static) -> Frames {
+        self.marks = Box::new(f);
         self
     }
 }
@@ -94,8 +98,8 @@ impl Source for Frames {
         self.sem
     }
 
-    fn marked(&self, pid: i64, _mark: &Mark) -> Option<bool> {
-        self.can_mark.then(|| self.marked.get(&pid).copied().unwrap_or(false))
+    fn marked(&self, pid: i64, _mark: &Mark) -> Marked {
+        (self.marks)(pid)
     }
 }
 
@@ -208,7 +212,7 @@ fn a_process_that_moved_to_another_session_is_found_by_its_mark() {
     // pid 20 was double-forked: its parent is pid 1 from its first scan, so only the mark ties it
     // to the job. pid 21 started later and does not carry it; pid 5 started before the job.
     let sim = Sim::new();
-    let mut src = Frames::new(vec![
+    let src = Frames::new(vec![
         vec![row(10, 1, 100, 500, (0, 0, 0, 0)), row(5, 1, 50, 100, (0, 0, 0, 0))],
         vec![
             row(10, 1, 100, 500, (0, 0, 0, 0)),
@@ -217,9 +221,9 @@ fn a_process_that_moved_to_another_session_is_found_by_its_mark() {
             row(21, 1, 111, 9000, (999, 0, 0, 0)),
             row(22, 20, 112, 1000, (5, 0, 0, 0)),
         ],
-    ]);
-    src.marked.insert(20, true);
-    src.marked.insert(5, true); // started before the root: never asked
+    ])
+    // pid 5 started before the root: never asked
+    .marks(|pid| if matches!(pid, 20 | 5) { Marked::Yes } else { Marked::No });
     let usage = Usage { user_micros: 1_000, system_micros: 0, max_rss_kib: 500 };
     let rec = run_command(&job(10, 8, Some(usage)), &cmd(), mark(), &params(&src, &sim, &never)).expect("record");
     assert_eq!(rec.processes_seen, 3, "root, the marked process and its child");
@@ -230,8 +234,8 @@ fn a_process_that_moved_to_another_session_is_found_by_its_mark() {
 #[test]
 fn without_a_readable_environment_the_tree_is_found_by_parentage_only() {
     let sim = Sim::new();
-    let mut src = Frames::new(vec![vec![row(10, 1, 100, 500, (0, 0, 0, 0)), row(20, 1, 110, 8000, (250, 0, 0, 0))]]);
-    src.can_mark = false;
+    let src =
+        Frames::new(vec![vec![row(10, 1, 100, 500, (0, 0, 0, 0)), row(20, 1, 110, 8000, (250, 0, 0, 0))]]).marks(|_| Marked::Unreadable);
     let rec = run_command(&job(10, 3, None), &cmd(), mark(), &params(&src, &sim, &never)).expect("record");
     assert_eq!(rec.processes_seen, 1);
 }
@@ -432,8 +436,8 @@ fn a_failed_first_scan_does_not_cost_the_job_and_reports_nulls() {
         fn detail(&self, _: &Row) -> Detail {
             Detail::default()
         }
-        fn marked(&self, _: i64, _: &Mark) -> Option<bool> {
-            None
+        fn marked(&self, _: i64, _: &Mark) -> Marked {
+            Marked::Unreadable
         }
     }
     let sim = Sim::new();
@@ -511,8 +515,7 @@ fn a_sample_that_beat_the_reaped_peak_is_marked_sampled() {
     let mut m = mark();
     m.value = "y".into();
     let usage = Usage { user_micros: 1000, system_micros: 0, max_rss_kib: 100 };
-    let mut src = src;
-    src.marked.insert(20, true);
+    let src = src.marks(|pid| if pid == 20 { Marked::Yes } else { Marked::No });
     let rec = run_command(&job(10, 6, Some(usage)), &cmd(), m, &params(&src, &sim, &never)).expect("record");
     assert_eq!(rec.peak_process_rss_kib, Some(50_000));
     assert_eq!(rec.precision["peak_process_rss_kib"], Precision::SAMPLED);
@@ -558,8 +561,8 @@ fn a_failed_scan_is_counted_not_fatal() {
         fn detail(&self, _: &Row) -> Detail {
             Detail::default()
         }
-        fn marked(&self, _: i64, _: &Mark) -> Option<bool> {
-            None
+        fn marked(&self, _: i64, _: &Mark) -> Marked {
+            Marked::Unreadable
         }
     }
     let sim = Sim::new();
@@ -627,7 +630,7 @@ fn the_linux_source_scans_proc_and_reads_details() {
     assert_eq!((d.peak_rss_kib, d.write_bytes), (Some(2048), Some(Ok(512))));
     let missing = src.detail(&rows[1]);
     assert!(matches!(missing.write_bytes, Some(Err(e)) if e.contains("/proc/11/io")));
-    assert_eq!((src.marked(10, &mark()), src.marked(11, &mark()), src.marked(99, &mark())), (Some(true), Some(false), None));
+    assert_eq!((src.marked(10, &mark()), src.marked(11, &mark()), src.marked(99, &mark())), (Marked::Yes, Marked::No, Marked::Unreadable));
 }
 
 #[test]
@@ -693,11 +696,11 @@ fn a_process_caught_in_execve_is_looked_at_again_after_the_job_ends() {
         fn detail(&self, _: &Row) -> Detail {
             Detail::default()
         }
-        fn marked(&self, pid: i64, _: &Mark) -> Option<bool> {
+        fn marked(&self, pid: i64, _: &Mark) -> Marked {
             if pid != 20 {
-                return Some(false);
+                return Marked::No;
             }
-            (self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= 3).then_some(true)
+            if self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= 3 { Marked::Yes } else { Marked::NotYet }
         }
     }
     let sim = Sim::new();
@@ -715,8 +718,9 @@ fn an_empty_environment_is_unknown_unless_it_is_a_kernel_thread() {
         ("/proc/31/stat", "31 (kworker/0:1) S 2 0 0 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 500 0 0 0"),
     ]);
     let src = super::LinuxSource { fs: &fs, page_size: 4096 };
-    assert_eq!(src.marked(30, &mark()), None);
-    assert_eq!(src.marked(31, &mark()), Some(false));
+    assert_eq!(src.marked(30, &mark()), Marked::NotYet);
+    assert_eq!(src.marked(31, &mark()), Marked::No);
+    assert_eq!(src.marked(32, &mark()), Marked::Unreadable, "no environ: another user's, or gone");
 }
 
 #[test]
@@ -728,7 +732,103 @@ fn an_environment_cut_short_cannot_say_no() {
         ("/proc/42/environ", "A=b\0LONG=val\0"),
     ]);
     let src = super::LinuxSource { fs: &fs, page_size: 4096 };
-    assert_eq!(src.marked(40, &mark()), Some(true), "the mark was in the part that was read");
-    assert_eq!(src.marked(41, &mark()), None, "cut short, so it is not known");
-    assert_eq!(src.marked(42, &mark()), Some(false), "a whole environment without it");
+    assert_eq!(src.marked(40, &mark()), Marked::Yes, "the mark was in the part that was read");
+    assert_eq!(src.marked(41, &mark()), Marked::NotYet, "cut short, so it is not known");
+    assert_eq!(src.marked(42, &mark()), Marked::No, "a whole environment without it");
+}
+
+/// The job (10) and its child (11), which outlives it by a few scans, and pid 20, a process that
+/// started during the job and is not in its tree.
+fn outliving_child() -> Vec<Vec<Row>> {
+    let stranger = row(20, 1, 110, 10, (1, 0, 0, 0));
+    vec![
+        vec![row(10, 1, 100, 10, (0, 0, 0, 0)), row(11, 10, 101, 10, (5, 0, 0, 0)), stranger.clone()],
+        // the job has ended: 11 is reparented and still running
+        vec![row(11, 1, 101, 10, (6, 0, 0, 0)), stranger.clone()],
+        // later it uses more, then it is gone
+        vec![row(11, 1, 101, 10, (900, 0, 0, 0)), stranger.clone()],
+        vec![stranger],
+    ]
+}
+
+/// `/proc` with the job (10), its child (11) and a process (20) that started during the job,
+/// with `environ` for 20 when given.
+fn proc_with_stranger(environ: Option<&'static str>) -> MapFs {
+    let mut files = vec![
+        ("/proc/10/stat", "10 (job) S 1 10 10 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 100 0 10 0"),
+        ("/proc/11/stat", "11 (child) S 10 10 10 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 101 0 10 0"),
+        ("/proc/20/stat", "20 (stranger) S 1 20 20 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 110 0 10 0"),
+    ];
+    files.extend(environ.map(|e| ("/proc/20/environ", e)));
+    MapFs::new(files)
+}
+
+#[test]
+fn a_mark_no_source_can_read_costs_no_extra_look_and_keeps_the_survivor() {
+    // macOS answers every process this way.
+    let sim = Sim::new();
+    let src = Frames::new(outliving_child()).marks(|_| Marked::Unreadable);
+    let rec = run_command(&job(10, 0, None), &cmd(), mark(), &params(&src, &sim, &never)).expect("record");
+    assert_eq!((rec.samples, rec.survivors), (2, 1), "{rec:?}");
+    assert!(!rec.notes.iter().any(|n| n.contains("could not be told")), "{:?}", rec.notes);
+}
+
+#[test]
+fn another_users_process_on_linux_costs_no_extra_look() {
+    // Its `environ` cannot be opened (EACCES); here it is absent, which reads the same.
+    let fs = proc_with_stranger(None);
+    let src = super::LinuxSource { fs: &fs, page_size: 4096 };
+    let sim = Sim::new();
+    let rec = run_command(&job(10, 0, None), &cmd(), mark(), &params(&src, &sim, &never)).expect("record");
+    assert_eq!((rec.samples, rec.survivors), (2, 1), "{rec:?}");
+}
+
+#[test]
+fn a_mark_told_late_adds_a_survivor_and_keeps_the_earlier_one() {
+    let sim = Sim::new();
+    let asked = std::sync::atomic::AtomicUsize::new(0);
+    let usage = Usage { user_micros: 1_000, system_micros: 0, max_rss_kib: 10 };
+    let src = Frames::new(outliving_child()).marks(move |pid| {
+        if pid != 20 {
+            return Marked::No;
+        }
+        // Not yet at the first scan, at the one after the job ended and at the first look again.
+        if asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 3 { Marked::NotYet } else { Marked::Yes }
+    });
+    let rec = run_command(&job(10, 0, Some(usage)), &cmd(), mark(), &params(&src, &sim, &never)).expect("record");
+    assert_eq!((rec.samples, rec.survivors), (4, 2), "11 was alive after the job, and 20 is the job's: {rec:?}");
+    assert_eq!(rec.processes_seen, 3);
+    // wait4's 1 ms, 11's 6 ms as the scan after the job saw it (not its later 900), and 20's 1 ms.
+    assert_eq!(rec.cpu_user_ms, Some(1 + 6 + 1), "{rec:?}");
+    assert!(!rec.notes.iter().any(|n| n.contains("could not be told")), "{:?}", rec.notes);
+}
+
+#[test]
+fn a_mark_never_told_is_looked_at_twenty_more_times_and_noted() {
+    // A process started with `env -i`: its environment reads empty for good.
+    let fs = proc_with_stranger(Some(""));
+    let src = super::LinuxSource { fs: &fs, page_size: 4096 };
+    let sim = Sim::new();
+    let rec = run_command(&job(10, 0, None), &cmd(), mark(), &params(&src, &sim, &never)).expect("record");
+    assert_eq!((rec.samples, rec.survivors), (22, 1), "{rec:?}");
+    assert!(
+        rec.notes.iter().any(
+            |n| n.starts_with("1 process(es) that started during the job could not be told") && n.contains("20 more looks, 2 ms apart")
+        ),
+        "{:?}",
+        rec.notes
+    );
+}
+
+#[test]
+fn a_candidate_that_exits_before_its_mark_is_told_is_noted() {
+    let sim = Sim::new();
+    let src = Frames::new(vec![
+        vec![row(10, 1, 100, 10, (0, 0, 0, 0)), row(20, 1, 110, 10, (1, 0, 0, 0))],
+        vec![row(30, 1, 120, 10, (0, 0, 0, 0))],
+    ])
+    .marks(|pid| if pid == 20 { Marked::NotYet } else { Marked::No });
+    let rec = run_command(&job(10, 0, None), &cmd(), mark(), &params(&src, &sim, &never)).expect("record");
+    assert_eq!(rec.samples, 2, "nothing left to ask after the job: {rec:?}");
+    assert!(rec.notes.iter().any(|n| n.starts_with("1 process(es)")), "{:?}", rec.notes);
 }
