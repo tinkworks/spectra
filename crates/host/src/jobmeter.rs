@@ -81,6 +81,18 @@ pub struct Mark {
     pub value: String,
 }
 
+/// What a source could tell of a process's environment mark.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Marked {
+    Yes,
+    No,
+    /// This OS, or these permissions, cannot read it, or the process is gone: asking again
+    /// would give the same answer, so the tree is found by parentage alone.
+    Unreadable,
+    /// Read, but not whole yet (an environment caught in the middle of `execve`): ask again.
+    NotYet,
+}
+
 /// What a source's counters hold, which decides what may be subtracted (see `tracker`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Semantics {
@@ -114,9 +126,8 @@ pub trait Source: Send + Sync {
     /// Extra readings for a process in the tree.
     fn detail(&self, row: &Row) -> Detail;
 
-    /// Whether `pid` carries `mark` in its environment. `None` when this OS cannot read it, so
-    /// the tree is found by parentage alone.
-    fn marked(&self, pid: i64, mark: &Mark) -> Option<bool>;
+    /// Whether `pid` carries `mark` in its environment.
+    fn marked(&self, pid: i64, mark: &Mark) -> Marked;
 
     /// What its counters hold.
     fn semantics(&self) -> Semantics {

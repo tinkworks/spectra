@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use super::tracker::Tracker;
-use super::{Cpu, Detail, Mark, Row, Semantics, Source};
+use super::{Cpu, Detail, Mark, Marked, Row, Semantics, Source};
 
 struct Rng(u64);
 
@@ -125,8 +125,8 @@ impl Source for Readings {
         Detail { write_bytes: self.io.lock().expect("lock").get(&row.pid).map(|w| Ok(*w)), ..Detail::default() }
     }
 
-    fn marked(&self, _: i64, _: &Mark) -> Option<bool> {
-        None
+    fn marked(&self, _: i64, _: &Mark) -> Marked {
+        Marked::Unreadable
     }
 
     fn semantics(&self) -> Semantics {

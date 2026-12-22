@@ -27,7 +27,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::{Cpu, Detail, Mark, Row, Semantics, Source};
+use super::{Cpu, Detail, Mark, Marked, Row, Semantics, Source};
 
 type Early = HashMap<(i64, u64), Detail>;
 
@@ -143,7 +143,8 @@ pub(super) struct Totals {
 pub(super) struct Tracker {
     members: Vec<Member>,
     index: HashMap<(i64, u64), usize>,
-    /// Processes already found not to carry the mark, so each is read once.
+    /// Processes already found not to carry the mark, or whose mark cannot be read, so each is
+    /// read once.
     rejected: HashSet<(i64, u64)>,
     mark: Option<Mark>,
     root: usize,
@@ -151,6 +152,10 @@ pub(super) struct Tracker {
     pub peak_sum_kib: i64,
     pub peak_processes: i64,
     pub root_state: RootState,
+    /// Candidates the last look could not tell the mark of yet: asked again at the next.
+    pending: HashSet<(i64, u64)>,
+    /// Candidates that exited, or became zombies, before their mark could be told.
+    unresolved_gone: usize,
     sem: Semantics,
     scan: u32,
 }
@@ -177,6 +182,8 @@ impl Tracker {
             peak_sum_kib: 0,
             peak_processes: 0,
             root_state: RootState::Alive,
+            pending: HashSet::new(),
+            unresolved_gone: 0,
             sem,
             scan: 0,
         };
@@ -190,6 +197,16 @@ impl Tracker {
 
     pub fn seen(&self) -> usize {
         self.members.len()
+    }
+
+    /// How many processes the last look could not tell the mark of yet.
+    pub fn pending(&self) -> usize {
+        self.pending.len()
+    }
+
+    /// Processes whose mark was never told: still pending, or gone before it could be.
+    pub fn unresolved(&self) -> usize {
+        self.pending.len() + self.unresolved_gone
     }
 
     pub fn survivors(&self) -> usize {
@@ -258,6 +275,7 @@ impl Tracker {
     /// mark with whatever is beneath it. A child can come before its parent in the table, so the
     /// children are indexed by parent first.
     fn grow(&mut self, rows: &[Row], source: &dyn Source) {
+        let before = std::mem::take(&mut self.pending);
         let mut children: HashMap<i64, Vec<&Row>> = HashMap::new();
         for r in rows {
             children.entry(r.ppid).or_default().push(r);
@@ -271,6 +289,43 @@ impl Tracker {
                 self.adopt_below(&mut queue, &children);
             }
         }
+        self.count_unresolved_gone(&before);
+    }
+
+    /// Another look after the job ended, at the candidates the last one could not tell yet. A
+    /// process it finds by its mark joins, with what is beneath it, read as of this look. The
+    /// members already known are left as the scan after the job ended saw them: who was alive
+    /// then is what survived, and what a survivor uses later is not the job's.
+    pub fn look_again(&mut self, rows: &[Row], source: &dyn Source) {
+        self.scan += 1;
+        let before = std::mem::take(&mut self.pending);
+        let mut children: HashMap<i64, Vec<&Row>> = HashMap::new();
+        for r in rows {
+            children.entry(r.ppid).or_default().push(r);
+        }
+        let first_new = self.members.len();
+        for row in rows {
+            let key = (row.pid, row.start);
+            if before.contains(&key) && !self.index.contains_key(&key) && self.carries_mark(row, source) {
+                self.add(row, None);
+                let mut queue = vec![self.members.len() - 1];
+                self.adopt_below(&mut queue, &children);
+            }
+        }
+        self.count_unresolved_gone(&before);
+        let by_pid: HashMap<i64, &Row> = rows.iter().map(|r| (r.pid, r)).collect();
+        for m in &mut self.members[first_new..] {
+            let Some(row) = by_pid.get(&m.pid) else { continue };
+            let detail = if row.zombie { Detail::default() } else { source.detail(row) };
+            m.take(row, detail, self.scan, false);
+        }
+    }
+
+    /// Of the candidates `before` that were pending, those this look neither told nor asked again:
+    /// they were no longer listed alive.
+    fn count_unresolved_gone(&mut self, before: &HashSet<(i64, u64)>) {
+        self.unresolved_gone +=
+            before.iter().filter(|k| !self.pending.contains(k) && !self.rejected.contains(k) && !self.index.contains_key(k)).count();
     }
 
     /// Adds the children of each member in `queue`, and theirs in turn.
@@ -303,10 +358,15 @@ impl Tracker {
         if row.zombie || row.start < self.members[self.root].start || self.rejected.contains(&key) {
             return false;
         }
-        if source.marked(row.pid, mark) == Some(true) {
-            return true;
+        match source.marked(row.pid, mark) {
+            Marked::Yes => return true,
+            Marked::No | Marked::Unreadable => {
+                self.rejected.insert(key);
+            }
+            Marked::NotYet => {
+                self.pending.insert(key);
+            }
         }
-        self.rejected.insert(key);
         false
     }
 
