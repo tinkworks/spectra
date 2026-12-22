@@ -470,6 +470,42 @@ fn a_process_that_outlasts_the_signal_is_a_survivor() {
     assert!(rec.samples < 200, "the wait has an end: {rec:?}");
 }
 
+/// A job whose child never exits, on a table that takes 40 ms to read. Returns the record and how
+/// long the whole run took.
+fn slow_table_with_a_child_that_stays(signals: u32) -> (super::Record, Duration) {
+    struct Slow<'a>(&'a Sim);
+    impl Source for Slow<'_> {
+        fn scan(&self) -> Result<Vec<Row>, String> {
+            self.0.sleep(Duration::from_millis(40));
+            Ok(vec![row(10, 1, 100, 10, (1, 0, 0, 0)), row(11, 10, 101, 10, (7, 0, 0, 0))])
+        }
+        fn detail(&self, _: &Row) -> Detail {
+            Detail::default()
+        }
+        fn marked(&self, _: i64, _: &Mark) -> Marked {
+            Marked::No
+        }
+    }
+    let sim = Sim::new();
+    let (j, _) = job_with_signals(10, 5);
+    let irq = || Interrupt { count: signals, signal: SIGTERM };
+    let from = sim.now();
+    let rec = run_command(&j, &cmd(), mark(), &params(&Slow(&sim), &sim, &irq)).expect("record");
+    (rec, Duration::try_from(sim.now().duration_since(from)).expect("the clock goes forward"))
+}
+
+#[test]
+fn slow_scans_do_not_stretch_the_wait_for_signalled_processes_nor_the_numbers() {
+    let (plain, without) = slow_table_with_a_child_that_stays(0);
+    let (signalled, with) = slow_table_with_a_child_that_stays(1);
+    // The last look can start just before the 200 ms are over: 2 ms of sleep and one scan more.
+    let waited = with - without;
+    assert!((200..=242).contains(&waited.as_millis()), "{waited:?}");
+    assert_eq!((plain.survivors, signalled.survivors), (1, 1));
+    let numbers = |r: &super::Record| (r.wall_ms, r.cpu_user_ms, r.peak_rss_kib, r.processes_peak, r.processes_seen);
+    assert_eq!(numbers(&plain), numbers(&signalled));
+}
+
 #[test]
 fn a_sigint_is_not_repeated_to_a_job_a_terminal_already_reached() {
     let sim = Sim::new();
