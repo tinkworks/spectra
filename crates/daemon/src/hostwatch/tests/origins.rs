@@ -43,9 +43,9 @@ fn an_origin_is_recorded_when_the_parent_exits_while_the_daemon_runs() {
         collector: Some(Arc::new(ConstCollector)),
         ..ServiceOptions::default()
     });
-    let agent = SpawnProcess { pid: 100, ppid: 1, uid: 501, comm: "claude".into(), start: plus(t0(), -3_600_000) };
-    let shell = SpawnProcess { pid: 200, ppid: 100, uid: 501, comm: "zsh".into(), start: plus(t0(), -60_000) };
-    let mut server = SpawnProcess { pid: 300, ppid: 200, uid: 501, comm: "java".into(), start: plus(t0(), 2_400) };
+    let agent = SpawnProcess { pid: 100, ppid: 1, pgid: 0, uid: 501, comm: "claude".into(), start: plus(t0(), -3_600_000) };
+    let shell = SpawnProcess { pid: 200, ppid: 100, pgid: 0, uid: 501, comm: "zsh".into(), start: plus(t0(), -60_000) };
+    let mut server = SpawnProcess { pid: 300, ppid: 200, pgid: 0, uid: 501, comm: "java".into(), start: plus(t0(), 2_400) };
     let tick = |rows: Vec<SpawnProcess>| {
         b.set(rows);
         svc.tick_spawn(&CancelToken::new()).expect("probe");
@@ -122,7 +122,7 @@ fn the_origin_store_is_bounded_in_the_service() {
     use spectra_base::clock::Clock;
     for i in 0..10 {
         let rows: Vec<SpawnProcess> = (0..5)
-            .map(|j| SpawnProcess { pid: 1000 + i * 5 + j, ppid: 1, uid: 501, comm: "x".into(), start: GoTime::utc(clk.now()) })
+            .map(|j| SpawnProcess { pid: 1000 + i * 5 + j, ppid: 1, pgid: 0, uid: 501, comm: "x".into(), start: GoTime::utc(clk.now()) })
             .collect();
         b.set(rows);
         svc.tick_spawn(&CancelToken::new()).expect("probe");
@@ -236,7 +236,7 @@ fn the_darwin_backend_lists_processes_and_reads_argv_through_the_sys_seam() {
     use crate::hostwatch::SysProc;
     let sys = FixedSys {
         darwin_processes: Some(vec![
-            SysProc { pid: 10, ppid: 1, uid: 501, comm: "zsh".into(), start_sec: 1_700_000_000, start_usec: 250_000, known: true },
+            SysProc { pid: 10, ppid: 1, pgid: 0, uid: 501, comm: "zsh".into(), start_sec: 1_700_000_000, start_usec: 250_000, known: true },
             SysProc { pid: 11, uid: -1, ..SysProc::default() },
         ]),
         darwin_procargs2: BTreeMap::from([(10, proc_args2(2, "/bin/zsh", 1, &["zsh", "-l"], &["A=1"]))]),
@@ -289,9 +289,9 @@ fn a_parent_younger_than_the_detail_age_is_read_on_a_later_probe() {
     b.set_argv(200, "cargo test");
     b.cwds.lock().expect("lock").extend([(100, "/w/old".to_string()), (200, "/w/young".to_string())]);
     let svc = origin_service(&b, &clk, true);
-    let old = SpawnProcess { pid: 100, ppid: 1, uid: 501, comm: "make".into(), start: plus(t0(), -60_000) };
-    let young = SpawnProcess { pid: 200, ppid: 100, uid: 501, comm: "cargo".into(), start: plus(t0(), -500) };
-    let child = SpawnProcess { pid: 300, ppid: 200, uid: 501, comm: "rustc".into(), start: plus(t0(), -100) };
+    let old = SpawnProcess { pid: 100, ppid: 1, pgid: 0, uid: 501, comm: "make".into(), start: plus(t0(), -60_000) };
+    let young = SpawnProcess { pid: 200, ppid: 100, pgid: 0, uid: 501, comm: "cargo".into(), start: plus(t0(), -500) };
+    let child = SpawnProcess { pid: 300, ppid: 200, pgid: 0, uid: 501, comm: "rustc".into(), start: plus(t0(), -100) };
     b.set(vec![old.clone(), young.clone(), child.clone()]);
     svc.tick_spawn(&CancelToken::new()).expect("probe");
     assert_eq!(*b.cwd_batches.lock().expect("lock"), [vec![100]], "the half-second-old parent was read");
@@ -325,8 +325,8 @@ fn a_parent_born_during_the_list_is_read_on_the_first_probe_without_a_detail_age
     let svc = origin_service(&b, &clk, true);
     // Born after the probe's `started` timestamp, during the list call.
     let parent_start = plus(t0(), 500);
-    let parent = SpawnProcess { pid: 200, ppid: 1, uid: 501, comm: "cargo".into(), start: parent_start };
-    let child = SpawnProcess { pid: 300, ppid: 200, uid: 501, comm: "rustc".into(), start: plus(t0(), 700) };
+    let parent = SpawnProcess { pid: 200, ppid: 1, pgid: 0, uid: 501, comm: "cargo".into(), start: parent_start };
+    let child = SpawnProcess { pid: 300, ppid: 200, pgid: 0, uid: 501, comm: "rustc".into(), start: plus(t0(), 700) };
     b.set(vec![parent, child]);
     svc.tick_spawn(&CancelToken::new()).expect("probe");
     assert_eq!(*b.cwd_batches.lock().expect("lock"), [vec![200]], "the parent born during the list was read");
@@ -344,8 +344,8 @@ fn spawn_details_off_reads_no_argv_or_cwd_for_spawn_alert_parents() {
     b.set_argv(10, "make -j8");
     b.cwds.lock().expect("lock").insert(10, "/w/app".to_string());
     let svc = origin_service(&b, &clk, false);
-    let mut rows = vec![SpawnProcess { pid: 10, ppid: 1, uid: 501, comm: "make".into(), start: plus(t0(), -60_000) }];
-    rows.extend((0..7).map(|i| SpawnProcess { pid: 100 + i, ppid: 10, uid: 501, comm: "cc".into(), start: plus(t0(), -10_000) }));
+    let mut rows = vec![SpawnProcess { pid: 10, ppid: 1, pgid: 0, uid: 501, comm: "make".into(), start: plus(t0(), -60_000) }];
+    rows.extend((0..7).map(|i| SpawnProcess { pid: 100 + i, ppid: 10, pgid: 0, uid: 501, comm: "cc".into(), start: plus(t0(), -10_000) }));
     b.set(rows);
     svc.tick_spawn(&CancelToken::new()).expect("probe");
     let (sample, alerts) = svc.current();
@@ -362,8 +362,8 @@ fn spawn_details_off_reads_no_argv_or_cwd() {
     let clk = Arc::new(FakeClock::new(t0()));
     let b = Arc::new(FakeSpawnBackend { reads_cwds: true, uid_limit: 1000, total_limit: 10000, ..FakeSpawnBackend::default() });
     let svc = origin_service(&b, &clk, false);
-    let parent = SpawnProcess { pid: 100, ppid: 1, uid: 501, comm: "make".into(), start: plus(t0(), -60_000) };
-    let child = SpawnProcess { pid: 101, ppid: 100, uid: 501, comm: "cc".into(), start: plus(t0(), -10_000) };
+    let parent = SpawnProcess { pid: 100, ppid: 1, pgid: 0, uid: 501, comm: "make".into(), start: plus(t0(), -60_000) };
+    let child = SpawnProcess { pid: 101, ppid: 100, pgid: 0, uid: 501, comm: "cc".into(), start: plus(t0(), -10_000) };
     b.set(vec![parent, child]);
     svc.tick_spawn(&CancelToken::new()).expect("probe");
     clk.advance(Duration::from_secs(5));

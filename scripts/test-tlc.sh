@@ -111,6 +111,37 @@ mutant succeeds-early "$P" "$M" 'Invariant SuccessMeansComplete is violated' \
 mutant script-may-stop "$P" "$M" 'Temporal property EventuallyPublished was violated' \
   's/fair process Script/process Script/'
 
+# HelperTokens: one mutant per rule of the token flow.
+H=HelperTokens
+C=MCHelperTokens
+E=MCHelperTokensEviction
+U=MCHelperTokensEvictionUids
+mutant token-kept-in-store "$H" "$C" 'Invariant SingleUse is violated' \
+  's/    store\[method\] := \{b \\in store\[method\] : b.id \/= reqId\};\n//'
+mutant take-after-rate-limit "$H" "$C" 'Invariant SingleUse is violated' \
+  's/(RateLimit:\n    either\n        )Done\(\);/${1}store[method] := store[method] \\cup (IF tok = NoToken THEN {} ELSE {tok});\n        Done();/'
+mutant take-after-busy "$H" "$C" 'Invariant SingleUse is violated' \
+  's/(if mutex \/= "free" then\n        )Done\(\);/${1}store[method] := store[method] \\cup (IF tok = NoToken THEN {} ELSE {tok});\n        Done();/'
+mutant no-fact-check "$H" "$C" 'Invariant NoActOnChangedTarget is violated' \
+  's/ \/\\ gen\[tok.pid\] = tok.gen then/ then/'
+mutant no-expiry-check "$H" "$C" 'Invariant NoExpiredToken is violated' \
+  's/ \/\\ at < tok.expires//'
+mutant no-uid-check "$H" "$C" 'Invariant BoundToUid is violated' \
+  's/ \/\\ tok.uid = uid//'
+mutant one-store "$H" "$C" 'Invariant NoCrossMethodToken is violated' \
+  's/store\[m\] := after;/store["terminate"] := Put(store["terminate"], b);/'
+mutant no-eviction "$H" "$E" 'Invariant AtMostFourLive is violated' \
+  's/IF Cardinality\(mine\) >= MaxLive/IF Cardinality(mine) > MaxLive/'
+mutant binds-wrong-uid "$H" "$C" 'Invariant BoundToUid is violated' \
+  's/(with b = \[id \|-> nextId, method \|-> m, uid \|-> )u,/${1}(CHOOSE x \\in Uids : TRUE),/'
+mutant binds-wrong-target "$H" "$C" 'Invariant NoActOnChangedTarget is violated' \
+  's/(with b = \[id \|-> nextId, method \|-> m, uid \|-> u, pid \|-> )p,/${1}(CHOOSE x \\in Pids : TRUE),/'
+mutant eviction-drops-other-uids "$H" "$U" 'Invariant EvictsOldest is violated' \
+  's/\(live \\ \{Oldest\(mine\)\}\)/(mine \\ {Oldest(mine)})/'
+mutant evicts-newest "$H" "$E" 'Invariant EvictsOldest is violated' \
+  's/b.created < c.created \\\/ \(b.created = c.created/b.created > c.created \\\/ (b.created = c.created/'
+mutant busy-check-skipped "$H" "$C" 'Invariant OneChangeInFlight is violated' \
+  's/if mutex \/= "free" then/if FALSE then/'
 # DaemonLifecycle: one mutant per invariant and property. The two liveness mutants break only
 # their own property: a slot that never reaches Done once its socket is released, and a client
 # that is never served.

@@ -13,6 +13,7 @@ use spectra_base::fs::OsFs;
 use super::source::RootSize;
 use crate::diskusage;
 use crate::hostcpu::Ticks;
+use crate::procstorm;
 
 /// How long one root is walked, so a huge worktree cannot stall the load check.
 pub const ROOT_SIZE_BOUND: Duration = Duration::from_secs(3);
@@ -63,5 +64,57 @@ pub fn host_cpu_ticks() -> Option<Ticks> {
     #[cfg(not(target_os = "macos"))]
     {
         None
+    }
+}
+
+/// Every process from libproc on macOS; `None` elsewhere (Linux reads `/proc` through the
+/// filesystem seam).
+pub fn storm_procs() -> Option<Vec<procstorm::Proc>> {
+    #[cfg(target_os = "macos")]
+    {
+        let rows = spectra_sys::darwin::list_processes().ok()?;
+        Some(rows.into_iter().filter(|r| r.known).map(storm_proc).collect())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn storm_proc(r: spectra_sys::darwin::ProcRow) -> procstorm::Proc {
+    let nanos = i32::try_from(r.start_usec.saturating_mul(1000)).unwrap_or(0);
+    procstorm::Proc {
+        pid: i64::from(r.pid),
+        ppid: i64::from(r.ppid),
+        pgid: i64::from(r.pgid),
+        uid: i64::from(r.uid),
+        command: r.comm,
+        start: jiff::Timestamp::new(r.start_sec, nanos).ok(),
+    }
+}
+
+/// `kern.maxprocperuid` on macOS, this process's finite soft `RLIMIT_NPROC` elsewhere; else 0.
+pub fn user_process_limit() -> i64 {
+    #[cfg(target_os = "macos")]
+    {
+        spectra_sys::darwin::sysctl_u32("kern.maxprocperuid").map_or(0, i64::from)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        spectra_sys::nproc_rlimit().ok().filter(|(cur, _)| *cur != u64::MAX).map_or(0, |(cur, _)| i64::try_from(cur).unwrap_or(0))
+    }
+}
+
+/// The working directory of `pid` from libproc on macOS; empty elsewhere or when unreadable.
+pub fn process_cwd(pid: i64) -> String {
+    #[cfg(target_os = "macos")]
+    {
+        i32::try_from(pid).ok().and_then(|p| spectra_sys::darwin::proc_cwd(p).ok()).unwrap_or_default()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = pid;
+        String::new()
     }
 }

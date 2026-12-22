@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use spectra_base::clock::Clock;
 
-pub use reports::{IdleFn, IdleRequest, LoadFn, LoadRequest};
+pub use reports::{AlertsFn, IdleFn, IdleRequest, LoadFn, LoadRequest};
 
 use crate::cache::{Cached, CollectFn, Policy};
 use crate::rpc::{Kind, Scalar, Spec, decode_scalars};
@@ -77,6 +77,8 @@ pub struct Options {
     pub timeout: Duration,
     /// Overrides [`DEFAULT_ANSWER_WITHIN`] when positive.
     pub answer_within: Duration,
+    /// What `load.report` says is firing; `None` says nothing.
+    pub alerts: Option<AlertsFn>,
 }
 
 /// The per-method caches.
@@ -101,7 +103,7 @@ impl Service {
         add(METHOD_POWER, &c.power, DEFAULT_POWER_TTL, DEFAULT_POWER_STALE, DEFAULT_POWER_TIMEOUT);
         add(METHOD_NETWORK, &c.network, DEFAULT_NETWORK_TTL, Duration::ZERO, DEFAULT_TIMEOUT);
         add(METHOD_WHATSWRONG, &c.whatswrong, DEFAULT_WHATSWRONG_TTL, DEFAULT_WHATSWRONG_STALE, DEFAULT_WHATSWRONG_TIMEOUT);
-        Service { methods, reports: reports::Reports { load: c.load.clone(), idle: c.idle.clone() } }
+        Service { methods, reports: reports::Reports { load: c.load.clone(), idle: c.idle.clone(), alerts: opts.alerts } }
     }
 
     /// The cache of `method`, if it is served.

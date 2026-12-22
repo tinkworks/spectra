@@ -186,6 +186,7 @@ fn report_counting_sleeps(
     let tz = jiff::tz::TimeZone::UTC;
     let load = super::super::source::FixedLoad::default();
     let deps = ReportDeps {
+        alerts: &[],
         host: Host { os: Kind::Linux, runner: &runner, fs: &fs, cpus, cgroup_pid: 0 },
         load: &load,
         procs: &procs,

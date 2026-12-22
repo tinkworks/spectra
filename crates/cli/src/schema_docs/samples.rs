@@ -10,7 +10,7 @@
 use serde_json::Value;
 use spectra_base::gojson::GoTime;
 use spectra_host::helperclient::{EsEvent, EsSample};
-use spectra_host::{devices, hostload, idle, lineage, orphans, owner, spawntrace};
+use spectra_host::{devices, hostload, idle, lineage, orphans, owner, procstorm, spawntrace};
 use spectra_macos::{startup, uninstall};
 
 use super::shape::{MAP_KEY, to_value};
@@ -170,8 +170,14 @@ filled! {
         verdict, reason, exit_code, load1, load_limit, cpus, available_gb, min_free_gb, backoff_free_gb, min_free_disk_gb,
         backoff_free_disk_gb, disk_path, disk_free_bytes, cause, top_cpu, top_rss, families, dirs, unknown, devices,
         spotlight, notes, cpu_window_ms, cpu_basis, host_cpu_pct, host_cpu_window_ms, elapsed_ms, process_count, attribution_age_ms, cgroup,
-        effective_cpus, effective_available_bytes, cgroup_cpu,
+        effective_cpus, effective_available_bytes, cgroup_cpu, process_storm, storm_checked, critical_alerts,
     }
+    hostload::FiringAlert { key, title, detail, fired_at, holds, storm }
+    procstorm::Storm {
+        severity, detail, signals, by, pgid, command, uid, processes, new_per_sec, system_pct, since,
+        parent, cwd, user_processes, user_limit,
+    }
+    procstorm::Parent { pid, command, started_at, command_line }
     hostload::Cause { kind, detail, cpu_pct, root, worktree, runner, repo }
     hostload::ProcRow { pid, command, cpu_pct, rss_kib, cwd, dir }
     hostload::FamilyRow { name, kind, members, cpu_pct, rss_kib }

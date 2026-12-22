@@ -15,7 +15,9 @@ use spectra_base::hostos::Kind;
 use spectra_base::idgen::IdGen;
 use spectra_base::logger::{self, Logger, Value};
 use spectra_base::proc::{CancelToken, OsRunner, Runner};
+use spectra_host::hostload::FiringAlert;
 use spectra_host::process::{HostProcesses, ProcessSource};
+use spectra_host::procstorm::Storm;
 use spectra_host::spawnorigin;
 use spectra_store::store::{AlertMarkRow, AlertRow, ProcessMetricRow};
 
@@ -110,6 +112,25 @@ impl Notification {
             Notification::Event(e) => Some(e),
             Notification::Sample(_) => None,
         }
+    }
+}
+
+/// `storm` is the one the spawn probe sees now.
+fn firing(a: Alert, storm: Option<&Storm>) -> FiringAlert {
+    let storm = storm.filter(|_| super::engine::spawn_key(&a.key)).cloned();
+    FiringAlert {
+        holds: match a.key.as_str() {
+            // `spectra load` judges these two by the caller's own thresholds.
+            "load.high" | "disk.free" => false,
+            // Booting a simulator starts that many too.
+            "spawn.rate" => storm.is_some(),
+            _ => true,
+        },
+        key: a.key,
+        title: a.title,
+        detail: a.detail,
+        fired_at: a.fired_at,
+        storm,
     }
 }
 
@@ -478,6 +499,13 @@ impl Service {
         lock(&self.core).subscribers.retain(|s| s.id != id);
     }
 
+    /// The firing critical alerts, as `load.report` answers with them.
+    pub fn critical_alerts(&self) -> Vec<FiringAlert> {
+        let core = lock(&self.core);
+        let storm = core.current.spawn.as_ref().and_then(|s| s.storm.as_ref());
+        core.engine.active().into_iter().filter(|a| a.severity == "critical").map(|a| firing(a, storm)).collect()
+    }
+
     /// The latest sample and the active alerts (Go's `Current`).
     pub fn current(&self) -> (Sample, Vec<Alert>) {
         let core = lock(&self.core);
@@ -613,6 +641,15 @@ impl Service {
     /// Replaces the latest sample, for a test of what the RPC methods answer before any tick.
     pub(super) fn set_current_for_test(&self, s: Sample) {
         lock(&self.core).current = s;
+    }
+
+    /// Makes a critical alert of each key active.
+    pub(super) fn fire_for_test(&self, keys: &[&str]) {
+        let mut core = lock(&self.core);
+        for key in keys {
+            let alert = Alert { key: (*key).to_string(), severity: "critical".to_string(), ..Alert::default() };
+            core.engine.active.insert(alert.key.clone(), alert);
+        }
     }
 
     pub(super) fn add_subscriber_for_test(&self, samples: bool) -> (u64, subqueue::Receiver) {

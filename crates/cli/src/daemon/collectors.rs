@@ -125,10 +125,12 @@ fn load(ctx: &Ctx, tracker: &Arc<Tracker>) -> LoadFn {
             host_baseline: Some(&host_baseline),
             cgroup_pid: req.caller_pid,
             watch_cgroup_cpu: Some(&watch),
+            alerts: &req.alerts,
             ..crate::load::Extras::default()
         };
         let mut report = super::loadtable::report(&held, &c, &req.options, extras).map_err(|e| e.to_string())?;
         let took = i64::try_from(c.clock.now().duration_since(start).as_millis()).unwrap_or(0);
+        report.storm_checked = true;
         report.elapsed_ms = report.elapsed_ms.max(took);
         encode(&report)
     })
