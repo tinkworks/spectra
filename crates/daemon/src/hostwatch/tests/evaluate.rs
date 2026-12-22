@@ -164,3 +164,22 @@ fn configured_disk_thresholds_alert_on_absolute_gb_alone() {
     assert_eq!(sev(140.0, 14.0), Some("critical".to_string()));
     assert_eq!(sev(250.0, 50.0), None);
 }
+
+#[test]
+fn samples_from_before_a_clock_set_back_make_no_trend() {
+    let cfg = Config::default();
+    // Three samples at a later time, then the clock goes back an hour.
+    let back = |change: fn(&mut Sample, usize)| {
+        let mut w = window(6, change);
+        for (i, s) in w.iter_mut().enumerate() {
+            s.at = at(if i < 3 { 3600 + i as i64 * 60 } else { i as i64 * 60 });
+        }
+        evaluate(&cfg, &w, Kind::Darwin)
+    };
+    let swap = back(|s, i| s.swap_used_mb = if i < 3 { 0.0 } else { 5000.0 });
+    assert!(!has(&swap, "memory.swap_growth", "warn"), "{swap:?}");
+    let grows = back(|s, i| s.swap_used_mb = if i < 5 { 0.0 } else { 5000.0 });
+    assert!(has(&grows, "memory.swap_growth", "warn"), "{grows:?}");
+    let climbing = back(|s, i| s.load1 = if i < 3 { 1.0 } else { (i as f64 - 2.0) * 3.0 });
+    assert!(has(&climbing, "load.climbing", "warn"), "{climbing:?}");
+}

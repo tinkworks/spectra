@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use serde::Serialize;
-use spectra_base::clock::Clock;
+use spectra_base::clock::{Clock, elapsed};
 use spectra_base::gojson::{self, GoDuration, GoTime};
 use spectra_base::proc::CancelToken;
 use spectra_host::gosort;
@@ -147,10 +147,6 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn nanos(d: Duration) -> i128 {
-    i128::try_from(d.as_nanos()).unwrap_or(i128::MAX)
-}
-
 fn panic_text(p: &Box<dyn std::any::Any + Send>) -> String {
     p.downcast_ref::<&str>().map(|s| (*s).to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_else(|| "panic".into())
 }
@@ -251,9 +247,8 @@ impl Service {
                 let now = self.clock.now();
                 let sl = if classified { &mut st.classed } else { &mut st.plain };
                 if !refresh && let (Some(snap), Some(at)) = (&sl.cached, sl.at) {
-                    let age = now.as_nanosecond() - at.as_nanosecond();
                     let pinned = from.as_ref().is_some_and(|f| f.sampled_at.instant == snap.sampled_at.instant);
-                    if age < nanos(self.ttl) || pinned {
+                    if elapsed(now, at).is_some_and(|age| age < self.ttl) || pinned {
                         return Ok(snap.clone());
                     }
                 }

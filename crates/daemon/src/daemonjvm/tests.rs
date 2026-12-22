@@ -10,7 +10,7 @@ use spectra_base::clock::FakeClock;
 use super::*;
 use crate::client::{CallError, Client};
 use crate::protocol::{CODE_INTERNAL_ERROR, CODE_INVALID_PARAMS};
-use crate::testutil::{RunningServer, ShortDir};
+use crate::testutil::{RunningServer, ShortDir, wait_until};
 
 const T: Duration = Duration::from_secs(5);
 
@@ -313,29 +313,42 @@ fn a_missing_jps_is_an_error_that_is_not_cached() {
     assert_eq!(call(&c, METHOD_LIST, None).expect("list"), serde_json::json!([]));
 }
 
-// Go: TestListHungCollectorTimesOutAndClearsInflight and the panic test.
+// Go: TestListHungCollectorTimesOutAndClearsInflight.
 #[test]
-fn a_hung_or_panicking_list_collection_is_an_error_and_the_next_call_collects_again() {
+fn a_hung_list_collection_times_out_and_is_cancelled_and_the_next_call_collects_again() {
     let calls = Arc::new(AtomicU32::new(0));
     let n = Arc::clone(&calls);
+    let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let seen = Arc::clone(&cancelled);
+    // Only this collection gets a short limit: it ends no earlier than the limit cancels it, so a
+    // slow machine cannot change its answer.
     let (_running, c, _, _) = serve(
         list_only(Arc::new(move |t| {
-            match n.fetch_add(1, Ordering::SeqCst) {
-                0 => {
-                    while !t.is_cancelled() {
-                        std::thread::sleep(Duration::from_millis(2));
-                    }
-                    Ok(raw("[{\"pid\":1}]")) // partial on the deadline
-                }
-                1 => panic!("boom"),
-                _ => Ok(raw("[{\"pid\":2}]")),
+            if n.fetch_add(1, Ordering::SeqCst) == 0 {
+                seen.store(wait_until(T, || t.is_cancelled()), Ordering::SeqCst);
             }
+            Ok(raw("[{\"pid\":1}]")) // partial on the deadline
         })),
         |o| o.list_timeout = Duration::from_millis(30),
     );
     assert_eq!(
         rpc_error(call(&c, METHOD_LIST, None).expect_err("deadline")).1,
         "jvm list: collection timed out after 30ms: context deadline exceeded"
+    );
+    assert!(wait_until(T, || cancelled.load(Ordering::SeqCst)), "the collector was not cancelled");
+    // Its answer may be late too on a slow machine; that it was asked at all is what counts.
+    let _ = call(&c, METHOD_LIST, None);
+    assert!(wait_until(T, || calls.load(Ordering::SeqCst) == 2), "the next call waited for the one that timed out");
+}
+
+// Go: the panic test. The default limit applies: printing a panic with a backtrace takes a while.
+#[test]
+fn a_panicking_list_collection_is_an_error_and_the_next_call_collects_again() {
+    let calls = Arc::new(AtomicU32::new(0));
+    let n = Arc::clone(&calls);
+    let (_running, c, _, _) = serve(
+        list_only(Arc::new(move |_| if n.fetch_add(1, Ordering::SeqCst) == 0 { panic!("boom") } else { Ok(raw("[{\"pid\":2}]")) })),
+        |_| {},
     );
     assert_eq!(rpc_error(call(&c, METHOD_LIST, None).expect_err("panic")).1, "jvm list: collector panicked: boom");
     assert_eq!(call(&c, METHOD_LIST, None).expect("recollects"), serde_json::json!([{"pid": 2}]));

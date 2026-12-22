@@ -98,19 +98,20 @@ impl Db {
 
     /// Go's `loadNMTOnlySamples`: the NMT-only samples (no jvm_samples row) of one process
     /// lifetime, oldest first, capped at the default window.
-    pub(crate) fn load_nmt_only_samples(&self, pid: i64, proc_start: GoTime) -> Result<Vec<JvmSample>, Error> {
+    pub(crate) fn load_nmt_only_samples(&self, pid: i64, proc_start: GoTime, until_nano: i64) -> Result<Vec<JvmSample>, Error> {
         let (lo, hi) = proc_start_range(proc_start);
         let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT at_nano, committed_json FROM jvm_nmt_samples
-             WHERE pid=? AND proc_start_unix BETWEEN ? AND ?
+             WHERE pid=? AND proc_start_unix BETWEEN ? AND ? AND at_nano<=?
                AND at_nano NOT IN (
                    SELECT at_nano FROM jvm_samples
                    WHERE pid=? AND proc_start_unix BETWEEN ? AND ?)
              ORDER BY at_nano DESC LIMIT ?",
         )?;
-        let rows =
-            stmt.query_map(params![pid, lo, hi, pid, lo, hi, DEFAULT_SAMPLE_LIMIT], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        let rows = stmt.query_map(params![pid, lo, hi, until_nano, pid, lo, hi, DEFAULT_SAMPLE_LIMIT], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })?;
         let mut out = Vec::new();
         for row in rows {
             let (at, raw) = row?;
@@ -135,14 +136,18 @@ impl Db {
     /// (pid, proc_start), oldest first. Starts match within 2s; an unknown (zero) start matches
     /// only samples whose start was also unknown.
     pub fn get_recent_jvm_samples(&self, pid: i64, proc_start: GoTime, limit: i64) -> Result<Vec<JvmSample>, Error> {
+        self.jvm_samples_until(pid, proc_start, i64::MAX, limit)
+    }
+
+    fn jvm_samples_until(&self, pid: i64, proc_start: GoTime, until_nano: i64, limit: i64) -> Result<Vec<JvmSample>, Error> {
         let (lo, hi) = proc_start_range(proc_start);
         let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT pid, proc_start_unix, at_nano, old_gen_pct, fgc, fgct, heap_mb
-             FROM jvm_samples WHERE pid=? AND proc_start_unix BETWEEN ? AND ?
+             FROM jvm_samples WHERE pid=? AND proc_start_unix BETWEEN ? AND ? AND at_nano<=?
              ORDER BY at_nano DESC LIMIT ?",
         )?;
-        let rows = stmt.query_map(params![pid, lo, hi, limit_or_default(limit)], |r| {
+        let rows = stmt.query_map(params![pid, lo, hi, until_nano, limit_or_default(limit)], |r| {
             Ok(JvmSample {
                 pid: r.get(0)?,
                 proc_start: proc_start_time(r.get(1)?),
@@ -161,7 +166,8 @@ impl Db {
 
     /// Go's `AttachJVMHistory`: saves the snapshot's JVMs as samples, then loads each pid's
     /// recent window into `snap.jvm_history`. A failed save leaves the history empty and loads
-    /// nothing; per-pid read failures skip that pid and are joined into the error.
+    /// nothing; per-pid read failures skip that pid and are joined into the error. Samples later than
+    /// the snapshot, from before the clock was set back, are left out: a trend ends at the snapshot.
     pub fn attach_jvm_history(&self, snap: &mut Snapshot) -> Result<(), Error> {
         if snap.jvms.is_empty() {
             return Ok(());
@@ -182,7 +188,7 @@ impl Db {
         let mut history = Vec::new();
         let mut errs = Vec::new();
         for j in &snap.jvms {
-            let mut samples = match self.get_recent_jvm_samples(j.pid, start_of(j.pid), 0) {
+            let mut samples = match self.jvm_samples_until(j.pid, start_of(j.pid), unix_nano(now.instant), 0) {
                 Ok(s) => s,
                 Err(e) => {
                     errs.push(Error::wrap(&format!("store: load jvm samples for pid {}", j.pid), e));
@@ -192,7 +198,7 @@ impl Db {
             if let Err(e) = self.load_nmt_samples(j.pid, &mut samples) {
                 errs.push(Error::wrap(&format!("store: load nmt samples for pid {}", j.pid), e));
             }
-            let only = self.load_nmt_only_samples(j.pid, start_of(j.pid)).unwrap_or_else(|e| {
+            let only = self.load_nmt_only_samples(j.pid, start_of(j.pid), unix_nano(now.instant)).unwrap_or_else(|e| {
                 errs.push(Error::wrap(&format!("store: load nmt-only samples for pid {}", j.pid), e));
                 Vec::new()
             });
@@ -240,14 +246,18 @@ impl Db {
 
     /// Go's `GetRecentFDSamples`: as [`Db::get_recent_jvm_samples`], for open descriptors.
     pub fn get_recent_fd_samples(&self, pid: i64, proc_start: GoTime, limit: i64) -> Result<Vec<FdSample>, Error> {
+        self.fd_samples_until(pid, proc_start, i64::MAX, limit)
+    }
+
+    fn fd_samples_until(&self, pid: i64, proc_start: GoTime, until_nano: i64, limit: i64) -> Result<Vec<FdSample>, Error> {
         let (lo, hi) = proc_start_range(proc_start);
         let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT pid, proc_start_unix, at_nano, open_fds
-             FROM fd_samples WHERE pid=? AND proc_start_unix BETWEEN ? AND ?
+             FROM fd_samples WHERE pid=? AND proc_start_unix BETWEEN ? AND ? AND at_nano<=?
              ORDER BY at_nano DESC LIMIT ?",
         )?;
-        let rows = stmt.query_map(params![pid, lo, hi, limit_or_default(limit)], |r| {
+        let rows = stmt.query_map(params![pid, lo, hi, until_nano, limit_or_default(limit)], |r| {
             Ok(FdSample { pid: r.get(0)?, proc_start: proc_start_time(r.get(1)?), at: from_unix_nano(r.get(2)?), open_fds: r.get(3)? })
         })?;
         let mut out = rows.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -270,7 +280,7 @@ impl Db {
         let mut history = Vec::new();
         let mut errs = Vec::new();
         for p in snap.processes.iter().filter(|p| p.open_fds > 0) {
-            match self.get_recent_fd_samples(p.pid, process_start(p), 0) {
+            match self.fd_samples_until(p.pid, process_start(p), unix_nano(now.instant), 0) {
                 Ok(s) => history.extend(s),
                 Err(e) => errs.push(Error::wrap(&format!("store: load fd samples for pid {}", p.pid), e)),
             }

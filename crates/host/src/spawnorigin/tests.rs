@@ -249,3 +249,14 @@ fn answer_table() {
         resp.answers
     );
 }
+
+#[test]
+fn a_process_that_exited_before_the_clock_was_set_back_does_not_outlast_newer_ones() {
+    let s = Store::new(Options { uid: 501, exited_ttl: std::time::Duration::from_secs(60), ..Options::default() });
+    s.observe(&at(7200), &[p(50, 1, "make", -10)]);
+    s.observe(&at(7205), &[]); // exits
+    s.observe(&at(3600), &[]);
+    assert!(s.lookup(50, &at(-10)).is_some(), "kept for its time");
+    s.observe(&at(3700), &[]);
+    assert!(s.lookup(50, &at(-10)).is_none(), "kept until the clock has caught up");
+}

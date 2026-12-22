@@ -19,7 +19,7 @@ use std::time::Duration;
 use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 use serde_json::value::RawValue;
-use spectra_base::clock::Clock;
+use spectra_base::clock::{Clock, elapsed};
 use spectra_base::fs::Fs;
 use spectra_base::gojson::{self, GoDuration, GoTime};
 use spectra_base::hostos::{Kind as OsKind, Unsupported};
@@ -630,9 +630,17 @@ impl Inner {
     /// holds the lock.
     fn prune(&self, st: &mut State) {
         let now = self.now();
+        // Set back, the clock would keep a result for longer than its time, and drop each new one
+        // in its place as the oldest.
+        let latest = after(now, self.opts.result_ttl);
+        for exp in st.jobs.values_mut().filter_map(|e| e.rec.expires_at.as_mut()) {
+            if elapsed(latest, exp.instant).is_none() {
+                *exp = GoTime::utc(latest);
+            }
+        }
         st.jobs.retain(|_, e| e.rec.expires_at.as_ref().is_none_or(|exp| now < exp.instant));
         let mut finished: Vec<(Timestamp, String)> =
-            st.jobs.iter().filter(|(_, e)| e.rec.expires_at.is_some()).map(|(id, e)| (e.rec.updated_at.instant, id.clone())).collect();
+            st.jobs.iter().filter_map(|(id, e)| e.rec.expires_at.map(|exp| (exp.instant, id.clone()))).collect();
         if finished.len() <= self.opts.max_finished {
             return;
         }

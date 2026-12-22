@@ -13,7 +13,7 @@ use spectra_store::store::{AlertMarkRow, AlertRow, Db, HostSampleRow, ProcessMet
 
 use super::at;
 use crate::hostwatch::{
-    Alert, JvmHistoryStore, Notifier, Sample, SampleStore, Sampler, SpawnBackend, SpawnProcess, StoreError, StoreResult,
+    Alert, JvmHistoryStore, Notifier, ProcessHistory, Sample, SampleStore, Sampler, SpawnBackend, SpawnProcess, StoreError, StoreResult,
 };
 use crate::metrics;
 use crate::testutil::ShortDir;
@@ -45,7 +45,7 @@ pub fn base_sample_at(t: GoTime) -> Sample {
 /// Answers each collection with the next sample (Go's `sequenceCollector`).
 pub struct SequenceCollector {
     samples: Mutex<(Vec<Sample>, usize)>,
-    pub metrics: Option<Arc<metrics::Collector>>,
+    pub metrics: Option<Arc<ProcessHistory>>,
 }
 
 impl SequenceCollector {
@@ -53,7 +53,7 @@ impl SequenceCollector {
         SequenceCollector { samples: Mutex::new((samples, 0)), metrics: None }
     }
 
-    pub fn with_metrics(mut self, m: Arc<metrics::Collector>) -> SequenceCollector {
+    pub fn with_metrics(mut self, m: Arc<ProcessHistory>) -> SequenceCollector {
         self.metrics = Some(m);
         self
     }
@@ -87,6 +87,8 @@ pub struct TestStore {
     pub host_samples: AtomicI32,
     pub alerts: AtomicI32,
     pub fail_metrics: AtomicI32,
+    /// Reads of one minute's stored row.
+    pub metric_reads: AtomicI32,
     pub on_save_host_sample: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     pub on_upsert_alert: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     /// Fails the next N upserts whose detail contains the text.
@@ -100,6 +102,7 @@ impl TestStore {
             host_samples: AtomicI32::new(0),
             alerts: AtomicI32::new(0),
             fail_metrics: AtomicI32::new(0),
+            metric_reads: AtomicI32::new(0),
             on_save_host_sample: Mutex::new(None),
             on_upsert_alert: Mutex::new(None),
             fail_upsert: Mutex::new(None),
@@ -172,6 +175,11 @@ impl SampleStore for TestStore {
 
     fn get_process_metrics(&self, pid: i64, limit: i64) -> StoreResult<Vec<ProcessMetricRow>> {
         SampleStore::get_process_metrics(&*self.db, pid, limit)
+    }
+
+    fn process_metrics_at(&self, minutes: &[(i64, GoTime)]) -> StoreResult<Vec<ProcessMetricRow>> {
+        self.metric_reads.fetch_add(i32::try_from(minutes.len()).unwrap_or(i32::MAX), Ordering::SeqCst);
+        SampleStore::process_metrics_at(&*self.db, minutes)
     }
 
     fn ack_alert(&self, id: &str, at: GoTime) -> StoreResult<AlertRow> {

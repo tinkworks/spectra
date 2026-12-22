@@ -341,7 +341,7 @@ fn dump_samples(db: &Db, add: &mut impl FnMut(String)) {
             nmt(&s.nmt_committed_kib)
         ));
     }
-    for s in db.load_nmt_only_samples(42, start).expect("nmt-only") {
+    for s in db.load_nmt_only_samples(42, start, i64::MAX).expect("nmt-only") {
         add(format!("nmtonly {}|{}|{}", s.pid, s.at, nmt(&s.nmt_committed_kib)));
     }
     for s in db.get_recent_fd_samples(42, start, 0).expect("fd") {

@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use jiff::Timestamp;
-use spectra_base::clock::{Clock, Sleeper};
+use spectra_base::clock::{Clock, Sleeper, elapsed};
 use spectra_base::fs::Fs;
 use spectra_base::hostos::Kind;
 
@@ -164,8 +164,8 @@ impl Tracker {
             .collect();
         let mut st = lock(&self.state);
         let at = self.clock.now();
-        let cut = st.ring.iter().take_while(|b| since(at, b.at) > self.keep).count();
-        st.ring.drain(..cut);
+        // One from before the clock was set back is no baseline for any window.
+        st.ring.retain(|b| elapsed(at, b.at).is_some_and(|age| age <= self.keep));
         st.ring.push(Baseline { at, times, cgroup_cpu, host });
     }
 
@@ -197,7 +197,12 @@ impl Tracker {
             self.record();
             self.sleeper.sleep(self.interval);
             let mut st = lock(&self.state);
-            if st.last_use.is_none_or(|u| since(self.clock.now(), u) > self.idle) {
+            let now = self.clock.now();
+            // A use from before the clock was set back counts from now on.
+            if st.last_use.is_some_and(|u| elapsed(now, u).is_none()) {
+                st.last_use = Some(now);
+            }
+            if st.last_use.is_none_or(|u| since(now, u) > self.idle) {
                 st.running = false;
                 st.ring.clear();
                 st.cgroups.clear();

@@ -1,12 +1,15 @@
 //! Turning a window of host samples into alert conditions (Go's `evaluate.go`).
 
+use std::time::Duration;
+
+use spectra_base::clock::elapsed;
 use spectra_base::gojson::GoTime;
 use spectra_base::hostos::Kind;
 
 use super::config::Config;
 use super::model::{Condition, Sample};
 
-const FIVE_MINUTES_NANOS: i64 = 5 * 60_000_000_000;
+const FIVE_MINUTES: Duration = Duration::from_secs(5 * 60);
 const MINUTE_NANOS: i64 = 60_000_000_000;
 
 /// `a - b` in nanoseconds, saturating as Go's `Time.Sub` does.
@@ -60,7 +63,8 @@ fn eval_memory(c: &Config, w: &[Sample], s: &Sample) -> Vec<Condition> {
         out.push(Condition::new("memory.pressure", "warn", "Memory pressure is elevated", swap));
     }
     for x in w.iter().rev().skip(1) {
-        if sub_nanos(&s.at, &x.at) > FIVE_MINUTES_NANOS {
+        // A sample from before the clock was set back has no known age.
+        if elapsed(s.at.instant, x.at.instant).is_none_or(|e| e > FIVE_MINUTES) {
             break;
         }
         if s.swap_used_mb - x.swap_used_mb > c.memory.swap_growth_mb {
@@ -159,7 +163,7 @@ fn sustained(w: &[Sample], n: i64, ok: impl Fn(&Sample) -> bool) -> bool {
 }
 
 /// The least-squares slope of 1-minute load per minute over the samples within `window_nanos` of
-/// the newest.
+/// the newest, without those from before the clock was set back.
 fn slope(w: &[Sample], window_nanos: i64) -> f64 {
     let Some(last) = w.last() else { return 0.0 };
     if w.len() < 2 {
@@ -167,7 +171,7 @@ fn slope(w: &[Sample], window_nanos: i64) -> f64 {
     }
     let (mut n, mut sx, mut sy, mut sxx, mut sxy) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
     for v in w {
-        if sub_nanos(&last.at, &v.at) > window_nanos {
+        if sub_nanos(&last.at, &v.at) > window_nanos || elapsed(last.at.instant, v.at.instant).is_none() {
             continue;
         }
         let x = minutes(sub_nanos(&v.at, &last.at));

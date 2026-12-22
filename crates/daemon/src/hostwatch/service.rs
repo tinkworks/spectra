@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
-use spectra_base::clock::{Clock, SystemClock};
+use spectra_base::clock::{Clock, SMALL_STEP, SystemClock, elapsed};
 use spectra_base::env::{Env, SystemEnv};
 use spectra_base::fs::{Fs, OsFs};
 use spectra_base::gojson::{self, GoTime};
@@ -19,7 +19,7 @@ use spectra_host::hostload::FiringAlert;
 use spectra_host::process::{HostProcesses, ProcessSource};
 use spectra_host::procstorm::Storm;
 use spectra_host::spawnorigin;
-use spectra_store::store::{AlertMarkRow, AlertRow, ProcessMetricRow};
+use spectra_store::store::{AlertMarkRow, AlertRow};
 
 use super::config::Config;
 use super::engine::Engine;
@@ -27,6 +27,7 @@ use super::evaluate::evaluate;
 use super::jvmsampler::{JvmSampler, JvmSource};
 use super::model::{Alert, Event, Sample, usage};
 use super::notify::{NoopNotifier, Notifier};
+use super::passes::ProcessHistory;
 use super::platform::{HostSys, RealSys};
 use super::sample::{Collector, Sampler};
 use super::spawn::{SpawnBackend, new_spawn_backend};
@@ -37,6 +38,8 @@ use super::sustained_probe::SustainedState;
 use crate::metrics;
 use crate::stop::{RealTimer, Stop, Timer};
 
+const FLUSH_EVERY: Duration = Duration::from_secs(60);
+const PRUNE_EVERY: Duration = Duration::from_secs(3600);
 const TWO_HOURS_NANOS: i64 = 2 * 3600 * 1_000_000_000;
 /// The most rows `watch.samples` and `process.history` return.
 pub(super) const MAX_ROWS: i64 = 2000;
@@ -73,7 +76,7 @@ pub struct ServiceOptions {
     /// Takes the host samples; the real sampler over `host` when `None`.
     pub collector: Option<Arc<dyn Sampler>>,
     pub store: Option<Arc<dyn SampleStore>>,
-    pub metrics: Option<Arc<metrics::Collector>>,
+    pub metrics: Option<Arc<ProcessHistory>>,
     /// The thresholds; the defaults when `None`.
     pub config: Option<Config>,
     /// The base sampling interval; 15 seconds when zero.
@@ -163,7 +166,7 @@ pub struct Service {
     pub(super) os: Kind,
     pub(super) store: Option<Arc<dyn SampleStore>>,
     pub(super) collector: Arc<dyn Sampler>,
-    pub(super) metrics: Arc<metrics::Collector>,
+    pub(super) metrics: Arc<ProcessHistory>,
     pub(super) clock: Arc<dyn Clock>,
     pub(super) logger: Arc<dyn Logger>,
     pub(super) notifier: Arc<dyn Notifier>,
@@ -182,6 +185,16 @@ pub struct Service {
 
 pub(super) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn nanos(d: Duration) -> i64 {
+    i64::try_from(d.as_nanos()).unwrap_or(i64::MAX)
+}
+
+/// Whether what last ran at `last` runs again at `at`: `every` later, or at once when the clock was
+/// set back past `last`, so it goes on from the new time.
+fn due(at: &GoTime, last: &GoTime, every: Duration) -> bool {
+    elapsed(at.instant, last.instant).is_none_or(|e| e >= every)
 }
 
 pub(super) fn to_row(a: &Alert) -> AlertRow {
@@ -290,11 +303,17 @@ impl Service {
 
     /// Loads firing alerts into the engine and seeds the sustained tracker with the restored
     /// sustained alerts so they survive warm-up unresolved.
-    fn restore(&self) -> Result<(), String> {
+    pub(super) fn restore(&self) -> Result<(), String> {
         let rows = self.store()?.list_alerts("firing", 2000).map_err(|e| format!("watch restore alerts: {e}"))?;
         let restored: Vec<Alert> = rows.iter().map(from_row).collect();
         lock(&self.core).engine.restore(&restored);
-        self.seed_sustained(self.clock.now(), &restored);
+        let now = self.clock.now();
+        self.seed_sustained(now, &restored);
+        // A daemon that ran before the clock was set back has written the minutes to come.
+        let ahead = GoTime::utc(super::sustained::add(now, nanos(SMALL_STEP).saturating_add(1)));
+        if let Some(newest) = self.store()?.list_host_samples(ahead, 1).map_err(|e| format!("watch newest sample: {e}"))?.first() {
+            self.metrics.written_until(newest.at.instant);
+        }
         Ok(())
     }
 
@@ -415,22 +434,8 @@ impl Service {
             return;
         };
         let Some(store) = self.store.as_ref() else { return };
-        if super::evaluate::sub_nanos(at, &last_flush) >= 60_000_000_000 {
-            let (aggs, commit) = self.metrics.flush_aggregates(at.instant, metrics::DEFAULT_RETAIN_WINDOW);
-            let rows: Vec<ProcessMetricRow> = aggs
-                .iter()
-                .map(|a| ProcessMetricRow {
-                    pid: a.pid,
-                    minute_at: a.minute_at,
-                    avg_rss_kib: a.avg_rss_kib,
-                    max_rss_kib: a.max_rss_kib,
-                    avg_cpu_pct: a.avg_cpu_pct,
-                    max_cpu_pct: a.max_cpu_pct,
-                    sample_count: a.sample_count,
-                })
-                .collect();
-            // Mark the minutes written only once saved; a failed save retries them.
-            match store.save_process_metrics(&rows) {
+        if due(at, &last_flush, FLUSH_EVERY) {
+            match self.metrics.flush(store.as_ref(), at.instant) {
                 Err(e) => {
                     if !m.metrics_save_failing {
                         self.logger.warn(
@@ -441,7 +446,6 @@ impl Service {
                     }
                 }
                 Ok(()) => {
-                    commit.commit();
                     if m.metrics_save_failing {
                         self.logger.info("watch process metrics flush recovered", &[]);
                         m.metrics_save_failing = false;
@@ -450,7 +454,7 @@ impl Service {
             }
             m.last_flush = Some(*at);
         }
-        if super::evaluate::sub_nanos(at, &last_prune) < 3600 * 1_000_000_000 {
+        if !due(at, &last_prune, PRUNE_EVERY) {
             return;
         }
         let prunes: [(&str, StoreResult<i64>); 4] = [
@@ -512,26 +516,31 @@ impl Service {
         (core.current.clone(), core.engine.active())
     }
 
-    /// Samples at or after `since`, newest first, at most `limit` (Go's `Samples`). `None` is Go's
-    /// nil slice, which encodes as `null`.
+    /// Samples from `since` until now, newest first, at most `limit` (Go's `Samples`). `None` is
+    /// Go's nil slice, which encodes as `null`. With `since`, samples dated after now (from before
+    /// the clock was set back) are left out. Without it, the window's come in the order they were
+    /// taken, and those the store lists come last.
     pub fn samples(&self, since: Option<GoTime>, limit: i64) -> Result<Option<Vec<Sample>>, String> {
         let limit = if limit <= 0 || limit > MAX_ROWS { MAX_ROWS } else { limit };
         let n = usize::try_from(limit).unwrap_or(usize::MAX);
         let w: Vec<Sample> = lock(&self.core).window.iter().cloned().collect();
+        // The newest sample stands for now: asked for more, a caller wants what led up to it.
+        let now = w.last().map(|s| s.at.instant);
+        let wanted =
+            |at: &GoTime| since.is_none_or(|since| at.instant >= since.instant && now.is_none_or(|now| elapsed(now, at.instant).is_some()));
         if let Some(first) = w.first() {
             let from_window = match since {
                 None => w.len() >= n,
                 Some(since) => since.instant >= first.at.instant,
             };
             if from_window {
-                let out: Vec<Sample> =
-                    w.iter().rev().filter(|s| since.is_none_or(|since| s.at.instant >= since.instant)).take(n).cloned().collect();
+                let out: Vec<Sample> = w.iter().rev().filter(|s| wanted(&s.at)).take(n).cloned().collect();
                 return Ok((!out.is_empty()).then_some(out));
             }
         }
         let rows = self.store()?.list_host_samples(since.unwrap_or_else(GoTime::zero), limit).map_err(|e| e.to_string())?;
         let mut out = Vec::with_capacity(rows.len());
-        for r in rows {
+        for r in rows.iter().filter(|r| wanted(&r.at)) {
             out.push(serde_json::from_slice::<Sample>(&r.json).map_err(|e| format!("watch decode sample: {e}"))?);
         }
         Ok(Some(out))
@@ -591,7 +600,8 @@ impl Service {
             self.metrics.recent(pid, usize::try_from(limit).unwrap_or(usize::MAX))
         };
         if let Some(mut v) = recent.filter(|v| !v.is_empty()) {
-            v.sort_by_key(|s| std::cmp::Reverse(s.taken_at.instant));
+            // Not sorted by time: after the clock was set back, the newest has an earlier one.
+            v.reverse();
             return Ok(v);
         }
         let rows = self.store()?.get_process_metrics(pid, limit).map_err(|e| e.to_string())?;
@@ -624,10 +634,16 @@ impl super::ticker::TickHost for Service {
     }
 }
 
-/// Adds `sample` to the two-hour evaluation window and drops older samples.
+/// Adds `sample` to the two-hour evaluation window and drops older samples. Those from before the
+/// clock was set back are dropped once two hours have been sampled since.
 pub(super) fn append_window(window: &mut VecDeque<Sample>, sample: Sample) {
-    let cutoff = super::sustained::add(sample.at.instant, -TWO_HOURS_NANOS);
+    let now = sample.at.instant;
+    let cutoff = super::sustained::add(now, -TWO_HOURS_NANOS);
     window.push_back(sample);
+    let ahead = window.iter().take_while(|s| elapsed(now, s.at.instant).is_none()).count();
+    if ahead > 0 && window.get(ahead).is_some_and(|s| s.at.instant < cutoff) {
+        window.drain(..ahead);
+    }
     while window.front().is_some_and(|s| s.at.instant < cutoff) {
         window.pop_front();
     }

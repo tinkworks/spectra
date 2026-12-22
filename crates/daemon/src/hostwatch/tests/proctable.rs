@@ -12,8 +12,7 @@ use spectra_base::proc::{CancelToken, FakeRunner, Output, match_exact};
 
 use super::common::{ProcFnFs, SequenceCollector, TestStore, script_host, stat_line, test_db};
 use crate::hostwatch::proctable::{ProcRow, cmdline, lifetime_pct, walk};
-use crate::hostwatch::{Collector, FixedSys, Overrides, Sampler, Service, ServiceOptions};
-use crate::metrics;
+use crate::hostwatch::{Collector, FixedSys, Overrides, ProcessHistory, Sampler, Service, ServiceOptions};
 
 fn now() -> Timestamp {
     "2026-01-01T12:00:00Z".parse().expect("timestamp")
@@ -161,7 +160,7 @@ fn the_linux_sampler_reads_proc_and_java_cmdlines_without_ps() {
     rows.push(("/proc/44/cmdline".into(), "/usr/bin/java\0org.gradle.wrapper.GradleWrapperMain\0".into()));
     // pid 45's cmdline is unreadable: it stays plain java.
     let runner = Arc::new(FakeRunner::new());
-    let m = Arc::new(metrics::Collector::new());
+    let m = Arc::new(ProcessHistory::new());
     let c = collector(Kind::Linux, runner.clone(), proc_fs(&files(&rows), &[46])).with_metrics(Arc::clone(&m));
     let s = c.collect(&CancelToken::new()).expect("collect");
     assert!(runner.calls().is_empty(), "the Linux sampler ran {:?}", runner.calls());

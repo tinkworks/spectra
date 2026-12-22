@@ -68,6 +68,19 @@ fn record_drops_readings_older_than_keep() {
     assert_eq!(t.held(), 4, "readings within keep");
 }
 
+#[test]
+fn readings_from_before_the_clock_was_set_back_are_dropped() {
+    let fs = proc_fs();
+    let clock = Arc::new(FakeClock::new(at(10_000)));
+    let t = tracker_for(&fs, &clock);
+    t.record();
+    clock.set(at(1000));
+    t.record();
+    assert_eq!(t.held(), 1);
+    clock.advance(Duration::from_secs(1));
+    assert_eq!(t.baseline(Duration::from_secs(1)).expect("the reading at the new time").at, at(1000));
+}
+
 // Go: TestTrackerOffLinux.
 #[test]
 fn the_tracker_does_nothing_off_linux() {

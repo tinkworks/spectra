@@ -662,3 +662,13 @@ fn shutdown_does_not_wait_for_a_classifier_that_ignores_its_token() {
     assert!(tripped.load(Ordering::SeqCst), "the classifier's token was not cancelled on shutdown");
     assert!(took < crate::server::RUNTIME_SHUTDOWN_TIMEOUT + Duration::from_secs(2), "stop took {took:?}");
 }
+
+#[tokio::test]
+async fn a_list_from_before_the_clock_was_set_back_is_collected_again() {
+    let calls = Arc::new(AtomicU32::new(0));
+    let (s, clock) = plain(&calls);
+    s.list(None, false).await.expect("first");
+    clock.set(at(400));
+    s.list(None, false).await.expect("set back");
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
