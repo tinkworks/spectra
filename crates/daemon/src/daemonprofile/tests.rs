@@ -624,3 +624,28 @@ fn an_svg_that_cannot_be_written_fails_the_job_in_gos_words() {
     assert_eq!(rec["status"], STATUS_FAILED);
     assert_eq!(rec["error"], format!("flamegraph: write {out}: open {out}: no such file or directory"));
 }
+
+#[test]
+fn finished_jobs_keep_their_time_and_order_when_the_clock_is_set_back() {
+    let start = SystemClock.now();
+    let clock = Arc::new(FakeClock::new(start));
+    let mut opts = options(sample_only(fixed_sample()));
+    opts.clock = clock.clone();
+    opts.max_finished = 1;
+    opts.result_ttl = Duration::from_secs(60);
+    let rig = serve(opts);
+    let run = || {
+        let id = Rig::id_of(&rig.start(r#"{"kind":"sample","pid":1}"#));
+        assert_eq!(rig.done(&id)["status"], STATUS_COMPLETED);
+        id
+    };
+    let known = |id: &str| rig.call(METHOD_STATUS, Some(&format!("{{\"id\":\"{id}\"}}"))).is_ok();
+    let old = run();
+    clock.set(start - jiff::SignedDuration::from_hours(1));
+    assert!(known(&old), "a result from before the step is kept for its time");
+    clock.advance(Duration::from_secs(1));
+    let new = run();
+    assert!(known(&new) && !known(&old), "the newest one is kept");
+    clock.advance(Duration::from_secs(61));
+    assert!(!known(&new));
+}

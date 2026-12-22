@@ -3,18 +3,18 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use jiff::Timestamp;
-use spectra_base::clock::{Clock, SystemClock};
+use spectra_base::clock::{Clock, SystemClock, elapsed};
 use spectra_base::env::Env;
 use spectra_base::fs::Fs;
 use spectra_base::hostos::Kind;
 use spectra_base::proc::{self, CancelToken, Cmd, Runner};
 
 use super::model::Alert;
-use super::sustained::diff;
 
-const MINUTE: i64 = 60_000_000_000;
+const MINUTE: Duration = Duration::from_secs(60);
 
 /// Tells the user about an alert.
 pub trait Notifier: Send + Sync {
@@ -108,15 +108,18 @@ impl Notifier for RateLimitedNotifier {
     fn notify(&self, cancel: &CancelToken, a: &Alert) -> Result<(), String> {
         let Some(inner) = &self.inner else { return Ok(()) };
         let at = self.clock.now();
+        // One sent before the clock was set back does not count: better one too many than none
+        // until the clock has caught up.
+        let younger = |then: &Timestamp, limit: Duration| elapsed(at, *then).is_some_and(|e| e < limit);
         {
             let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(prev) = st.last.get(&a.key)
-                && diff(at, *prev) < 15 * MINUTE
+                && younger(prev, MINUTE * 15)
                 && a.severity != "critical"
             {
                 return Ok(());
             }
-            st.sent.retain(|v| diff(at, *v) < 60 * MINUTE);
+            st.sent.retain(|v| younger(v, MINUTE * 60));
             if st.sent.len() >= 6 {
                 return Ok(());
             }

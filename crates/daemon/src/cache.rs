@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use serde_json::value::RawValue;
-use spectra_base::clock::Clock;
+use spectra_base::clock::{Clock, elapsed};
 use spectra_base::gojson::{self, GoDuration, GoTime};
 use spectra_base::proc::CancelToken;
 use tokio::sync::watch;
@@ -69,10 +69,6 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn nanos(d: Duration) -> i128 {
-    i128::try_from(d.as_nanos()).unwrap_or(i128::MAX)
-}
-
 impl Cached {
     pub fn new(policy: Policy, collect: CollectFn, clock: Arc<dyn Clock>) -> Arc<Cached> {
         Arc::new(Cached { policy, collect, clock, state: Mutex::new(State::default()) })
@@ -97,15 +93,17 @@ impl Cached {
     pub async fn get(self: &Arc<Self>, gone: &Signal, refresh: bool) -> Result<Box<RawValue>, String> {
         let (flight, old) = {
             let mut st = lock(&self.state);
-            if !refresh && let Some(v) = &st.value {
-                let age = self.clock.now().as_nanosecond() - v.at.as_nanosecond();
-                if age < nanos(self.policy.ttl) + nanos(self.policy.stale) {
-                    let raw = v.raw.clone();
-                    if age >= nanos(self.policy.ttl) {
-                        self.start_locked(&mut st);
-                    }
-                    return Ok(raw);
+            // A value from before the clock was set back has no known age: it is collected again.
+            if !refresh
+                && let Some(v) = &st.value
+                && let Some(age) = elapsed(self.clock.now(), v.at)
+                && age < self.policy.ttl.saturating_add(self.policy.stale)
+            {
+                let raw = v.raw.clone();
+                if age >= self.policy.ttl {
+                    self.start_locked(&mut st);
                 }
+                return Ok(raw);
             }
             let flight = self.start_locked(&mut st);
             (flight, st.value.as_ref().map(|v| (v.raw.clone(), v.at)))

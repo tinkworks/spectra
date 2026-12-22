@@ -120,24 +120,38 @@ impl Db {
     }
 
     /// Go's `ListHostSamples`: samples at or after `since`, newest first; `limit` outside
-    /// 1..=2000 means 2000.
+    /// 1..=2000 means 2000. Samples dated after now, from before the clock was set back, come last.
     pub fn list_host_samples(&self, since: GoTime, limit: i64) -> Result<Vec<HostSampleRow>, Error> {
+        let wrap = |e: rusqlite::Error| Error::wrap("store: list host samples", super::sqlite_text(&e));
         let limit = if limit <= 0 || limit > 2000 { 2000 } else { limit };
+        let (since, now) = (unix_nano(since.instant), unix_nano(super::now_or_a_step_ahead(self.now())));
         let conn = self.conn();
-        let mut stmt = conn
-            .prepare("SELECT at_nano,sample_json FROM host_samples WHERE at_nano>=? ORDER BY at_nano DESC LIMIT ?")
-            .map_err(|e| Error::wrap("store: list host samples", super::sqlite_text(&e)))?;
-        let rows = stmt
-            .query_map(params![unix_nano(since.instant), limit], |r| {
-                // Go scans the column into []byte, which accepts text and blob alike.
-                let json = match r.get_ref(1)? {
-                    rusqlite::types::ValueRef::Blob(b) | rusqlite::types::ValueRef::Text(b) => b.to_vec(),
-                    _ => Vec::new(),
-                };
-                Ok(HostSampleRow { at: from_unix_nano(r.get(0)?), json })
-            })
-            .map_err(|e| Error::wrap("store: list host samples", super::sqlite_text(&e)))?;
-        rows.collect::<rusqlite::Result<_>>().map_err(|e| Error::wrap("store: scan host sample", super::sqlite_text(&e)))
+        let mut out = Vec::new();
+        for dated in ["at_nano<=?2", "at_nano>?2"] {
+            let left = limit - i64::try_from(out.len()).unwrap_or(limit);
+            if left <= 0 {
+                break;
+            }
+            let mut stmt = conn
+                .prepare(&format!(
+                    "SELECT at_nano,sample_json FROM host_samples WHERE at_nano>=?1 AND {dated} ORDER BY at_nano DESC LIMIT ?3"
+                ))
+                .map_err(wrap)?;
+            let rows = stmt
+                .query_map(params![since, now, left], |r| {
+                    // Go scans the column into []byte, which accepts text and blob alike.
+                    let json = match r.get_ref(1)? {
+                        rusqlite::types::ValueRef::Blob(b) | rusqlite::types::ValueRef::Text(b) => b.to_vec(),
+                        _ => Vec::new(),
+                    };
+                    Ok(HostSampleRow { at: from_unix_nano(r.get(0)?), json })
+                })
+                .map_err(wrap)?;
+            for r in rows {
+                out.push(r.map_err(|e| Error::wrap("store: scan host sample", super::sqlite_text(&e)))?);
+            }
+        }
+        Ok(out)
     }
 
     /// Each sample in `[from, until]`, oldest first, handed to `visit` one row at a time so a

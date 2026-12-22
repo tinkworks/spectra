@@ -168,9 +168,8 @@ impl RotatingClassifier {
     pub(super) fn current(&self) -> Arc<Classifier> {
         let mut held = self.held.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let now = self.ctx.clock.now();
-        let age = |at: jiff::Timestamp| u128::try_from(now.as_nanosecond() - at.as_nanosecond()).unwrap_or(0);
         if let Some((c, at)) = held.as_ref()
-            && age(*at) < self.max_age.as_nanos()
+            && spectra_base::clock::elapsed(now, *at).is_some_and(|age| age < self.max_age)
         {
             return Arc::clone(c);
         }
@@ -347,7 +346,10 @@ mod tests {
         clock.advance(Duration::from_secs(59));
         assert!(Arc::ptr_eq(&r.current(), &a), "rebuilt too early");
         clock.advance(Duration::from_secs(1));
-        assert!(!Arc::ptr_eq(&r.current(), &a), "not rebuilt after the max age");
+        let b = r.current();
+        assert!(!Arc::ptr_eq(&b, &a), "not rebuilt after the max age");
+        clock.set(jiff::Timestamp::from_second(500).expect("timestamp"));
+        assert!(!Arc::ptr_eq(&r.current(), &b), "kept until a clock that was set back has caught up");
     }
 
     /// The toolchain answer is the CLI's report, built from this context's seams only: a runner

@@ -8,6 +8,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use spectra_base::clock::elapsed;
 use spectra_base::gojson::{self, GoTime};
 
 /// How far two start times of one pid may differ and still name the same process: `ps lstart`
@@ -103,6 +104,8 @@ struct Inner {
     recs: BTreeMap<Key, Record>,
     by_pid: BTreeMap<i64, Vec<Key>>,
     since: Option<GoTime>,
+    /// The latest probe.
+    last: Option<GoTime>,
     observed: bool,
 }
 
@@ -148,6 +151,14 @@ impl Store {
         if !g.observed {
             g.since = Some(at);
         }
+        if g.last.is_some_and(|last| elapsed(at.instant, last.instant).is_none()) {
+            // The clock was set back. A process that exited before that did so by now; left ahead,
+            // its record would outlast every newer one.
+            for r in g.recs.values_mut().filter(|r| r.exited_at.instant > at.instant) {
+                r.exited_at = at;
+            }
+        }
+        g.last = Some(at);
         let mut present: HashSet<Key> = HashSet::with_capacity(procs.len());
         for p in by_pid.values() {
             if self.opts.uid >= 0 && p.uid != self.opts.uid {

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
-use spectra_base::clock::{Clock, SystemClock};
+use spectra_base::clock::{Clock, SystemClock, elapsed};
 use spectra_base::env::Env;
 use spectra_base::gojson::GoTime;
 use spectra_host::spawnorigin::{Query, Response};
@@ -238,7 +238,7 @@ impl WatchClient {
                 Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {}
             }
             let now = clock.now();
-            if crate::hostwatch::elapsed_nanos(now, last_probe) >= 1_000_000_000 {
+            if elapsed(now, last_probe).is_none_or(|e| e >= Duration::from_secs(1)) {
                 last_probe = now;
                 let probe = self.c.status(Duration::from_secs(1));
                 if stop.is_stopped() {

@@ -12,7 +12,6 @@ use spectra_store::store::{self, Db};
 
 use crate::gatekeeper_refresh::{self, Refresher};
 use crate::hostwatch::{self, DesktopNotifier, NoopNotifier, Notifier, RateLimitedNotifier, Service, ServiceOptions};
-use crate::metrics;
 use crate::server::{Server, ServiceEnv, Services};
 use crate::stop::{RealTimer, Stop};
 use crate::{daemoncrash, daemonfocus, daemonhost, daemoninventory, daemonjvm, daemonprocess, daemonprocinfo, daemonprofile};
@@ -44,7 +43,7 @@ impl Services for HostServices {
             env.logger.warn("watch config invalid; using defaults", &[("error", Value::from(e))]);
         }
         let snapshots: Arc<dyn daemoninventory::SnapshotLister> = db.clone();
-        let metrics = Arc::new(metrics::Collector::new());
+        let metrics = Arc::new(hostwatch::ProcessHistory::new());
         let notifier: Arc<dyn Notifier> = if env.no_notify {
             Arc::new(NoopNotifier)
         } else {

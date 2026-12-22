@@ -97,3 +97,13 @@ fn ensure_running_times_out_when_the_child_never_listens() {
     let err = ensure_running(&p, &opts, &spectra_base::clock::SystemClock, &spectra_base::clock::SystemSleeper).err().expect("timeout");
     assert_eq!(err, format!("daemon spawn: timed out waiting for {}", p.socket));
 }
+
+#[test]
+fn a_clock_that_does_not_move_on_does_not_prolong_the_wait_for_a_daemon() {
+    let dir = ShortDir::new();
+    let clock = spectra_base::clock::FakeClock::new(jiff::Timestamp::UNIX_EPOCH);
+    let sleeper = spectra_base::clock::FakeSleeper::new();
+    let got = ensure_running_with(&Paths::in_dir(&dir.str()), Duration::from_secs(1), &mut || Ok(()), &clock, &sleeper);
+    assert!(got.is_err_and(|e| e.contains("timed out")));
+    assert_eq!(sleeper.slept().iter().sum::<Duration>(), Duration::from_secs(1));
+}

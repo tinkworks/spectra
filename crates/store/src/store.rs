@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use rusqlite::Connection;
-use spectra_base::clock::{Clock, SystemClock};
+use spectra_base::clock::{Clock, SMALL_STEP, SystemClock};
 use spectra_base::env::Env;
 use spectra_base::idgen::{IdGen, OsRandom, UuidGen};
 
@@ -218,4 +218,10 @@ pub(crate) fn unix_seconds(t: jiff::Timestamp) -> i64 {
 /// Go's `now.Add(-days * 24h).UnixNano()`.
 pub(crate) fn days_before_nano(now: jiff::Timestamp, days: i64) -> i64 {
     unix_nano(now) - days.saturating_mul(24 * 3600 * 1_000_000_000)
+}
+
+/// The latest time a stored row can have and still be one of the newest: a row dated further ahead
+/// is from before the clock was set back.
+pub(crate) fn now_or_a_step_ahead(now: jiff::Timestamp) -> jiff::Timestamp {
+    now.checked_add(jiff::SignedDuration::try_from(SMALL_STEP).unwrap_or_default()).unwrap_or(now)
 }

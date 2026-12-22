@@ -380,3 +380,15 @@ async fn without_stale_marking_a_failure_is_the_calls_error_and_an_overrun_is_wa
     clock.advance(Duration::from_secs(60));
     assert_eq!(c.get(&never(), false).await.expect_err("fails"), "vm_stat: exit 1");
 }
+
+#[tokio::test]
+async fn a_value_from_before_the_clock_was_set_back_is_collected_again() {
+    let calls = Arc::new(AtomicU32::new(0));
+    let (c, clock) = cache(policy(5 * SECOND, 120 * SECOND), counting(&calls));
+    c.get(&never(), false).await.expect("first");
+    clock.set(start() - jiff::SignedDuration::from_secs(2));
+    assert_eq!(c.get(&never(), false).await.expect("a small step").get(), "1");
+    clock.set(start() - jiff::SignedDuration::from_secs(600));
+    assert_eq!(c.get(&never(), false).await.expect("set back").get(), "2");
+    assert_eq!(c.get(&never(), false).await.expect("cached at the new time").get(), "2");
+}

@@ -205,6 +205,19 @@ fn idle_timeout() {
     run.wait(Duration::from_secs(10)).expect("idle stop");
 }
 
+#[test]
+fn a_clock_set_back_restarts_the_idle_time() {
+    let dir = ShortDir::new();
+    let clock = Arc::new(spectra_base::clock::FakeClock::new(jiff::Timestamp::from_second(100_000).expect("timestamp")));
+    let s = Server::new(Options { idle_timeout: Duration::from_secs(60), clock: clock.clone(), ..opts(&dir) });
+    clock.set(jiff::Timestamp::from_second(1000).expect("timestamp"));
+    assert!(!s.idle());
+    clock.advance(Duration::from_secs(59));
+    assert!(!s.idle());
+    clock.advance(Duration::from_secs(1));
+    assert!(s.idle(), "not idle until the clock has caught up");
+}
+
 /// Fails its first two accepts with EMFILE (Go's `flakyListener`).
 struct Flaky {
     inner: tokio::net::UnixListener,

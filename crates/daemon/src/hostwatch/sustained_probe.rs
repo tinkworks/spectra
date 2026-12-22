@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::Timestamp;
+use spectra_base::clock::elapsed;
 use spectra_base::fs::Fs;
 use spectra_base::gojson::GoDuration;
 use spectra_base::hostos::Kind;
@@ -28,10 +29,10 @@ use super::sustained::{
 
 const CHAIN_DEPTH: usize = 8;
 const SAMPLE_TIMEOUT: Duration = Duration::from_secs(3);
-const PERSIST_REFRESH: i64 = 5 * 60_000_000_000;
+const PERSIST_REFRESH: Duration = Duration::from_secs(5 * 60);
 /// How long a failed sample is remembered before another attempt, so a privilege failure is not
 /// retried every tick.
-const SAMPLE_RETRY: i64 = 30 * 60_000_000_000;
+const SAMPLE_RETRY: Duration = Duration::from_secs(30 * 60);
 /// How many consecutive failed `ps` probes make the firing alerts carry a "probe unavailable" note.
 const PROBE_FAIL_LIMIT: i64 = 5;
 
@@ -126,7 +127,7 @@ impl SustainedState {
     /// The cached one-shot summary for a finding. A missing or stale-failed entry is refreshed
     /// only while budget remains (one attempt per tick, so slow `sample` calls never stack up).
     fn sample_for(&mut self, cancel: &CancelToken, key: &str, pid: i64, at: Timestamp, budget: &mut i32) -> String {
-        let retry = self.summaries.get(key).is_some_and(|c| c.failed && diff(at, c.at) >= SAMPLE_RETRY);
+        let retry = self.summaries.get(key).is_some_and(|c| c.failed && elapsed(at, c.at).is_none_or(|e| e >= SAMPLE_RETRY));
         if (!self.summaries.contains_key(key) || retry) && *budget > 0 {
             *budget -= 1;
             let (text, ok) = collect_sample_summary(self.runner.as_ref(), self.os, cancel, pid);
@@ -485,7 +486,7 @@ impl Service {
         // The detail carries the running duration, so refresh the stored row periodically rather
         // than on every tick.
         for a in active {
-            if st.persisted.get(&a.key).is_some_and(|last| diff(at, *last) < PERSIST_REFRESH) {
+            if st.persisted.get(&a.key).and_then(|last| elapsed(at, *last)).is_some_and(|e| e < PERSIST_REFRESH) {
                 continue;
             }
             if write(a) {

@@ -114,6 +114,12 @@ then aggregates to 1-minute rows when flushing; each flush writes only the
 minutes not written before plus the newest one. Per-second resolution is reachable for "what just happened"
 queries but doesn't bloat persistent storage.
 
+When the clock is set back by more than five seconds, the samples taken since go into a buffer of
+their own, so the rows go on from the new time and the ones already written stay. There is one row
+for each process and minute: when the clock goes through a minute again, the row then holds the
+samples of both times. The MCP tool `metrics` lists rows up to now first, newest first, then rows
+dated later; `spectra anomalies` leaves those out.
+
 ## What we are deliberately NOT carrying over from krit
 
 - **Bloom filters.** Krit uses them for "does identifier X appear in

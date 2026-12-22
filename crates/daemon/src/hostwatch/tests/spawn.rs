@@ -640,3 +640,36 @@ fn load_and_disk_alerts_are_reported_but_do_not_hold() {
     let holds: Vec<(String, bool)> = svc.critical_alerts().into_iter().map(|a| (a.key, a.holds)).collect();
     assert_eq!(holds, [("disk.free".to_string(), false), ("load.high".to_string(), false), ("mem.available".to_string(), true)]);
 }
+
+#[test]
+fn a_clock_set_back_makes_no_wait_longer_than_the_interval() {
+    let every = Duration::from_secs(5);
+    let left = |now: i64, last: i64| super::super::spawn_service::wait_left(at(now).instant, at(last).instant, every);
+    assert_eq!(left(103, 100), Duration::from_secs(2));
+    assert_eq!(left(105, 100), Duration::ZERO);
+    assert_eq!(left(500, 100), Duration::ZERO);
+    assert_eq!(left(98, 100), every);
+    assert_eq!(left(100, 9000), every);
+}
+
+#[test]
+fn a_changed_detail_is_persisted_after_the_clock_is_set_back() {
+    let (db, _dir) = test_db();
+    let clk = clock(7200);
+    let b = FakeSpawnBackend::new(10, 1000);
+    let st = TestStore::new(db);
+    let svc = Service::new(spawn_opts(st.clone(), b.clone(), clk.clone()));
+    let probe = |pid: i64| {
+        b.set_argv(pid, &format!("argv {pid}"));
+        b.set(parent_rows(pid, 7));
+        svc.tick_spawn(&CancelToken::new()).expect("probe");
+        clk.advance(Duration::from_secs(5));
+    };
+    probe(10);
+    probe(11);
+    assert!(wait_for(Duration::from_secs(5), || st.alerts.load(Ordering::SeqCst) == 1));
+    clk.set(at(3600).instant);
+    probe(12);
+    assert!(wait_for(Duration::from_secs(5), || st.alerts.load(Ordering::SeqCst) == 2), "held back until the clock has caught up");
+    svc.stop_spawn_persister();
+}

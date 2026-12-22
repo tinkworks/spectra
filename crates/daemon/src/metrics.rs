@@ -103,8 +103,9 @@ impl RingBuffer {
         aggregate(self.samples.iter())
     }
 
-    /// The aggregates of the minutes at or after `since` (all when `None`). A backward wall-clock
-    /// jump skips minutes until the clock catches up (accepted, as in Go).
+    /// The aggregates of the minutes at or after `since` (all when `None`). Minutes before
+    /// `since` are skipped, also when the clock was set back past it: `hostwatch` then starts another
+    /// collector.
     fn aggregate_since(&self, since: Option<Timestamp>) -> Vec<Aggregate> {
         let mut first = 0;
         if let Some(since) = since {

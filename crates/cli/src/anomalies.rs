@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 
+use spectra_base::clock::elapsed;
 use spectra_base::gojson::Encoder;
 use spectra_host::process::{self, CollectOptions};
 use spectra_store::anomaly::{self, Finding, Point, Series};
@@ -61,7 +62,13 @@ pub type NameResolver<'a> = dyn Fn() -> BTreeMap<i64, String> + 'a;
 pub fn load_metrics(ctx: &Ctx) -> Result<Vec<ProcessMetricRow>, String> {
     let path = spectra_store::store::default_path(ctx.env.as_ref()).map_err(|e| format!("resolve store path: {e}"))?;
     let db = Db::open(&ctx.local.path(&path)).map_err(|e| format!("open store {}: {e}", path.display()))?;
-    db.get_all_process_metrics(METRIC_ROWS).map_err(|e| format!("query process metrics: {e}"))
+    let mut rows = db.get_all_process_metrics(METRIC_ROWS).map_err(|e| format!("query process metrics: {e}"))?;
+    // The latest reading is judged: one from before the clock was set back, dated after now, is not it.
+    let now = ctx.clock.now();
+    if rows.iter().any(|r| elapsed(now, r.minute_at.instant).is_some()) {
+        rows.retain(|r| elapsed(now, r.minute_at.instant).is_some());
+    }
+    Ok(rows)
 }
 
 /// Go's `defaultNameResolver`.

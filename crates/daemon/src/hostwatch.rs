@@ -11,6 +11,7 @@ mod jvmsampler;
 mod jvmsource;
 mod model;
 mod notify;
+mod passes;
 mod platform;
 mod proctable;
 mod rpc;
@@ -35,6 +36,7 @@ pub use model::{
     Alert, AlertMark, Condition, Event, KindStat, LabeledAlert, LimitUsage, ProcStat, Sample, SpawnCommand, SpawnParent, SpawnState, usage,
 };
 pub use notify::{DesktopNotifier, NoopNotifier, Notifier, RateLimitedNotifier, apple_escape};
+pub use passes::ProcessHistory;
 pub use platform::{FixedSys, HostSys, RealSys, SysProc};
 pub use rpc::{METHOD_PROCESS_ORIGINS, register_methods};
 pub use sample::{Collector, Overrides, Sampler, SpawnSource};

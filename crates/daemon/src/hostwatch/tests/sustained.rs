@@ -504,3 +504,14 @@ fn the_allowlist_matches_like_path_match() {
     assert!(path_match("[a-", "a").is_err() && path_match("a[", "b").is_err(), "a malformed pattern is reported even after a mismatch");
     assert!(allowed(&["BACKUPD*".to_string()], "/usr/libexec/backupd") && !allowed(&[], "x") && !allowed(&["[".to_string()], "x"));
 }
+
+#[test]
+fn a_clock_set_back_leaves_no_time_ahead_of_it() {
+    let started = at(-300.0);
+    let mut tr = SustainedTracker::new(default_cfg());
+    for s in ramp(0.0, 20.0, 0.25, 90.0) {
+        tr.observe(at(s.min), &[obs(10, "d", s.cpu, started)]);
+    }
+    let fired = tr.observe(at(-60.0), &[obs(10, "d", 90.0, started)]);
+    assert!(fired.iter().all(|f| f.since <= at(-60.0)), "{fired:?}");
+}

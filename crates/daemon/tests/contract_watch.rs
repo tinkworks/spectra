@@ -25,10 +25,9 @@ use spectra_base::proc::{CancelToken, Cmd, Output, RunError, Runner};
 use spectra_contract::Case;
 use spectra_daemon::Paths;
 use spectra_daemon::hostwatch::{
-    Collector, FixedSys, Host, LimitUsage, Overrides, SampleStore, Service, ServiceOptions, SpawnBackend, SpawnProcess, load_config,
-    register_methods,
+    Collector, FixedSys, Host, LimitUsage, Overrides, ProcessHistory, SampleStore, Service, ServiceOptions, SpawnBackend, SpawnProcess,
+    load_config, register_methods,
 };
-use spectra_daemon::metrics;
 use spectra_daemon::server::{Options, Server};
 use spectra_store::store::Db;
 
@@ -393,7 +392,7 @@ fn replay(case: &Case) {
     } else {
         load_config(&YamlFs(input.config_yaml.clone()), "watch.yml")
     };
-    let metrics = Arc::new(metrics::Collector::new());
+    let metrics = Arc::new(ProcessHistory::new());
     let runner: Arc<dyn Runner> = Arc::new(ScriptRunner(Arc::clone(&script)));
     let btime = clock.now().as_second() - 10_000_000; // older than any recorded etime
     let fs: Arc<dyn Fs> = Arc::new(ScriptFs { script: Arc::clone(&script), clock: clock.clone(), btime });
