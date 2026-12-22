@@ -73,10 +73,6 @@ pub struct SpawnConfig {
     pub uid_critical_pct: f64,
     pub total_warn_pct: f64,
     pub total_critical_pct: f64,
-    /// When a process storm alerts, see `spectra_host::procstorm::Thresholds`.
-    pub storm_processes: i64,
-    pub storm_rate_per_cpu: f64,
-    pub storm_system_pct: f64,
     /// Whether the probe reads per-process details (argv and cwd of new parents, argv of top
     /// parents). Not in Go.
     pub details: bool,
@@ -170,7 +166,6 @@ impl Default for SustainedConfig {
 
 impl Default for Config {
     fn default() -> Self {
-        let storm = spectra_host::procstorm::Thresholds::default();
         Config {
             load: LoadConfig { warn_multiple: 1.5, critical_multiple: 3.0, sustain: 2, trend_minutes: 5, trend_slope_multiple: 0.5 },
             memory: MemoryConfig { warn_sustain: 2, swap_growth_mb: 1024.0 },
@@ -186,9 +181,6 @@ impl Default for Config {
                 uid_critical_pct: 70.0,
                 total_warn_pct: 50.0,
                 total_critical_pct: 80.0,
-                storm_processes: storm.processes,
-                storm_rate_per_cpu: storm.rate_per_cpu,
-                storm_system_pct: storm.system_pct,
                 details: true,
             },
             sustained: SustainedConfig::default(),
@@ -262,15 +254,12 @@ fn validate(mut c: Config) -> (Config, Option<String>) {
     positive_f("spawn.uid_critical_pct", &mut c.spawn.uid_critical_pct, d.spawn.uid_critical_pct);
     positive_f("spawn.total_warn_pct", &mut c.spawn.total_warn_pct, d.spawn.total_warn_pct);
     positive_f("spawn.total_critical_pct", &mut c.spawn.total_critical_pct, d.spawn.total_critical_pct);
-    positive_f("spawn.storm_rate_per_cpu", &mut c.spawn.storm_rate_per_cpu, d.spawn.storm_rate_per_cpu);
-    positive_f("spawn.storm_system_pct", &mut c.spawn.storm_system_pct, d.spawn.storm_system_pct);
     let mut positive_i = |name: &str, v: &mut i64, fallback: i64| {
         if *v <= 0 {
             problems.push(format!("{name} must be positive"));
             *v = fallback;
         }
     };
-    positive_i("spawn.storm_processes", &mut c.spawn.storm_processes, d.spawn.storm_processes);
     positive_i("load.sustain", &mut c.load.sustain, d.load.sustain);
     positive_i("load.trend_minutes", &mut c.load.trend_minutes, d.load.trend_minutes);
     positive_i("memory.warn_sustain", &mut c.memory.warn_sustain, d.memory.warn_sustain);
@@ -535,9 +524,6 @@ impl Decoder {
                 "uid_critical_pct" => d.float(v, &mut c.uid_critical_pct),
                 "total_warn_pct" => d.float(v, &mut c.total_warn_pct),
                 "total_critical_pct" => d.float(v, &mut c.total_critical_pct),
-                "storm_processes" => d.int(v, &mut c.storm_processes),
-                "storm_rate_per_cpu" => d.float(v, &mut c.storm_rate_per_cpu),
-                "storm_system_pct" => d.float(v, &mut c.storm_system_pct),
                 "details" => d.boolean(v, &mut c.details),
                 _ => return false,
             }

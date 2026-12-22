@@ -5,6 +5,10 @@
 use std::path::Path;
 use std::time::Duration;
 
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+use spectra_base::gojson::GoTime;
+
 use super::analyze::proc_cpu;
 use super::sample::HostCpuSample;
 use super::source::LoadSource;
@@ -12,6 +16,34 @@ use super::{Host, ReportDeps, Root, analyze};
 use crate::process::Info;
 use crate::procstorm::{self, Details, Newest, Proc, Reading, Storm, Thresholds};
 use spectra_base::hostos::Kind;
+
+/// A critical alert of the daemon's host watch that is firing.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FiringAlert {
+    pub key: String,
+    pub title: String,
+    pub detail: String,
+    pub fired_at: GoTime,
+    /// Whether it turns an admit into a hold: all do except `load.high` and `disk.free`, which the
+    /// caller's own thresholds judge.
+    pub holds: bool,
+    /// The job behind it, if the watch found one; the report has it as `process_storm`.
+    #[serde(skip)]
+    pub storm: Option<Storm>,
+}
+
+/// This call's storm with the start the watch saw, or else the one behind a firing alert: a storm
+/// pauses, and one call can fall into the pause.
+pub(super) fn with_alerts(found: Option<Storm>, alerts: &[FiringAlert], now: Timestamp) -> Option<Storm> {
+    let watched = alerts.iter().find_map(|a| a.storm.as_ref());
+    let (Some(mut storm), Some(watched)) = (found.clone(), watched) else { return found.or_else(|| watched.cloned()) };
+    if storm.same_job(watched) && !watched.since.is_zero() && watched.since.instant < storm.since.instant {
+        storm.since = watched.since;
+        storm.write_detail(now);
+    }
+    Some(storm)
+}
 
 /// Reads the details of the one process a storm names.
 struct HostDetails<'a> {

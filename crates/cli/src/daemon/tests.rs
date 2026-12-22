@@ -564,6 +564,7 @@ fn a_warm_daemon_answers_load_without_sampling_again() {
             clock: Arc::clone(&host.clock),
             timeout: Duration::ZERO,
             answer_within: Duration::ZERO,
+            alerts: None,
         };
         Arc::new(spectra_daemon::daemonhost::Service::new(opts)).register(server);
     });

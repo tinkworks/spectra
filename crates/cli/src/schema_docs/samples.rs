@@ -170,8 +170,9 @@ filled! {
         verdict, reason, exit_code, load1, load_limit, cpus, available_gb, min_free_gb, backoff_free_gb, min_free_disk_gb,
         backoff_free_disk_gb, disk_path, disk_free_bytes, cause, top_cpu, top_rss, families, dirs, unknown, devices,
         spotlight, notes, cpu_window_ms, cpu_basis, host_cpu_pct, host_cpu_window_ms, elapsed_ms, process_count, attribution_age_ms, cgroup,
-        effective_cpus, effective_available_bytes, cgroup_cpu, process_storm,
+        effective_cpus, effective_available_bytes, cgroup_cpu, process_storm, critical_alerts,
     }
+    hostload::FiringAlert { key, title, detail, fired_at, holds, storm }
     procstorm::Storm {
         severity, detail, signals, by, pgid, command, uid, processes, new_per_sec, system_pct, unexplained_system_pct, since,
         parent, cwd, user_processes, user_limit,

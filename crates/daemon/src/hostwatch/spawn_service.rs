@@ -152,12 +152,16 @@ impl Service {
                     self.fill_spawn_argv(&mut tracker, &mut state, b);
                 }
             }
-            let detail = spawn_detail(&state);
+            // A storm's own sentence names the job behind the numbers.
+            let detail = state.storm.as_ref().map_or_else(|| spawn_detail(&state), |s| s.detail.clone());
             for c in &mut conditions {
                 c.detail.clone_from(&detail);
             }
         }
-        conditions.extend(storm);
+        // Beside another alert of this probe a new one would only repeat it.
+        if conditions.is_empty() || lock(&self.core).engine.active.contains_key(super::engine::STORM_KEY) {
+            conditions.extend(storm);
+        }
         (state, conditions)
     }
 

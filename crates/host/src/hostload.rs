@@ -39,6 +39,7 @@ pub use report::{CwdsFn, InvalidOptions, Report, ReportDeps, ReportOptions, buil
 pub use sample::{Baseline, CpuBasis, Sampler};
 pub use source::{DiskAnswer, FixedLoad, HostLoad, LoadSource, RootSize, SizeAnswer};
 pub use spotlight::{RootSpotlight, SpotlightProbe, SpotlightStatus, SpotlightVolume};
+pub use storm::FiringAlert;
 pub use tracker::Tracker;
 pub use verdict::{Decision, Reading, Thresholds, Verdict, decide};
 

@@ -587,7 +587,7 @@ fn root_is_repeatable_and_no_daemon_is_accepted() {
 
 /// 1,100 shells of one test on Linux, none two seconds old: too short-lived for the CPU table.
 fn storm_fs() -> Arc<MemFs> {
-    let fs = linux_fs("30.00 1 1 1/1 1", MEM16);
+    let fs = linux_fs("1.00 1 1 1/1 1", MEM16);
     add_proc(&fs, &Proc { cmdline: "/r/wt1/flaky-test --token hunter2", ..proc(4242, "flaky-test", 1, 10, 90_000, Some("/r/wt1/sub")) });
     for i in 0..1_100 {
         add_proc(&fs, &proc(5000 + i, "sh", if i % 50 == 0 { 4242 } else { 1 }, 0, 99_980 + i / 10, Some("/r/wt1/sub")));
@@ -596,10 +596,11 @@ fn storm_fs() -> Arc<MemFs> {
 }
 
 #[test]
-fn a_process_storm_is_the_cause_and_changes_no_verdict() {
+fn a_process_storm_is_the_cause_and_holds() {
     let (code, out, _) = run_load(&storm_fs(), &["--json", "--root", "/r", "--sample", "0"]);
     let m = json(&out);
     assert_eq!((code, &m["verdict"]), (3, &"hold".into()));
+    assert!(m["reason"].as_str().is_some_and(|r| r.starts_with("process storm: 1100 living")), "{}", m["reason"]);
     let s = &m["process_storm"];
     assert_eq!((&s["by"], &s["command"], &s["processes"]), (&"command".into(), &"sh".into(), &1_100.into()), "{s}");
     assert_eq!((&s["parent"]["pid"], &s["cwd"]), (&4242.into(), &"/r/wt1/sub".into()), "{s}");
@@ -610,7 +611,7 @@ fn a_process_storm_is_the_cause_and_changes_no_verdict() {
 
     let (_, text, _) = run_load(&storm_fs(), &["--sample", "0"]);
     assert!(text.contains("cause    process-storm  1100 living processes named sh; "), "{text}");
-    assert_eq!(text.matches("living processes").count(), 1, "said once: {text}");
+    assert_eq!(text.matches("living processes").count(), 2, "in the reason and the cause: {text}");
 
     let (_, calm, _) = run_load(&linux_fs("1.00 1 1 1/1 1", MEM16), &["--json", "--sample", "0"]);
     assert!(json(&calm).get("process_storm").is_none(), "{calm}");
@@ -652,4 +653,32 @@ fn the_rate_is_measured_on_linux_when_it_alone_decides() {
         let rate = m["process_storm"]["new_per_sec"].as_f64();
         assert_eq!(rate, storm.then_some(4_000.0), "{err}{}", m["cause"]);
     }
+}
+
+#[test]
+fn a_firing_critical_alert_holds_and_names_the_job() {
+    let storm =
+        spectra_host::procstorm::Storm { detail: "7000 living processes named zsh".into(), cwd: "/r/wt1".into(), ..Default::default() };
+    let alert = |key: &str, holds, storm| hostload::FiringAlert {
+        key: key.into(),
+        title: "T".into(),
+        detail: "D".into(),
+        holds,
+        storm,
+        ..Default::default()
+    };
+    let (ctx, _) = ctx_on(linux_fs("1.00 1 1 1/1 1", MEM16));
+    let opts = Options { roots: vec!["/r".into()], sample: GoDuration(0), ..Options::default() };
+    let report = |alerts: &[hostload::FiringAlert]| collect_with(&ctx, &opts, &Extras { alerts, ..Extras::default() }).expect("a report");
+
+    let r = report(&[alert("disk.free", false, None), alert("procs.uid", true, Some(storm))]);
+    assert_eq!((r.verdict.as_str(), r.exit_code, r.reason.as_str()), ("hold", 3, "critical alert procs.uid: D"));
+    assert_eq!((r.cause.kind.as_str(), r.cause.worktree.as_str()), ("process-storm", "wt1"));
+    assert_eq!(r.cause.detail, "7000 living processes named zsh");
+    let mut text = Vec::new();
+    write_text(&mut text, &r);
+    assert!(String::from_utf8_lossy(&text).contains("\nalert    critical  procs.uid  T: D\n"));
+
+    let r = report(&[alert("disk.free", false, None)]);
+    assert_eq!((r.verdict.as_str(), r.critical_alerts.len()), ("admit", 1), "the caller's thresholds judge the disk");
 }

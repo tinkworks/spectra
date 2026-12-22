@@ -185,14 +185,9 @@ impl SpawnTracker {
             pid_cycle: b.pid_cycle(),
             user_limit: state.uid_limit,
         };
-        let t = Thresholds {
-            processes: cfg.spawn.storm_processes,
-            rate_per_cpu: cfg.spawn.storm_rate_per_cpu,
-            system_pct: cfg.spawn.storm_system_pct,
-        };
         let details = BackendDetails(b);
         let details = cfg.spawn.details.then_some(&details as &dyn Details);
-        let found = procstorm::assess(&reading, &t).map(|f| f.describe(details));
+        let found = procstorm::assess(&reading, &Thresholds::default()).map(|f| f.describe(details));
         state.storm = self.storm.update(found, state.at.instant);
     }
 

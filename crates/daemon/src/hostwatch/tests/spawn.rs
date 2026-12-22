@@ -531,10 +531,10 @@ fn a_process_storm_alerts_on_the_second_probe_and_clears_after_three() {
     let ended = |now| storm_rows(100, 3, now);
     probe(storm_rows(100, 600, at(0)));
     assert!(storm_alert(&svc).is_none(), "one probe is a burst");
-    probe(storm_rows(1_000, 700, at(5)));
+    probe(storm_rows(100, 600, at(0)));
     let a = storm_alert(&svc).expect("the alert");
     let s = a.spawn.as_ref().and_then(|s| s.storm.as_ref()).expect("the storm");
-    assert_eq!((a.severity.as_str(), s.pgid, s.processes), ("warn", 10, 701));
+    assert_eq!((a.severity.as_str(), s.pgid, s.processes), ("warn", 10, 601));
     assert_eq!(a.detail, s.detail);
     assert_eq!(s.since, at(-1_200));
     let top = &a.spawn.as_ref().expect("spawn").top_parents[0];
@@ -565,5 +565,26 @@ fn a_storm_of_groups_keeps_the_time_it_was_first_seen() {
     let storm = svc.current().0.spawn.and_then(|s| s.storm).expect("the storm");
     assert_eq!((storm.by.as_str(), storm.since), ("command", at(0)));
     assert!(storm.detail.contains("; for at least 15 s; "), "{}", storm.detail);
+    svc.stop_spawn_persister();
+}
+
+#[test]
+fn another_alert_of_the_probe_names_the_job_instead_of_a_second_alert() {
+    let clk = clock(0);
+    let (db, _dir) = test_db();
+    let b = FakeSpawnBackend::new(1_000, 100_000);
+    let svc = Service::new(spawn_opts(TestStore::new(db), b.clone(), clk.clone()));
+    for probe in 0..3 {
+        b.set(storm_rows(100 + probe * 1_000, 800, at(probe * 5)));
+        svc.tick_spawn(&CancelToken::new()).expect("probe");
+        clk.advance(Duration::from_secs(5));
+    }
+    let alerts = svc.critical_alerts();
+    assert_eq!(alerts.iter().map(|a| a.key.as_str()).collect::<Vec<_>>(), ["procs.uid", "spawn.rate"]);
+    for a in &alerts {
+        assert!(a.holds && a.detail.contains("oldest living parent flaky-test (pid 10"), "{a:?}");
+        assert_eq!(a.storm.as_ref().map(|s| s.pgid), Some(10));
+    }
+    assert!(svc.current().1.iter().all(|a| a.key != "process.storm"));
     svc.stop_spawn_persister();
 }

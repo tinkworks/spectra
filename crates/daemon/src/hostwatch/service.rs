@@ -15,6 +15,7 @@ use spectra_base::hostos::Kind;
 use spectra_base::idgen::IdGen;
 use spectra_base::logger::{self, Logger, Value};
 use spectra_base::proc::{CancelToken, OsRunner, Runner};
+use spectra_host::hostload::FiringAlert;
 use spectra_host::process::{HostProcesses, ProcessSource};
 use spectra_host::spawnorigin;
 use spectra_store::store::{AlertMarkRow, AlertRow, ProcessMetricRow};
@@ -110,6 +111,18 @@ impl Notification {
             Notification::Event(e) => Some(e),
             Notification::Sample(_) => None,
         }
+    }
+}
+
+fn firing(a: Alert) -> FiringAlert {
+    FiringAlert {
+        // `spectra load` judges these two by the caller's own thresholds.
+        holds: !matches!(a.key.as_str(), "load.high" | "disk.free"),
+        key: a.key,
+        title: a.title,
+        detail: a.detail,
+        fired_at: a.fired_at,
+        storm: a.spawn.and_then(|s| s.storm),
     }
 }
 
@@ -479,6 +492,12 @@ impl Service {
     }
 
     /// The latest sample and the active alerts (Go's `Current`).
+    /// The firing critical alerts, as `load.report` answers with them.
+    pub fn critical_alerts(&self) -> Vec<FiringAlert> {
+        let active = lock(&self.core).engine.active();
+        active.into_iter().filter(|a| a.severity == "critical").map(firing).collect()
+    }
+
     pub fn current(&self) -> (Sample, Vec<Alert>) {
         let core = lock(&self.core);
         (core.current.clone(), core.engine.active())

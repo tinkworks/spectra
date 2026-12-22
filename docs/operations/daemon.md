@@ -139,7 +139,11 @@ oldest living parent, the folder and the share of the user's process limit, and
 `spawn.storm` has the same as fields; `since` is the start of the oldest process
 or the first probe that saw it. It is `critical` at 50% of the per-user limit
 and `warn` below, and resolves after three clear probes. Command lines in this
-alert and of the top parents have secrets masked.
+alert and of the top parents have secrets masked. It covers what the other three miss: a job
+whose processes start and end between two probes, so the count of new PIDs stays low.
+While `spawn.rate`, `procs.uid` or `procs.total` fires, no separate alert starts; their
+detail is then the storm's sentence. A firing critical alert also reaches
+`spectra load`, which holds new work.
 
 A sustained-CPU detector catches long-lived busy daemons that the
 instantaneous probes miss, such as `diagnosticd`, `OSLogService`, or
@@ -219,8 +223,7 @@ Thresholds can be overridden in `<daemon directory>/watch.yml`. Sections are
 snake case names in the defaults, such as `load.warn_multiple` or
 `disk.critical_gb`. The `spawn` keys are `interval` (duration, minimum `1s`),
 `rate_warn`, `rate_critical`, `uid_warn_pct`, `uid_critical_pct`,
-`total_warn_pct`, `total_critical_pct`, `storm_processes` (default 500),
-`storm_rate_per_cpu` (150), `storm_system_pct` (40), and `details` (default `true`; `false`
+`total_warn_pct`, `total_critical_pct`, and `details` (default `true`; `false`
 skips the per-process argv and cwd reads). The `sustained` keys are `cpu_pct`
 (default 50), `window` (duration, default `15m`, at least 16 watch intervals), `min_fraction`
 (above 0.5 up to 1, default 0.9), and `allowlist`, a list of case-insensitive

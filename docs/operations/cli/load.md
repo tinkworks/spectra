@@ -95,7 +95,7 @@ leading lane is therefore still reported as `roots`.
 
 `process_storm` is present when one job starts processes without end or holds very many
 of them: each can live too short to show in `top_cpu`, so the host only looks busy. It is then
-also the cause, unless the disk is, and it never changes the verdict. Two things count as a
+also the cause, unless the disk is, and an `admit` becomes a `hold`. Two things count as a
 storm (`signals` lists the thresholds crossed):
 
 - many processes: one process group has 500 or more alive (20 per CPU if that is more), or one
@@ -120,6 +120,13 @@ that rate looks like a storm, the call measures it for another 250 ms. On Linux 
 counts threads too. The parent's `command_line` has secrets masked: values of telling flags,
 variables and headers, credentials and queries of URLs, anything like a token, and any argument with
 white space, such as a script. Spectra only reports a storm; it ends nothing.
+
+`critical_alerts` lists the daemon's firing critical alerts (`key`, `title`, `detail`,
+`fired_at`), when the daemon answers and has any. One with `holds` turns an `admit` into a `hold`:
+all do except `load.high` and `disk.free`, which this call's own limits judge. When the
+daemon found the job behind an alert, it is in `process_storm`, with the time the daemon first saw
+it. A script that makes its own verdict should start nothing while `process_storm` is present or an
+alert holds. `--no-daemon` has no alerts, but looks for a storm itself.
 
 `devices` counts booted iOS simulators (one per CoreSimulator device UDID) and
 running Android emulator instances (one per `qemu-system-*` process that has

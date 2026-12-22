@@ -124,7 +124,8 @@ attributed to it.
 holds very many; `cause.kind` is then `process-storm` unless the disk is the
 cause. What counts and what each field means is in
 [spectra load](../operations/cli/load.md). An alert has the same object in
-`spawn.storm`.
+`spawn.storm`. `critical_alerts` is present only when the daemon answered and
+has critical alerts firing. Either can make the verdict `hold`.
 
 <!-- fields: spectra.load v1 -->
 ```text
@@ -159,6 +160,13 @@ cgroup_cpu.verdict string
 cpu_basis string
 cpu_window_ms number
 cpus number
+critical_alerts array
+critical_alerts[] object
+critical_alerts[].detail string
+critical_alerts[].fired_at string
+critical_alerts[].holds bool
+critical_alerts[].key string
+critical_alerts[].title string
 devices object
 devices.boot_window_seconds number
 devices.booted number
