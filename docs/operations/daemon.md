@@ -294,8 +294,10 @@ new time: it writes what it had not written, then the minutes of the new time. A
 minute that the clock goes through again keeps one row, with the samples of both
 times. Cached answers are collected again, and flushes, pruning, probes and
 notifications do not wait for the clock to catch up. `watch.samples` with `since`
-leaves out samples dated after the newest one; without it they come last. A
-smaller step, as a time server makes, starts nothing over.
+leaves out samples dated after the newest one. Without `since`, samples the daemon
+holds come in the order they were taken, the latest first; when it reads the
+database instead, samples dated after now come last. A smaller step, as a time
+server makes, starts nothing over.
 
 The watch stores JSON samples for seven days and resolved alerts for 30 days
 in the Spectra SQLite database; a marked alert (useful or noise, below) is pruned like any

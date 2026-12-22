@@ -315,14 +315,18 @@ fn a_missing_jps_is_an_error_that_is_not_cached() {
 
 // Go: TestListHungCollectorTimesOutAndClearsInflight.
 #[test]
-fn a_hung_list_collection_times_out_and_is_cancelled() {
+fn a_hung_list_collection_times_out_and_is_cancelled_and_the_next_call_collects_again() {
+    let calls = Arc::new(AtomicU32::new(0));
+    let n = Arc::clone(&calls);
     let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let seen = Arc::clone(&cancelled);
     // Only this collection gets a short limit: it ends no earlier than the limit cancels it, so a
     // slow machine cannot change its answer.
     let (_running, c, _, _) = serve(
         list_only(Arc::new(move |t| {
-            seen.store(wait_until(T, || t.is_cancelled()), Ordering::SeqCst);
+            if n.fetch_add(1, Ordering::SeqCst) == 0 {
+                seen.store(wait_until(T, || t.is_cancelled()), Ordering::SeqCst);
+            }
             Ok(raw("[{\"pid\":1}]")) // partial on the deadline
         })),
         |o| o.list_timeout = Duration::from_millis(30),
@@ -332,6 +336,9 @@ fn a_hung_list_collection_times_out_and_is_cancelled() {
         "jvm list: collection timed out after 30ms: context deadline exceeded"
     );
     assert!(wait_until(T, || cancelled.load(Ordering::SeqCst)), "the collector was not cancelled");
+    // Its answer may be late too on a slow machine; that it was asked at all is what counts.
+    let _ = call(&c, METHOD_LIST, None);
+    assert!(wait_until(T, || calls.load(Ordering::SeqCst) == 2), "the next call waited for the one that timed out");
 }
 
 // Go: the panic test. The default limit applies: printing a panic with a backtrace takes a while.

@@ -517,8 +517,9 @@ impl Service {
     }
 
     /// Samples from `since` until now, newest first, at most `limit` (Go's `Samples`). `None` is
-    /// Go's nil slice, which encodes as `null`. Without `since`, samples dated after now (from before
-    /// the clock was set back) come last; with it they are left out.
+    /// Go's nil slice, which encodes as `null`. With `since`, samples dated after now (from before
+    /// the clock was set back) are left out. Without it, the window's come in the order they were
+    /// taken, and those the store lists come last.
     pub fn samples(&self, since: Option<GoTime>, limit: i64) -> Result<Option<Vec<Sample>>, String> {
         let limit = if limit <= 0 || limit > MAX_ROWS { MAX_ROWS } else { limit };
         let n = usize::try_from(limit).unwrap_or(usize::MAX);

@@ -118,7 +118,7 @@ When the clock is set back by more than five seconds, the samples taken since go
 their own, so the rows go on from the new time and the ones already written stay. There is one row
 for each process and minute: when the clock goes through a minute again, the row then holds the
 samples of both times. The MCP tool `metrics` lists rows up to now first, newest first, then rows
-dated later; `spectra anomalies` leaves those out.
+dated later; `spectra anomalies` leaves those out unless there are no others.
 
 ## What we are deliberately NOT carrying over from krit
 

@@ -126,6 +126,23 @@ fn a_minute_the_clock_goes_through_twice_is_one_row_of_all_its_samples() {
 }
 
 #[test]
+fn a_row_of_two_passes_weighs_each_by_its_samples() {
+    let rig = Rig::new(3600);
+    let history = ProcessHistory::new();
+    let pass = |samples: &[(i64, f64)]| {
+        for (i, &(rss_kib, cpu_pct)) in samples.iter().enumerate() {
+            history.add(metrics::Sample { taken_at: at(3600 + i as i64 * 15), pid: PID, rss_kib, cpu_pct, vsize_kib: 0 });
+        }
+        history.flush(rig.store.as_ref(), at(3645).instant).expect("flush");
+    };
+    pass(&[(100, 10.0), (100, 20.0), (700, 90.0)]);
+    pass(&[(500, 20.0)]);
+    let rows = rig.store.db.get_process_metrics(PID, 0).expect("rows");
+    let got: Vec<_> = rows.iter().map(|r| (r.sample_count, r.avg_rss_kib, r.max_rss_kib, r.avg_cpu_pct, r.max_cpu_pct)).collect();
+    assert_eq!(got, [(4, 350, 700, 35.0, 90.0)]);
+}
+
+#[test]
 fn a_second_step_back_adds_to_the_same_rows() {
     let rig = Rig::new(3600);
     for _ in 0..3 {
