@@ -35,7 +35,7 @@ pub use family::{
     FAMILY_BROWSER, FAMILY_BUILD, FAMILY_EMULATOR, FAMILY_OTHER, FAMILY_SIMULATOR, FAMILY_XCODE, Family, Member, group_families,
 };
 pub use launch::{CwdReader, parse_lsof_name};
-pub use linux::{LINUX_CLK_TCK, lookup_passwd_uid, parse_btime, parse_linux_cpu_times};
+pub use linux::{LINUX_CLK_TCK, lookup_passwd_uid, parse_btime, parse_linux_cpu_times, read_exe_link as linux_exe};
 pub use lstart::parse_lstart;
 pub use sample::{
     CommandRunner, OsReportFiles, ReportFiles, RunFn, RunnerCommands, SampleError, SampleOptions, SampleResult, SampleStore, Sampler,

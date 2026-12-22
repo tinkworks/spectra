@@ -293,7 +293,9 @@ verdict string
 pid 1, working directory under a root), grouped by root and worktree.
 `daemon_by_design` processes are counted in `daemon_by_design_total` and left
 out of `total` and the exit code (0 none, 3 non-daemon orphans found).
-`limitations` states what the heuristic cannot tell apart.
+`limitations` states what the heuristic cannot tell apart. Each `command_line`
+leaves out arguments that can hold secrets (see
+[`spectra orphans`](../operations/cli/orphans.md)).
 
 <!-- fields: spectra.orphans v1 -->
 ```text

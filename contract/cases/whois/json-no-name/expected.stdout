@@ -5,7 +5,7 @@
     {
       "pid": 430,
       "name": "DemoUITests-Runner",
-      "command_line": "/Users/user/Library/Developer/Xcode/DerivedData/Demo/Build/Products/DemoUITests-Runner.app/Contents/MacOS/DemoUITests-Runner --placeholder",
+      "command_line": "/Users/user/Library/Developer/Xcode/DerivedData/Demo/Build/Products/DemoUITests-Runner.app/Contents/MacOS/DemoUITests-Runner (arguments not shown)",
       "weight": 800,
       "share": 1,
       "chain": [

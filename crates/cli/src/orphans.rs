@@ -14,6 +14,7 @@ use spectra_host::classify::{self, Classifier, Input, Role};
 use spectra_host::hostload::{Host, resolve};
 use spectra_host::orphans::origin::OriginSource;
 use spectra_host::orphans::{self, Ancestor, DEFAULT_MIN_AGE, Group, Process, ReportDeps};
+use spectra_host::outline::printable;
 use spectra_host::process::{self, CollectOptions, NoDetails};
 
 use crate::api::{Cli, Ctx};
@@ -33,6 +34,8 @@ separately and left out of the exit code and --pids.
 
 Flags:
 ";
+
+const FULL_USAGE: &str = "Show every argument, for a person at their own terminal. Not the default, because arguments can hold passwords and tokens, and output ends up in logs and agents' transcripts";
 
 const USAGE_TAIL: &str = "
 Exit codes:
@@ -77,7 +80,10 @@ pub fn collect(ctx: &Ctx, opts: &Options) -> Result<Report, String> {
         ..OriginSource::default()
     });
     let origins: &dyn spectra_host::orphans::OriginsSource = if daemon_disabled(ctx) { &disabled } else { ctx.origins.as_ref() };
+    let live = ctx.process_seams(os);
+    let shown = |p: &process::Info| spectra_host::outline::of_listed(&live, p);
     let deps = ReportDeps {
+        shown: &shown,
         os,
         procs: &procs,
         cwds: &cwds,
@@ -141,6 +147,7 @@ pub fn run_with(cli: &mut Cli<'_>, args: &[String], build: &dyn Fn(&Options) -> 
     let min_age = fs.duration("min-age", GoDuration::from_std(DEFAULT_MIN_AGE), "Ignore processes younger than this");
     let show_pids = fs.bool("pids", false, "Print a space-separated pid line for non-daemon candidates (review before use)");
     let no_daemon = fs.bool("no-daemon", false, "Do not ask the running daemon for recorded spawn origins");
+    let full = fs.bool("full-command-lines", false, FULL_USAGE);
     let roots = Rc::new(RefCell::new(Vec::new()));
     fs.var("root", "Directory holding worktrees (repeatable; default: the current directory)", Box::new(StringList(Rc::clone(&roots))));
     if fs.parse(args, cli.stderr).is_err() {
@@ -154,6 +161,7 @@ pub fn run_with(cli: &mut Cli<'_>, args: &[String], build: &dyn Fn(&Options) -> 
         roots: roots.borrow().clone(),
         min_age: std::time::Duration::from_nanos(u64::try_from(min_age.get().0).unwrap_or(0)),
         no_daemon: no_daemon.get() || cli.no_daemon,
+        full_command_lines: full.get(),
     };
     let rep = match build(&opts) {
         Ok(r) => r,
@@ -255,17 +263,6 @@ fn write_daemons(ew: &mut dyn Write, groups: &[Group], tz: &jiff::tz::TimeZone) 
     }
 }
 
-const COMMAND_MAX: usize = 120;
-
-/// Go's `truncateCommand`: at most 120 runes, the last an ellipsis when cut.
-fn truncate_command(s: &str) -> String {
-    if s.chars().count() <= COMMAND_MAX {
-        return s.to_string();
-    }
-    let head: String = s.chars().take(COMMAND_MAX - 1).collect();
-    format!("{head}\u{2026}")
-}
-
 fn age(secs: i64) -> String {
     goconv::format_duration(GoDuration(secs.wrapping_mul(1_000_000_000)))
 }
@@ -286,7 +283,7 @@ fn write_row(ew: &mut dyn Write, p: &Process, tz: &jiff::tz::TimeZone) {
         age(p.age_seconds),
         p.rss_kib as f64 / 1024.0,
         p.cpu_pct,
-        truncate_command(&p.command_line),
+        printable(&p.command_line),
         p.cwd,
         p.descendants,
         p.subtree_rss_kib as f64 / 1024.0,
@@ -306,7 +303,7 @@ fn write_row(ew: &mut dyn Write, p: &Process, tz: &jiff::tz::TimeZone) {
 /// Go's `describeAncestor`.
 fn describe(a: &Ancestor, tz: &jiff::tz::TimeZone) -> String {
     let cmd = if a.command_line.is_empty() { &a.command } else { &a.command_line };
-    let mut s = format!("{} (pid {}", truncate_command(cmd), a.pid);
+    let mut s = format!("{} (pid {}", printable(cmd), a.pid);
     if !a.role.is_empty() {
         s += &format!(", {}", a.role);
     }

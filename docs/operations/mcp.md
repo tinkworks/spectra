@@ -363,7 +363,9 @@ is the summary line's object, and `notes` holds the notices the CLI writes to
 stderr, such as the scoped pid exiting mid-trace.
 
 `orphans` asks an already-running daemon for recorded spawn origins, as the
-CLI does; pass `no_daemon` to skip that. Unlike the CLI, `orphans` and `idle`
+CLI does; pass `no_daemon` to skip that. `orphans` and `idle` leave the arguments
+of command lines out, as they can hold secrets; the CLI's
+`--full-command-lines` has no counterpart here. Unlike the CLI, `orphans` and `idle`
 have no current-directory default for `roots`.
 
 `load` is bounded at one minute, `orphans` and `lineage` at 30 seconds,

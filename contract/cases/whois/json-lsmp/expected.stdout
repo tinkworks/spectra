@@ -6,7 +6,7 @@
     {
       "pid": 430,
       "name": "DemoUITests-Runner",
-      "command_line": "/Users/user/Library/Developer/Xcode/DerivedData/Demo/Build/Products/DemoUITests-Runner.app/Contents/MacOS/DemoUITests-Runner --placeholder",
+      "command_line": "/Users/user/Library/Developer/Xcode/DerivedData/Demo/Build/Products/DemoUITests-Runner.app/Contents/MacOS/DemoUITests-Runner (arguments not shown)",
       "weight": 2,
       "share": 0.5,
       "chain": [
@@ -27,7 +27,7 @@
     {
       "pid": 440,
       "name": "democli",
-      "command_line": "/usr/local/bin/democli status",
+      "command_line": "/usr/local/bin/democli (arguments not shown)",
       "weight": 1,
       "share": 0.25,
       "chain": [

@@ -1,7 +1,7 @@
 {
   "pid": 20,
   "comm": "leaky",
-  "cmdline": "/opt/service/bin/leaky-server --config=/etc/leaky/config.yaml --listen=0.0.0.0:8080 --workers=16 --log-level=debug --trace",
+  "cmdline": "/opt/service/bin/leaky-server (5 more arguments)",
   "state": "S",
   "interval_sec": 2,
   "cpu_pct": 0,

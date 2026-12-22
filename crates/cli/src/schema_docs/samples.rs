@@ -207,7 +207,7 @@ filled! {
         subtree_rss_kib, daemon_by_design, origin,
     }
     orphans::Origin { known, reason, recording_since, first_seen, parent, session, agent }
-    orphans::Ancestor { pid, start_time, command, command_line, cwd, role, alive, exited_at, depth }
+    orphans::Ancestor { pid, start_time, command, command_line, cwd, role, alive, exited_at, depth, outline }
 }
 
 // spectra.owner, spectra.owner.under

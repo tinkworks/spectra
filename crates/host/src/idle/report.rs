@@ -99,6 +99,8 @@ pub type StatFn<'a> = &'a dyn Fn(&str) -> io::Result<FileInfo>;
 
 /// The seams [`build_report`] uses so tests need no real host.
 pub struct ReportDeps<'a> {
+    /// The name and the outline of a holder's command line, see [`crate::outline`].
+    pub shown: &'a dyn Fn(&Info) -> (String, String),
     pub sample: &'a dyn Fn(Duration) -> Result<Sample, String>,
     /// Working directories and whether some could not be read.
     pub cwds: &'a dyn Fn(&[Info]) -> CwdResult,
@@ -180,6 +182,11 @@ fn collect(opts: &ReportOptions, deps: &ReportDeps<'_>) -> Result<Report, String
             under: deps.under,
         },
     );
+    for h in &mut rep.result.holders {
+        if let Some(p) = s.procs.iter().find(|p| p.pid == h.pid) {
+            (h.command, h.command_line) = (deps.shown)(p);
+        }
+    }
     if !rep.result.holders.is_empty() {
         let waits = (deps.waits)(&rep.result.pids());
         rep.result.attach_waits(&waits);

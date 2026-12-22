@@ -23,9 +23,11 @@ use spectra_base::fs::Fs;
 use spectra_base::gojson::{self, GoDuration};
 
 use crate::goerr;
+use crate::outline::{Program, outline};
 pub use crate::pressure::Severity;
 use crate::pressure::gopath::join;
 use crate::pressure::{self, Cgroup};
+use crate::process::{linux_exe, split_cmdline};
 
 /// USER_HZ; 100 on effectively every Linux target (Go reads it as a constant too).
 const CLK_TCK: f64 = 100.0;
@@ -170,6 +172,7 @@ pub struct Report {
     pub pid: i64,
     pub comm: String,
     #[serde(skip_serializing_if = "gojson::is_empty")]
+    /// The part of it that may be shown, see [`crate::outline`].
     pub cmdline: String,
     pub state: String,
     pub interval_sec: f64,
@@ -472,7 +475,7 @@ fn analyze(o: &Resolved<'_>, pid: i64, a: &ProcSample, b: &ProcSample) -> Report
         notes: b.notes.clone(),
         ..Report::default()
     };
-    r.cmdline = read_cmdline(o.fs, &o.proc_root, pid);
+    r.cmdline = shown_cmdline(o.fs, &o.proc_root, pid, &b.proc_name);
 
     let (mut total_ticks, mut total_sys) = (0i64, 0i64);
     let mut threads = Vec::with_capacity(b.tasks.len());
@@ -580,9 +583,12 @@ fn read_int(fs: &dyn Fs, file: &str) -> i64 {
     goerr::parse_int(String::from_utf8_lossy(&data).trim()).unwrap_or_else(|e| e.value)
 }
 
-fn read_cmdline(fs: &dyn Fs, proc_root: &str, pid: i64) -> String {
-    let Ok(data) = read(fs, &join(&[proc_root, &pid.to_string(), "cmdline"])) else { return String::new() };
-    String::from_utf8_lossy(&data).replace('\0', " ").trim().to_string()
+/// The part of the command line that may be shown.
+fn shown_cmdline(fs: &dyn Fs, proc_root: &str, pid: i64, comm: &str) -> String {
+    let dir = join(&[proc_root, &pid.to_string()]);
+    let Ok(data) = read(fs, &join(&[&dir, "cmdline"])) else { return String::new() };
+    let program = Program { given: comm.to_string(), exe: linux_exe(fs, &dir).0, ..Program::default() };
+    outline(&program, &split_cmdline(&data))
 }
 
 #[cfg(test)]

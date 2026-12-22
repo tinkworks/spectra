@@ -144,7 +144,7 @@ fn command_line_falls_back_to_command() {
     let b = Info { full_command_line: "cmd --flag".into(), ..proc(11, 1, 1, HOUR) };
     let res = find(&[a, b], &cwds([(10, "/r"), (11, "/r")]), &opts(&["/r"], None));
     let got: BTreeMap<i64, String> = res.groups[0].processes.iter().map(|p| (p.pid, p.command_line.clone())).collect();
-    assert_eq!(got, BTreeMap::from([(10, "cmd".to_string()), (11, "cmd --flag".to_string())]));
+    assert_eq!(got, BTreeMap::from([(10, "cmd".to_string()), (11, "cmd (arguments not shown)".to_string())]));
 }
 
 fn removed_map(res: &FindResult) -> BTreeMap<String, bool> {
@@ -443,8 +443,9 @@ fn build_report_defaults_and_no_daemon() {
         eval_symlinks: None,
         origins: Some(&spy),
         roles: None,
+        shown: &crate::outline::of_unread,
     };
-    let opts = ReportOptions { roots: vec![], min_age: Duration::from_secs(60), no_daemon: true };
+    let opts = ReportOptions { roots: vec![], min_age: Duration::from_secs(60), no_daemon: true, ..ReportOptions::default() };
     let rep = build_report(&opts, &deps).expect("report");
     assert_eq!((rep.roots.clone(), rep.total, asked.load(Ordering::SeqCst)), (vec!["/r".to_string()], 1, false), "--no-daemon never asks");
     let origin = rep.groups[0].processes[0].origin.as_ref().expect("origin");

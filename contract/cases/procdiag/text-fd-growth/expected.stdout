@@ -1,5 +1,5 @@
 === pid 20 (leaky) — fd-growth ===
-  cmd:      /opt/service/bin/leaky-server --config=/etc/leaky/config.yaml --listen=0.0.0.0:8080 --workers=16 --…
+  cmd:      /opt/service/bin/leaky-server (5 more arguments)
   sampled:  2.0s, 1 thread(s) (S=1)
   cpu:      0% of one core
   memory:   rss 0 MiB (+0.0 MiB/s), anon 0 MiB, swap 0 MiB

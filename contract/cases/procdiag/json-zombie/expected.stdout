@@ -1,7 +1,7 @@
 {
   "pid": 70,
   "comm": "defunct",
-  "cmdline": "/usr/bin/app --serve",
+  "cmdline": "/usr/bin/app (1 more argument)",
   "state": "Z",
   "interval_sec": 1,
   "cpu_pct": 0,

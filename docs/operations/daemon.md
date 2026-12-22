@@ -113,7 +113,9 @@ and `proc_pidinfo(PROC_PIDVNODEPATHINFO)`, so the probe never forks. On macOS a
 parent is read only by the first probe that sees it at least two seconds old: a
 younger one stays pending and is read by a later probe if it is still alive, so
 one that exits before then (after up to two seconds plus `spawn.interval`)
-keeps no argv or cwd. (The probe used to run `lsof` on just-spawned pids, and a
+keeps no argv or cwd. `process.origins` answers with both the whole `argv` and `outline`,
+the part that may be shown; `spectra orphans` shows the whole one only with
+`--full-command-lines`. (The probe used to run `lsof` on just-spawned pids, and a
 macOS kernel panic hit inside one, #1293.) Setting
 `spawn.details: false` turns these reads off, along with the top-parent argv of
 spawn alerts. The store is memory only and bounded to 4,096 records (argv and cwd

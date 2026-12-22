@@ -52,6 +52,8 @@ pub struct ReportOptions {
     pub min_age: Duration,
     /// Skips asking the running daemon for spawn origins.
     pub no_daemon: bool,
+    /// Shows every argument, secrets included. Only for a person at a terminal: no MCP tool sets it.
+    pub full_command_lines: bool,
 }
 
 type PathFn<'a> = &'a dyn Fn(&str) -> Option<String>;
@@ -75,6 +77,24 @@ pub struct ReportDeps<'a> {
     pub origins: Option<&'a dyn OriginsSource>,
     /// Classifies recorded ancestors; `None` leaves roles empty.
     pub roles: Option<RoleFunc<'a>>,
+    /// The name and the outline of a candidate's command line, see [`crate::outline`].
+    pub shown: &'a dyn Fn(&Info) -> (String, String),
+}
+
+fn show_command_lines(groups: &mut [Group], procs: &[Info], opts: &ReportOptions, deps: &ReportDeps<'_>) {
+    for row in groups.iter_mut().flat_map(|g| &mut g.processes) {
+        // A line read as empty keeps the name `find` gave it.
+        if let Some(p) = procs.iter().find(|p| p.pid == row.pid && !p.full_command_line.is_empty()) {
+            (row.command, row.command_line) =
+                if opts.full_command_lines { (p.command.clone(), p.full_command_line.clone()) } else { (deps.shown)(p) };
+        }
+        if opts.full_command_lines {
+            continue;
+        }
+        if let Some(o) = row.origin.as_mut() {
+            [&mut o.parent, &mut o.session, &mut o.agent].into_iter().flatten().for_each(|a| a.hide_arguments(deps.os));
+        }
+    }
 }
 
 /// Go's `BuildReport`: leftover processes under the roots. Nothing is killed.
@@ -99,6 +119,7 @@ pub fn build_report(opts: &ReportOptions, deps: &ReportDeps<'_>) -> Result<Repor
         origins = src.origins(&origin::queries(&res, &procs));
     }
     origin::attach_origins(&mut res.groups, &procs, &origins, deps.roles);
+    show_command_lines(&mut res.groups, &procs, opts, deps);
     Ok(Report {
         roots,
         groups: res.groups,

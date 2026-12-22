@@ -216,7 +216,7 @@ fn orphans_options(raw: Option<&RawValue>, fields: &[Arg]) -> Result<orphans::Op
     if min_age.0 < 0 {
         return Err("min_age must not be negative".to_string());
     }
-    Ok(orphans::Options { roots, min_age: std_duration(min_age), no_daemon: a.bool("no_daemon") })
+    Ok(orphans::Options { roots, min_age: std_duration(min_age), no_daemon: a.bool("no_daemon"), full_command_lines: false })
 }
 
 fn orphans(deps: &Deps, _call: &CallCtx, raw: Option<&RawValue>) -> ToolResult {

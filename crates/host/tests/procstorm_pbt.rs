@@ -1,6 +1,7 @@
 //! procstorm: the new-process rate from pids, and what is shown of command lines.
 use jiff::Timestamp;
-use spectra_host::procstorm::{DARWIN_PID_CYCLE, Proc, Reading, Thresholds, assess, outline};
+use spectra_host::outline::{Program, outline};
+use spectra_host::procstorm::{DARWIN_PID_CYCLE, Proc, Reading, Thresholds, assess};
 use tear_pbt::prelude::*;
 
 /// Processes start at a steady rate and all but every `keep`th end: the rate read from the ones
@@ -67,10 +68,10 @@ fn no_secret_comes_out() {
             let mut argv = vec![program.to_string()];
             argv.extend(noise.split(' ').map(str::to_string));
             argv.extend(ways[usize::try_from(way).expect("small")](&secret));
-            let shown = outline("comm", &argv);
+            let shown = outline(&Program::from_kernel("comm"), &argv);
             prop_assert!(!shown.contains(&secret), "{argv:?} came out as {shown}");
             argv[0] = format!("title {secret}");
-            prop_assert!(!outline("comm", &argv).contains(&secret));
+            prop_assert!(!outline(&Program::from_kernel("comm"), &argv).contains(&secret));
         },
     )
     .check();

@@ -1,7 +1,7 @@
 {
   "pid": 100,
   "comm": "pool-worker-thread-0",
-  "cmdline": "/usr/bin/app --serve",
+  "cmdline": "/usr/bin/app (1 more argument)",
   "state": "S",
   "interval_sec": 1,
   "cpu_pct": 17,

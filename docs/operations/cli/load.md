@@ -118,7 +118,7 @@ order, so the pids and start times of the living ones show how many came between
 that rate looks like a storm, the call measures it for another 250 ms. On Linux it
 counts threads too. The parent's `command_line` is only its program, a known program's subcommand,
 paths that are arguments of their own, and how many arguments are left out, as any other argument
-can hold a secret. Spectra only reports a storm; it ends nothing.
+can hold a secret ([`spectra orphans`](orphans.md) has the rule). Spectra only reports a storm; it ends nothing.
 
 `critical_alerts` lists the daemon's firing critical alerts (`key`, `title`, `detail`,
 `fired_at`), when the daemon answers and has any. One with `holds` turns an `admit` into a `hold`.

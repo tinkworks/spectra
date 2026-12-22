@@ -32,8 +32,23 @@ fn origins_ctx(case: &Case) -> (Ctx, Vec<String>) {
 
 /// `spectra orphans`, JSON and text, on macOS `ps` and `lsof` answers and Linux `/proc` trees:
 /// worktree grouping, removed worktrees and cwds, daemonize-by-design tools, `--pids`, the
-/// daemon's recorded origins (and their absence), and its flag errors.
+/// daemon's recorded origins (and their absence), command lines with secrets, and its flag errors.
 #[test]
 fn orphans_matches_go_through_dispatch() {
-    replay_cases("orphans", 28, &origins_ctx);
+    replay_cases("orphans", 31, &origins_ctx);
+}
+
+/// The recorded secrets are in what the case reads and in the full listing, and nowhere else.
+#[test]
+fn only_the_full_listing_has_the_arguments() {
+    let case = |name: &str| spectra_contract::cases("orphans").into_iter().find(|c| c.name == name).expect("case");
+    let read = |name: &str| String::from_utf8(case(name).expected_stdout()).expect("utf8");
+    let full = read("text-darwin-secrets-full");
+    // Twelve in arguments; `hunter2-g` is a name one gave itself.
+    for id in 'a'..='m' {
+        assert!(full.contains(&format!("hunter2-{id}")), "{id}");
+    }
+    for name in ["json-darwin-secrets", "text-darwin-secrets"] {
+        assert!(!read(name).contains("hunter2"), "{name}");
+    }
 }

@@ -1,0 +1,31 @@
+[
+  {
+    "name": "ps",
+    "args": [
+      "-axwwo",
+      "pid=,ppid=,pcpu=,rss=,vsz=,uid=,user=,lstart=,command="
+    ],
+    "stdout": "    1     0   0.6    20480     420000     0 root           Fri Nov 20 10:00:00 2026 /sbin/launchd\n  810     1   0.0     9000  404000000   501 user           Mon Nov 23 07:00:00 2026 curl --user me:hunter2-a https://h.example/x?token=hunter2-b\n  811     1   0.0     8900  404000000   501 user           Mon Nov 23 07:00:00 2026 curl -d {\"password\": \"hunter2-c\"} /services/T0/hunter2-d\n  812     1   0.0     8800  404000000   501 user           Mon Nov 23 07:00:00 2026 /usr/local/bin/helm install --set db.password=hunter2-e /Users/user/wts/lane1/chart\n  813     1   0.0     8700  404000000   501 user           Mon Nov 23 07:00:00 2026 srv: --password hunter2-f  \n  814     1   0.0     8600  404000000   501 user           Mon Nov 23 07:00:00 2026 hunter2-g /tmp/in put/hunter2-h\n  815     1   0.0     8500  404000000   501 user           Mon Nov 23 07:00:00 2026 env TOKEN=hunter2-i /usr/bin/git push\n  816     1   0.0     8400  404000000   501 user           Mon Nov 23 07:00:00 2026 git push --key /tmp/hunter2-j\n  817     1   0.0     8300  404000000   501 user           Mon Nov 23 07:00:00 2026 login hunter2-k\n",
+    "exit_code": 0
+  },
+  {
+    "name": "ps",
+    "args": [
+      "-axwwo",
+      "pid=,comm="
+    ],
+    "stdout": "    1 /sbin/launchd\n  810 curl\n  811 curl\n  812 /usr/local/bin/helm\n  813 srv: --password hunter2-f\n  814 hunter2-g\n  815 env\n  816 git\n  817 login\n",
+    "exit_code": 0
+  },
+  {
+    "name": "lsof",
+    "args": [
+      "-a",
+      "-d",
+      "cwd",
+      "-Fpn"
+    ],
+    "stdout": "p810\nn/Users/user/wts/lane1\np811\nn/Users/user/wts/lane1\np812\nn/Users/user/wts/lane1\np813\nn/Users/user/wts/lane1\np814\nn/Users/user/wts/lane1\np815\nn/Users/user/wts/lane1\np816\nn/Users/user/wts/lane1\np817\nn/Users/user/wts/lane1\n",
+    "exit_code": 1
+  }
+]
