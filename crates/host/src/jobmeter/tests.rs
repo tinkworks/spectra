@@ -403,6 +403,73 @@ fn a_second_signal_kills_the_tree() {
     assert_eq!((rec.end.as_str(), rec.signal), ("interrupted", Some(i64::from(SIGKILL))));
 }
 
+/// The job (pid 10) is signalled on its fifth look and gone by its 30th; the process under it
+/// (pid 11) is listed for `linger` more scans after that. Returns the record.
+fn signalled_with_a_child_that_lingers(linger: usize, last: Option<Row>, forward_sigint: bool) -> super::Record {
+    struct Lingering {
+        ended: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        left: Mutex<usize>,
+        last: Option<Row>,
+    }
+    impl Source for Lingering {
+        fn scan(&self) -> Result<Vec<Row>, String> {
+            let child = row(11, 10, 101, 10, (7, 0, 0, 0));
+            if !self.ended.load(std::sync::atomic::Ordering::SeqCst) {
+                return Ok(vec![row(10, 1, 100, 10, (1, 0, 0, 0)), child]);
+            }
+            let mut left = self.left.lock().expect("lock");
+            if *left == 0 {
+                return Ok(self.last.iter().cloned().collect());
+            }
+            *left -= 1;
+            Ok(vec![Row { ppid: 1, ..child }])
+        }
+        fn detail(&self, _: &Row) -> Detail {
+            Detail::default()
+        }
+        fn marked(&self, _: i64, _: &Mark) -> Marked {
+            Marked::No
+        }
+    }
+    let sim = Sim::new();
+    let ended = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let src = Lingering { ended: std::sync::Arc::clone(&ended), left: Mutex::new(linger), last };
+    let (j, _) = job_with_signals(10, 30);
+    let looks = Cell::new(0);
+    let irq = || {
+        looks.set(looks.get() + 1);
+        // The last look before the job is seen to have exited.
+        ended.store(looks.get() >= 30, std::sync::atomic::Ordering::SeqCst);
+        Interrupt { count: u32::from(looks.get() >= 5), signal: SIGINT }
+    };
+    let mut p = params(&src, &sim, &irq);
+    p.forward_sigint = forward_sigint;
+    run_command(&j, &cmd(), mark(), &p).expect("record")
+}
+
+#[test]
+fn a_process_the_signal_is_still_ending_is_not_a_survivor() {
+    // One that is only a zombie, or whose pid another process has by now, has exited too.
+    let mut zombie = row(11, 1, 101, 0, (0, 0, 0, 0));
+    zombie.zombie = true;
+    let stranger = row(11, 1, 999, 10, (0, 0, 0, 0));
+    for last in [None, Some(zombie), Some(stranger)] {
+        for passed_on in [true, false] {
+            let rec = signalled_with_a_child_that_lingers(4, last.clone(), passed_on);
+            assert_eq!((rec.survivors, rec.processes_seen), (0, 2), "{last:?} {passed_on} {rec:?}");
+            assert_eq!(rec.cpu_user_ms, Some(1 + 7), "what it used stays counted: {rec:?}");
+            assert!(!rec.notes.iter().any(|n| n.contains("still running")), "{:?}", rec.notes);
+        }
+    }
+}
+
+#[test]
+fn a_process_that_outlasts_the_signal_is_a_survivor() {
+    let rec = signalled_with_a_child_that_lingers(usize::MAX, None, true);
+    assert_eq!(rec.survivors, 1, "{rec:?}");
+    assert!(rec.samples < 200, "the wait has an end: {rec:?}");
+}
+
 #[test]
 fn a_sigint_is_not_repeated_to_a_job_a_terminal_already_reached() {
     let sim = Sim::new();

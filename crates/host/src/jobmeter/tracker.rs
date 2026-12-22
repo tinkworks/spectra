@@ -321,6 +321,15 @@ impl Tracker {
         }
     }
 
+    /// Another look after a signal ended the job, at the survivors alone: those that have exited by
+    /// now did not survive it. Nothing else changes, so what they used stays counted.
+    pub fn drop_exited(&mut self, rows: &[Row]) {
+        let running: HashSet<(i64, u64)> = rows.iter().filter(|r| !r.zombie).map(|r| (r.pid, r.start)).collect();
+        for m in self.members.iter_mut().filter(|m| m.alive) {
+            m.alive = running.contains(&(m.pid, m.start));
+        }
+    }
+
     /// Of the candidates `before` that were pending, those this look neither told nor asked again:
     /// they were no longer listed alive.
     fn count_unresolved_gone(&mut self, before: &HashSet<(i64, u64)>) {
