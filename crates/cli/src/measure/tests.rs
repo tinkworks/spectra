@@ -99,9 +99,10 @@ fn a_real_command_is_measured_end_to_end() {
     assert_eq!(code, 4);
     let v: serde_json::Value = serde_json::from_str(&out).expect("one JSON object");
     assert_eq!((v["end"].as_str(), v["exit_code"].as_i64()), (Some("exited"), Some(4)));
-    // So short a job may end before a sample reads its memory; then the record says why.
+    // On Linux so short a job may end before a sample reads its memory; then the record says why.
     let peak = v["peak_process_rss_kib"].as_i64();
-    assert!(peak.is_some_and(|k| k > 0) || v["unavailable"]["peak_process_rss_kib"].is_string(), "{out}");
+    let told_why = cfg!(target_os = "linux") && v["unavailable"]["peak_process_rss_kib"].is_string();
+    assert!(peak.is_some_and(|k| k > 0) || told_why, "{out}");
 }
 
 #[cfg(target_os = "linux")]

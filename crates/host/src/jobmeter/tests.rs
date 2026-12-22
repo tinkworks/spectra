@@ -1066,6 +1066,15 @@ fn the_kernels_total_is_the_jobs_only_when_it_is_clearly_above_spectras_own_peak
 }
 
 #[test]
+fn spectras_own_peak_is_the_one_after_the_job_not_the_one_it_had_when_it_started_it() {
+    // It grew between the reading a caller could take first and the start of the job.
+    let step = |own| proc_step(&[(10, 1, EXECED, 1000, 1200)], Some(own));
+    let rec = measured_on_linux(vec![step(10_000), step(OWN_KIB)], OWN_KIB);
+    assert_eq!(peaks(&rec), (Some(1200), Some(1200)), "{rec:?}");
+    assert_eq!(rec.precision["peak_process_rss_kib"], Precision::SAMPLED);
+}
+
+#[test]
 fn a_sample_a_little_above_the_kernels_total_is_the_same_reading_on_linux() {
     // `VmHWM` adds up the per-CPU parts of the count and `ru_maxrss` does not.
     for (hwm, precision) in [(201_024, Precision::REAPED), (201_025, Precision::SAMPLED)] {
