@@ -82,7 +82,14 @@ booted simulators or emulators behind the load. `available_gb` is `null` when
 memory could not be read. `cpu_basis` is `window`, `recent` or `lifetime`;
 `cpu_window_ms` is positive only for `window`. `host_cpu_pct` is the
 host-wide busy share over the `--sample` window when it was sampled (Linux
-and macOS); it is omitted otherwise. With a disk threshold set,
+and macOS); it is omitted otherwise. `host_cpu_window_ms`, present with it,
+is the window it covers, which through the daemon can be longer than
+`--sample`. `attribution_age_ms` is present only when a macOS daemon answered
+from the process table it holds: the age, at most 5000, of the table behind
+`cause`, `top_cpu`, `top_rss`, `families`, `dirs`, `unknown`, `devices` and
+`process_count`. A `cause` kind of `unattributed` (a macOS daemon's `admit`
+with no table that young) means none of those was read for the answer (see
+[spectra load](../operations/cli/load.md)). With a disk threshold set,
 `min_free_disk_gb`, `backoff_free_disk_gb`, `disk_path` and (when readable)
 `disk_free_bytes` describe the volume of `--path`; the disk fields are
 omitted when both disk thresholds are 0. `spotlight` (macOS) reports
@@ -113,8 +120,16 @@ usage) can raise the verdict on its own. A cgroup path above the
 reader's cgroup namespace root (`/..`) is not resolved, so no limits are
 attributed to it.
 
+`process_storm` is present only when one job starts processes without end or
+holds very many; `cause.kind` is then `process-storm` unless the disk is the
+cause. What counts and what each field means is in
+[spectra load](../operations/cli/load.md). An alert has the same object in
+`spawn.storm`. `critical_alerts` is present only when the daemon answered and
+has critical alerts firing. Either can make the verdict `hold`.
+
 <!-- fields: spectra.load v1 -->
 ```text
+attribution_age_ms number
 available_gb number
 backoff_free_disk_gb number
 backoff_free_gb number
@@ -145,6 +160,13 @@ cgroup_cpu.verdict string
 cpu_basis string
 cpu_window_ms number
 cpus number
+critical_alerts array
+critical_alerts[] object
+critical_alerts[].detail string
+critical_alerts[].fired_at string
+critical_alerts[].holds bool
+critical_alerts[].key string
+critical_alerts[].title string
 devices object
 devices.boot_window_seconds number
 devices.booted number
@@ -190,6 +212,7 @@ families[].members number
 families[].name string
 families[].rss_kib number
 host_cpu_pct number
+host_cpu_window_ms number
 load1 number
 load_limit number
 min_free_disk_gb number
@@ -197,6 +220,27 @@ min_free_gb number
 notes array
 notes[] string
 process_count number
+process_storm object
+process_storm.by string
+process_storm.command string
+process_storm.cwd string
+process_storm.detail string
+process_storm.new_per_sec number
+process_storm.parent object
+process_storm.parent.command string
+process_storm.parent.command_line string
+process_storm.parent.pid number
+process_storm.parent.started_at string
+process_storm.pgid number
+process_storm.processes number
+process_storm.severity string
+process_storm.signals array
+process_storm.signals[] string
+process_storm.since string
+process_storm.system_pct number
+process_storm.uid number
+process_storm.user_limit number
+process_storm.user_processes number
 reason string
 spotlight array
 spotlight[] object
@@ -218,6 +262,7 @@ spotlight[].volume.detail string
 spotlight[].volume.mount_point string
 spotlight[].volume.status string
 spotlight[].volume_error string
+storm_checked bool
 top_cpu array
 top_cpu[] object
 top_cpu[].command string

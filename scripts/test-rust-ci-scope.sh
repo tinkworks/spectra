@@ -11,7 +11,7 @@ fail=0
 expect() {
   local want="rust=$1 desktop=$2 flow=$3 mobile=$4 concurrency=$5" got
   shift 5
-  got=$(printf '%s\n' "$@" | bash "$SCOPE" | tr '\n' ' ')
+  got=$(printf '%s\0' "$@" | bash "$SCOPE" | tr '\n' ' ')
   got=${got% }
   if [[ $got == "$want" ]]; then
     echo "PASS: $* -> $want"
@@ -61,6 +61,34 @@ expect true true false false false crates/cli/src/lib.rs
 expect true true false false false crates/protocol/src/lib.rs
 expect true true false false true crates/daemon/src/stop.rs
 expect true true false false true crates/rules/src/lib.rs
+
+# A non-ASCII path, a quoted one that got through, and git's own -z output for real changes.
+expect false true false false false 'desktop/src/caf'$'\303\251.rs'
+expect true true false true true 'crates/store/src/caf'$'\303\251.rs'
+expect true true true true true '"crates/x/caf\303\251.rs"'
+expect false false false false false 'docs/caf'$'\303\251.md'
+repo=$(mktemp -d "${TMPDIR:-/tmp}/rust-ci-scope.XXXXXX")
+trap 'rm -rf "$repo"' EXIT
+(
+  cd "$repo"
+  git init -q
+  git config user.email t@example.com
+  git config user.name t
+  mkdir -p desktop/src crates/store/src docs
+  echo a > README.md
+  git add . && git commit -qm base
+  echo b > "desktop/src/caf"$'\303\251'.rs
+  echo b > "crates/store/src/caf"$'\303\251'.rs
+  echo b > docs/x.md
+  git add . && git commit -qm change
+)
+got=$(cd "$repo" && git -c core.quotePath=false diff -z --no-renames --name-only HEAD^1 HEAD | bash "$SCOPE" | tr '\n' ' ')
+if [[ $got != "rust=true desktop=true flow=false mobile=true concurrency=true " ]]; then
+  echo "FAIL: git diff -z output -> $got"
+  fail=1
+else
+  echo "PASS: git diff -z output with an é path"
+fi
 
 if [[ $(bash "$SCOPE" --all | tr '\n' ' ') != "rust=true desktop=true flow=true mobile=true concurrency=true " ]]; then
   echo "FAIL: --all"

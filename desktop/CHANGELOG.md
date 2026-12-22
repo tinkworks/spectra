@@ -7,6 +7,10 @@ Notable changes to Spectra Desktop. The format follows
 
 ## [Unreleased]
 
+### License
+
+- Spectra Desktop is now licensed under FSL-1.1-ALv2 (`LICENSE-FSL.md`), not MIT: the source is available and each version becomes Apache-2.0 two years after its release.
+
 ### Added
 
 - A menu bar item on macOS: an icon that shows when something needs a look, and a panel with CPU, memory pressure, the worst finding, the busiest processes, disk and thermal state, each opening the window on its page.

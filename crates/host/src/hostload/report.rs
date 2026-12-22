@@ -17,9 +17,11 @@ use super::devices::{DEFAULT_BOOT_WINDOW, Devices};
 use super::sample::{Baseline, Sampler};
 use super::source::LoadSource;
 use super::spotlight::{RootSpotlight, SpotlightProbe};
-use super::verdict::{Reading, Thresholds, decide};
+use super::storm::{self, FiringAlert};
+use super::verdict::{Decision, Reading, Thresholds, Verdict, decide};
 use crate::pressure::gopath;
 use crate::process::{self, Info};
+use crate::procstorm::Storm;
 
 /// The `spectra load --json` document; the MCP load tool returns the same value. It reads back
 /// from that JSON, a missing field, or a nil list, at its zero value.
@@ -71,11 +73,19 @@ pub struct Report {
     /// Host-wide busy share over the sample window, in percent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub host_cpu_pct: Option<f64>,
-    /// The measured host CPU window; used only for the text line (and omitted from JSON).
-    #[serde(skip)]
+    /// The window `host_cpu_pct` was measured over; present with it. Through the daemon it can be
+    /// longer than `--sample` asked, as it comes from a held reading at least that old.
+    #[serde(skip_serializing_if = "gojson::is_empty")]
     pub host_cpu_window_ms: i64,
     pub elapsed_ms: i64,
     pub process_count: i64,
+    /// How old the process table behind the attribution (`cause`, `top_cpu`, `top_rss`,
+    /// `families`, `dirs`, `unknown`, `devices`, `process_count`) was, on the monotonic clock;
+    /// present only when a macOS daemon answered from the table it holds, which it serves only
+    /// while at most 5 s old. Absent when the call read its own table or, with cause
+    /// `unattributed`, none. The verdict's inputs are always read for the call.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attribution_age_ms: Option<i64>,
     /// Present only on Linux when a cgroup limit applies. `cpus` and `available_gb` stay the
     /// host's; the verdict uses the cgroup's available memory when it is tighter. The load limit
     /// stays host-wide, as `load1` is.
@@ -88,6 +98,17 @@ pub struct Report {
     /// The cgroup's own CPU check (cgroup v2 only); its verdict is folded into `verdict`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cgroup_cpu: Option<CgroupCpu>,
+    /// Present when one job starts processes without end or holds very many; then it is also the
+    /// cause (`process-storm`), unless the disk is, and an admit becomes a hold.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub process_storm: Option<Storm>,
+    /// Set in a daemon's answer: it looked for a process storm. A daemon from before that check
+    /// leaves it out, and the caller then adds a note.
+    #[serde(skip_serializing_if = "gojson::is_empty")]
+    pub storm_checked: bool,
+    /// The daemon's firing critical alerts, when it answered and has any.
+    #[serde(skip_serializing_if = "gojson::is_empty")]
+    pub critical_alerts: Vec<FiringAlert>,
 }
 
 /// The load check's inputs (the CLI's flags).
@@ -161,6 +182,8 @@ impl ReportOptions {
 }
 
 type PathFn<'a> = &'a dyn Fn(&str) -> Option<String>;
+/// Working directories by pid.
+pub type CwdsFn<'a> = &'a dyn Fn(&[i64]) -> BTreeMap<i64, String>;
 
 /// The seams [`build_report`] uses so tests need no real host.
 pub struct ReportDeps<'a> {
@@ -179,11 +202,24 @@ pub struct ReportDeps<'a> {
     pub sleeper: Option<&'a dyn Sleeper>,
     /// Supplies an earlier CPU reading (a tracker's) so sampling need not sleep.
     pub baseline: Option<&'a dyn Fn(Duration) -> Option<Baseline>>,
+    /// Off Linux, an earlier reading with host CPU ticks (a tracker's), so the host CPU window
+    /// need not sleep.
+    pub host_baseline: Option<&'a dyn Fn(Duration) -> Option<Baseline>>,
+    /// Working directories by pid, in place of [`Host::cwds`] (a daemon's recent table); `None`
+    /// reads them now.
+    pub cwds: Option<CwdsFn<'a>>,
     /// Makes roots absolute (cwds are absolute); `None` leaves them as typed.
     pub abs: Option<PathFn<'a>>,
     /// Resolves roots; `None` means no resolution.
     pub eval_symlinks: Option<PathFn<'a>>,
     pub spotlight: SpotlightProbe<'a>,
+    /// Whether an answer with this verdict (before the cgroup CPU check, which only Linux has)
+    /// is attributed. When it says no, neither `procs` nor `cwds` is read and the cause is
+    /// [`analyze::CAUSE_UNATTRIBUTED`]; `None` attributes every answer.
+    pub attribute: Option<&'a dyn Fn(Verdict) -> bool>,
+    /// The host watch's firing critical alerts. One that [`FiringAlert::holds`] turns an admit into
+    /// a hold.
+    pub alerts: &'a [FiringAlert],
 }
 
 /// Go's `ResolveRoots`: each non-empty root made absolute (`abs`) and symlink-resolved (`eval`),
@@ -235,7 +271,7 @@ pub fn build_report(opts: &ReportOptions, deps: &ReportDeps<'_>) -> Result<Repor
     let (effective_cpus, effective_available_bytes) = effective_slice(cgroup.as_ref(), &reading);
     let host = reading.clone();
     reading.bound_by(effective_available_bytes);
-    let dec = decide(
+    let mut dec = decide(
         &reading,
         &Thresholds {
             max_load_per_cpu: opts.max_load_per_cpu,
@@ -245,6 +281,10 @@ pub fn build_report(opts: &ReportOptions, deps: &ReportDeps<'_>) -> Result<Repor
             backoff_free_disk_gb: opts.backoff_free_disk_gb,
         },
     );
+
+    if let Some(a) = deps.alerts.iter().find(|a| a.holds) {
+        hold(&mut dec, || format!("critical alert {}: {}", a.key, a.detail));
+    }
 
     let cpu_src = deps.host.cgroup_cpu_source();
     let first_stat: Cell<Option<(CpuStat, i128)>> = Cell::new(None);
@@ -268,16 +308,23 @@ pub fn build_report(opts: &ReportOptions, deps: &ReportDeps<'_>) -> Result<Repor
     };
     let load_source = deps.load;
     let cpu_ticks = || load_source.cpu_ticks();
+    let attribute = deps.attribute.is_none_or(|f| f(dec.verdict));
+    let no_procs = Vec::new;
     let sampler = Sampler {
         host: deps.host,
-        collect: deps.procs,
+        collect: if attribute { deps.procs } else { &no_procs },
         clock: Some(deps.clock),
         sleeper: deps.sleeper,
         baseline: deps.baseline.map(|_| &baseline as &dyn Fn(Duration) -> Option<Baseline>),
+        host_baseline: deps.host_baseline,
         before_sleep: Some(&before_sleep),
         cpu_ticks: Some(&cpu_ticks),
     };
     let (procs, window, basis, host_cpu) = sampler.sample(opts.sample);
+    let process_storm = storm::with_alerts(storm::find(deps, &procs, host_cpu), deps.alerts, deps.clock.now());
+    if let Some(s) = &process_storm {
+        hold(&mut dec, || format!("process storm: {}", s.detail));
+    }
     let cpu_check = cpu_src.as_ref().and_then(|src| {
         let window = first_stat.get().and_then(|(before, t0)| {
             let after = deps.host.cgroup_cpu_stat(src)?;
@@ -291,7 +338,11 @@ pub fn build_report(opts: &ReportOptions, deps: &ReportDeps<'_>) -> Result<Repor
     };
     let pids: Vec<i64> = procs.iter().map(|p| p.pid).collect();
     let root_list = resolve_roots(&opts.roots, deps.abs, deps.eval_symlinks);
-    let cwds: BTreeMap<i64, String> = deps.host.cwds(&pids);
+    let cwds: BTreeMap<i64, String> = match deps.cwds {
+        _ if !attribute => BTreeMap::new(),
+        Some(f) => f(&pids),
+        None => deps.host.cwds(&pids),
+    };
     let an = analyze::analyze(
         &procs,
         &cwds,
@@ -305,6 +356,11 @@ pub fn build_report(opts: &ReportOptions, deps: &ReportDeps<'_>) -> Result<Repor
             format!("volume of {} free space could not be read", opts.path)
         };
         Cause { kind: analyze::CAUSE_DISK.to_string(), detail, ..Cause::default() }
+    } else if let Some(s) = &process_storm {
+        storm::cause(s, &root_list, deps.exists)
+    } else if !attribute {
+        let detail = format!("not attributed: a {} answer needs no cause, so no process table was read for it", verdict.as_str());
+        Cause { kind: analyze::CAUSE_UNATTRIBUTED.to_string(), detail, ..Cause::default() }
     } else {
         cause
     };
@@ -339,11 +395,23 @@ pub fn build_report(opts: &ReportOptions, deps: &ReportDeps<'_>) -> Result<Repor
         host_cpu_window_ms: host_cpu.map_or(0, |h| h.window_ms),
         elapsed_ms: elapsed / 1_000_000,
         process_count: procs.len() as i64,
+        attribution_age_ms: None,
         cgroup,
         effective_cpus,
         effective_available_bytes,
         cgroup_cpu: cpu_check.map(|c| c.report),
+        process_storm,
+        storm_checked: false,
+        critical_alerts: deps.alerts.to_vec(),
     })
+}
+
+/// Turns an admit into a hold; a stricter verdict keeps its own reason.
+fn hold(dec: &mut Decision, reason: impl FnOnce() -> String) {
+    if dec.verdict == Verdict::Admit {
+        dec.verdict = Verdict::Hold;
+        dec.reason = reason();
+    }
 }
 
 /// Each root's Spotlight state, only when indexing is the cause and roots were named.

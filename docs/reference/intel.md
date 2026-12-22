@@ -21,7 +21,7 @@ Exodus categories are `Advertisement`, `Analytics`, `Crash reporting`, `Identifi
 
 ## Licence and attribution
 
-Spectra's code, including this crate's, is MIT. The dataset file is not: the Exodus Privacy
+Spectra's code, including this crate's, is FSL-1.1-ALv2. The dataset file is not: the Exodus Privacy
 database is made available under the
 [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/), and its
 individual contents under the

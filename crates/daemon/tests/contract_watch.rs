@@ -489,6 +489,7 @@ fn replay(case: &Case) {
                     .map(|p| SpawnProcess {
                         pid: p.pid,
                         ppid: p.ppid,
+                        pgid: 0,
                         uid: p.uid,
                         comm: p.comm.clone(),
                         start: if p.start.is_empty() { GoTime::zero() } else { GoTime::parse_rfc3339(&p.start).expect("start") },

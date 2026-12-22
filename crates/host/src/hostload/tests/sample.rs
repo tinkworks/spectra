@@ -117,6 +117,7 @@ impl Fake {
             clock: Some(self.clock.as_ref()),
             sleeper: Some(sleeper),
             baseline: None,
+            host_baseline: None,
             before_sleep: None,
             cpu_ticks: None,
         };
@@ -282,6 +283,7 @@ fn host_cpu_on_macos_is_measured_over_the_sample_window() {
         clock: Some(f.clock.as_ref()),
         sleeper: Some(&sleeper),
         baseline: None,
+        host_baseline: None,
         before_sleep: None,
         cpu_ticks: Some(&ticks),
     };
@@ -297,6 +299,7 @@ fn host_cpu_on_macos_is_measured_over_the_sample_window() {
         clock: Some(f.clock.as_ref()),
         sleeper: Some(&sleeper),
         baseline: None,
+        host_baseline: None,
         before_sleep: None,
         cpu_ticks: None,
     };
@@ -325,6 +328,7 @@ fn a_held_baseline_replaces_the_first_reading_and_the_sleep() {
         clock: Some(f.clock.as_ref()),
         sleeper: None,
         baseline: Some(&baseline),
+        host_baseline: None,
         before_sleep: None,
         cpu_ticks: None,
     };
@@ -334,4 +338,71 @@ fn a_held_baseline_replaces_the_first_reading_and_the_sleep() {
     assert_eq!((m[&1].cpu_pct, m[&2].cpu_pct), (50.0, 0.0));
     assert_eq!(f.calls.get(), 1, "collected once");
     let _ = f.clock.now();
+}
+
+// #1363: on macOS a tracker reading with host ticks at least the window old replaces the first
+// tick reading and the sleep; the window is measured from the reading.
+#[test]
+fn a_held_reading_gives_macos_host_cpu_without_sleeping() {
+    use crate::hostcpu::from_mach;
+    let f = Fake::new(&[], vec![vec![info(1, 33.0)]]);
+    let runner = FakeRunner::new();
+    let fs: &dyn Fs = f.fs.as_ref();
+    let collect = || f.collect();
+    let mut tracker = super::super::tracker::Tracker::new(
+        Kind::Darwin,
+        Arc::clone(&f.fs) as _,
+        Arc::clone(&f.clock) as _,
+        Arc::new(spectra_base::clock::FakeSleeper::new()),
+    );
+    tracker.no_loop = true;
+    tracker.cpu_ticks = Some(Arc::new(|| Some(from_mach([1000, 500, 8000, 0]))));
+    let tracker = Arc::new(tracker);
+    tracker.record();
+    f.clock.advance(Duration::from_millis(700));
+    let held = |w: Duration| tracker.host_baseline(w);
+    // 30 user + 10 system + 60 idle ticks since the held reading: 40% busy.
+    let ticks = || Some(from_mach([1300, 600, 8600, 0]));
+    let s = Sampler {
+        host: Host { os: Kind::Darwin, runner: &runner, fs, cpus: 1, cgroup_pid: 0 },
+        collect: &collect,
+        clock: Some(f.clock.as_ref()),
+        sleeper: None,
+        baseline: None,
+        host_baseline: Some(&held),
+        before_sleep: None,
+        cpu_ticks: Some(&ticks),
+    };
+    let host = s.sample(ms(500)).3.expect("host CPU from the held reading, with no sleeper to wait");
+    assert_eq!(host.window_ms, 700, "the window runs from the held reading");
+    assert!((host.pct - 40.0).abs() < 1e-9, "{}", host.pct);
+    assert!(tracker.baseline(Duration::from_millis(500)).is_none(), "no process times off Linux");
+}
+
+// #1363: on Linux the held reading's `/proc/stat` ticks give the host CPU too, as a local run's do.
+#[test]
+fn a_held_linux_reading_carries_host_cpu() {
+    let f = Fake::new(&[("/proc/1/stat", stat_line(1, 1000, 5))], vec![vec![info(1, 0.07)]]);
+    f.fs.set("/proc/stat", "cpu  100 0 100 800 0 0 0 0\n".to_string());
+    let runner = FakeRunner::new();
+    let fs: &dyn Fs = f.fs.as_ref();
+    let collect = || f.collect();
+    let tracker = super::tracker::tracker_for(&f.fs, &f.clock);
+    tracker.record();
+    f.clock.advance(Duration::from_secs(1));
+    f.fs.set("/proc/stat", "cpu  150 0 150 900 0 0 0 0\n".to_string());
+    let baseline = |w: Duration| tracker.baseline(w);
+    let s = Sampler {
+        host: Host { os: Kind::Linux, runner: &runner, fs, cpus: 1, cgroup_pid: 0 },
+        collect: &collect,
+        clock: Some(f.clock.as_ref()),
+        sleeper: None,
+        baseline: Some(&baseline),
+        host_baseline: None,
+        before_sleep: None,
+        cpu_ticks: None,
+    };
+    let host = s.sample(ms(500)).3.expect("host CPU from the held reading");
+    assert_eq!(host.window_ms, 1000);
+    assert!((host.pct - 50.0).abs() < 1e-9, "{}", host.pct);
 }

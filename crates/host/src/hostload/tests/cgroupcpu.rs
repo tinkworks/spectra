@@ -186,6 +186,7 @@ fn report_counting_sleeps(
     let tz = jiff::tz::TimeZone::UTC;
     let load = super::super::source::FixedLoad::default();
     let deps = ReportDeps {
+        alerts: &[],
         host: Host { os: Kind::Linux, runner: &runner, fs: &fs, cpus, cgroup_pid: 0 },
         load: &load,
         procs: &procs,
@@ -194,6 +195,8 @@ fn report_counting_sleeps(
         tz: &tz,
         sleeper: Some(&sleeper),
         baseline: Some(&tracked),
+        host_baseline: None,
+        cwds: None,
         abs: None,
         eval_symlinks: None,
         spotlight: SpotlightProbe {
@@ -206,6 +209,7 @@ fn report_counting_sleeps(
             size: None,
             timeout: None,
         },
+        attribute: None,
     };
     let opts = ReportOptions { sample: GoDuration(sample_ms * 1_000_000), ..ReportOptions::default() };
     let r = build_report(&opts, &deps).expect("report");
@@ -316,6 +320,7 @@ fn baseline_500ms_ago(cgroup_cpu: &[(&str, CpuStat)]) -> Baseline {
         at,
         times: Default::default(),
         cgroup_cpu: cgroup_cpu.iter().map(|(d, s)| ((*d).to_string(), CpuStatReading { stat: *s, at })).collect(),
+        host: None,
     }
 }
 

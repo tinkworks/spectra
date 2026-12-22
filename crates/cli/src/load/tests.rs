@@ -528,6 +528,28 @@ fn the_text_labels_align_and_the_basis_is_named() {
     }
 }
 
+// #1363 review: an attribution the call did not read itself (a daemon's held table) says how old
+// it is on the cause line, so it never reads as this call's; one the call read says nothing.
+#[test]
+fn the_text_shows_the_attributions_age_when_it_was_held() {
+    let cause_line = |age: Option<i64>| {
+        let r = Report {
+            cause: spectra_host::hostload::Cause { kind: "roots".into(), detail: "worktree a leads".into(), ..Default::default() },
+            attribution_age_ms: age,
+            ..sample_report()
+        };
+        let mut w = Vec::new();
+        write_text(&mut w, &r);
+        let text = String::from_utf8(w).expect("utf8");
+        text.lines().find(|l| l.starts_with("cause ")).expect("a cause line").to_string()
+    };
+    assert_eq!(cause_line(None), "cause    roots  worktree a leads");
+    assert_eq!(cause_line(Some(0)), "cause    roots  worktree a leads  (processes as of 0 ms ago)");
+    assert_eq!(cause_line(Some(850)), "cause    roots  worktree a leads  (processes as of 850 ms ago)");
+    assert_eq!(cause_line(Some(4_960)), "cause    roots  worktree a leads  (processes as of 5.0 s ago)");
+    assert_eq!(cause_line(Some(45_345)), "cause    roots  worktree a leads  (processes as of 45.3 s ago)");
+}
+
 #[test]
 fn the_api_rejects_invalid_options_and_reports_unreadable_load() {
     let fs = linux_fs("1 1 1 1/1 1", MEM16);
@@ -561,4 +583,111 @@ fn root_is_repeatable_and_no_daemon_is_accepted() {
     let (code, out, err) = run_load(&fs, &["--json", "--sample", "0", "--no-daemon", "--root", "/x", "--root=/r"]);
     assert_eq!(code, 0, "{err}");
     assert_eq!(json(&out)["cause"]["root"], "/r", "the second root leads: {}", json(&out)["cause"]);
+}
+
+/// 1,100 shells of one test on Linux, none two seconds old: too short-lived for the CPU table.
+fn storm_fs() -> Arc<MemFs> {
+    let fs = linux_fs("1.00 1 1 1/1 1", MEM16);
+    add_proc(&fs, &Proc { cmdline: "/r/wt1/flaky-test --token hunter2", ..proc(4242, "flaky-test", 1, 10, 90_000, Some("/r/wt1/sub")) });
+    for i in 0..1_100 {
+        add_proc(&fs, &proc(5000 + i, "sh", if i % 50 == 0 { 4242 } else { 1 }, 0, 99_980 + i / 10, Some("/r/wt1/sub")));
+    }
+    fs
+}
+
+#[test]
+fn a_process_storm_is_the_cause_and_holds() {
+    let (code, out, _) = run_load(&storm_fs(), &["--json", "--root", "/r", "--sample", "0"]);
+    let m = json(&out);
+    assert_eq!((code, &m["verdict"]), (3, &"hold".into()));
+    assert!(m["reason"].as_str().is_some_and(|r| r.starts_with("process storm: 1100 living")), "{}", m["reason"]);
+    let s = &m["process_storm"];
+    assert_eq!((&s["by"], &s["command"], &s["processes"]), (&"command".into(), &"sh".into(), &1_100.into()), "{s}");
+    assert_eq!((&s["parent"]["pid"], &s["cwd"]), (&4242.into(), &"/r/wt1/sub".into()), "{s}");
+    assert_eq!(s["parent"]["command_line"], "/r/wt1/flaky-test (2 more arguments)");
+    assert_eq!((&m["cause"]["kind"], &m["cause"]["worktree"], &m["cause"]["root"]), (&"process-storm".into(), &"wt1".into(), &"/r".into()));
+    assert_eq!(m["cause"]["detail"], s["detail"]);
+    assert!(!out.contains("hunter2"), "{out}");
+
+    let (_, text, _) = run_load(&storm_fs(), &["--sample", "0"]);
+    assert!(text.contains("cause    process-storm  1100 living processes named sh; "), "{text}");
+    assert_eq!(text.matches("living processes").count(), 2, "in the reason and the cause: {text}");
+
+    let (_, calm, _) = run_load(&linux_fs("1.00 1 1 1/1 1", MEM16), &["--json", "--sample", "0"]);
+    assert!(json(&calm).get("process_storm").is_none(), "{calm}");
+}
+
+/// A sleeper under which the kernel is busy and hands out `per_sec` pids a second.
+struct Forking {
+    fs: Arc<MemFs>,
+    clock: Arc<FakeClock>,
+    per_sec: u64,
+    slept: Mutex<Duration>,
+}
+
+impl Sleeper for Forking {
+    fn sleep(&self, d: Duration) {
+        let mut slept = self.slept.lock().expect("lock");
+        *slept += d;
+        let ms = u64::try_from(slept.as_millis()).expect("ms");
+        let pid = 6_000 + self.per_sec * ms / 1_000;
+        self.fs.set("/proc/stat", format!("cpu  {} 2 {} {}\nbtime {BOOT}\n", 1 + ms / 10, 3 + ms / 5, 4 + ms / 10));
+        self.fs.set("/proc/loadavg", format!("1.00 1 1 1/1 {pid}"));
+        self.clock.advance(d);
+    }
+}
+
+/// 100 processes at once on 4 CPUs, 50% system time: whether that is a storm depends on the rate,
+/// which nothing in the listing shows, so the call measures it.
+#[test]
+fn the_rate_is_measured_on_linux_when_it_alone_decides() {
+    for (per_sec, storm) in [(4_000, true), (100, false)] {
+        let fs = linux_fs("1.00 1 1 1/1 6000", MEM16);
+        for i in 0..100 {
+            add_proc(&fs, &proc(5000 + i, "sh", 1, 0, 100_090, None));
+        }
+        let (mut ctx, clock) = ctx_on(Arc::clone(&fs));
+        ctx.sleeper = Arc::new(Forking { fs, clock, per_sec, slept: Mutex::new(Duration::ZERO) });
+        let (_, out, err) = run_with(&ctx, &["load", "--json"]);
+        let m = json(&out);
+        let rate = m["process_storm"]["new_per_sec"].as_f64();
+        assert_eq!(rate, storm.then_some(4_000.0), "{err}{}", m["cause"]);
+    }
+}
+
+#[test]
+fn a_firing_critical_alert_holds_and_names_the_job() {
+    let storm =
+        spectra_host::procstorm::Storm { detail: "7000 living processes named zsh".into(), cwd: "/r/wt1".into(), ..Default::default() };
+    let alert = |key: &str, holds, storm| hostload::FiringAlert {
+        key: key.into(),
+        title: "T".into(),
+        detail: "D".into(),
+        holds,
+        storm,
+        ..Default::default()
+    };
+    let (ctx, _) = ctx_on(linux_fs("1.00 1 1 1/1 1", MEM16));
+    let opts = Options { roots: vec!["/r".into()], sample: GoDuration(0), ..Options::default() };
+    let report = |alerts: &[hostload::FiringAlert]| collect_with(&ctx, &opts, &Extras { alerts, ..Extras::default() }).expect("a report");
+
+    let r = report(&[alert("disk.free", false, None), alert("procs.uid", true, Some(storm))]);
+    assert_eq!((r.verdict.as_str(), r.exit_code, r.reason.as_str()), ("hold", 3, "critical alert procs.uid: D"));
+    assert_eq!((r.cause.kind.as_str(), r.cause.worktree.as_str()), ("process-storm", "wt1"));
+    assert_eq!(r.cause.detail, "7000 living processes named zsh");
+    let mut text = Vec::new();
+    write_text(&mut text, &r);
+    assert!(String::from_utf8_lossy(&text).contains("\nalert    critical  procs.uid  T: D\n"));
+
+    // The call finds the same job itself, and takes over the time the watch first saw it.
+    let (ctx, clock) = ctx_on(storm_fs());
+    let found = collect_with(&ctx, &opts, &Extras::default()).expect("a report").process_storm.expect("a storm");
+    let mut watched = found.clone();
+    watched.since = spectra_base::gojson::GoTime::utc(clock.now() - jiff::SignedDuration::from_mins(20));
+    let alerts = [alert("procs.uid", true, Some(watched.clone()))];
+    let s = collect_with(&ctx, &opts, &Extras { alerts: &alerts, ..Extras::default() }).expect("a report").process_storm.expect("a storm");
+    assert!(s.since == watched.since && s.since != found.since && s.detail.contains("; for at least 20 min; "));
+
+    let r = report(&[alert("disk.free", false, None)]);
+    assert_eq!((r.verdict.as_str(), r.critical_alerts.len()), ("admit", 1), "the caller's thresholds judge the disk");
 }

@@ -112,7 +112,7 @@ jobs:
           name="spectra-desktop-v$VERSION-$TARGET"
           mkdir -p "dist/$name"
           cp README.md CHANGELOG.md "dist/$name/"
-          [ -f LICENSE ] && cp LICENSE "dist/$name/"
+          cp LICENSE-FSL.md "dist/$name/"
           cp "target/$TARGET/release/spectra-desktop" "dist/$name/"
           cd dist
           tar czf "$name.tar.gz" "$name"

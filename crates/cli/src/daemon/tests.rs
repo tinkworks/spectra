@@ -379,11 +379,17 @@ struct LiveDaemon {
 
 impl LiveDaemon {
     fn start(version: &str) -> LiveDaemon {
-        let dir = std::path::PathBuf::from(format!("/tmp/sd-cli-{}", std::process::id()));
+        LiveDaemon::start_with("cli", version, |_| {})
+    }
+
+    /// A live daemon in `/tmp/sd-<name>-<pid>` with `register` adding its methods.
+    fn start_with(name: &str, version: &str, register: impl FnOnce(&Server)) -> LiveDaemon {
+        let dir = std::path::PathBuf::from(format!("/tmp/sd-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir(&dir).expect("temp dir");
         let paths = Paths::in_dir(&dir.join("d").to_string_lossy());
         let server = Server::new(Options { paths: paths.clone(), version: version.into(), ..Options::default() });
+        register(&server);
         let running = server.clone();
         let done = std::thread::spawn(move || {
             let _ = running.run_blocking(std::future::pending());
@@ -480,4 +486,309 @@ fn daemon_focus_without_local_reading_asks_only_the_daemon() {
     assert_eq!(src.frontmost(), None);
     assert_eq!(src.recorded(), None);
     assert!(runner.calls().is_empty());
+}
+
+/// Whether this thread is one of the daemon's own background threads (the CPU tracker's reading
+/// loop, the load table's refresh), whose work no call waits on.
+fn on_background_thread() -> bool {
+    let name = std::thread::current().name().map(str::to_string);
+    name.is_some_and(|n| n == spectra_host::hostload::tracker::TRACKER_THREAD || n == super::loadtable::REFRESH_THREAD)
+}
+
+/// Counts the `ps` and `lsof` runs made outside the daemon's background threads, that is by a call.
+struct CallSpawns {
+    inner: Arc<dyn spectra_base::proc::Runner>,
+    count: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl CallSpawns {
+    fn note(&self, cmd: &spectra_base::proc::Cmd) {
+        if (cmd.name == "ps" || cmd.name == "lsof") && !on_background_thread() {
+            self.count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+}
+
+impl spectra_base::proc::Runner for CallSpawns {
+    fn run(&self, cmd: &spectra_base::proc::Cmd) -> Result<Output, spectra_base::proc::RunError> {
+        self.note(cmd);
+        self.inner.run(cmd)
+    }
+
+    fn run_streaming(
+        &self,
+        cmd: &spectra_base::proc::Cmd,
+        on_stdout: &mut dyn FnMut(&[u8]),
+    ) -> Result<Output, spectra_base::proc::RunError> {
+        self.note(cmd);
+        self.inner.run_streaming(cmd, on_stdout)
+    }
+}
+
+/// Counts the sleeps made outside the daemon's background threads, that is by a call sampling.
+struct CallSleeps {
+    inner: Arc<dyn spectra_base::clock::Sleeper>,
+    count: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl spectra_base::clock::Sleeper for CallSleeps {
+    fn sleep(&self, d: Duration) {
+        if !on_background_thread() {
+            self.count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        self.inner.sleep(d);
+    }
+}
+
+/// #1363: through a warm daemon `spectra load` answers from the daemon's held CPU reading (and,
+/// on macOS, its held process table) instead of sleeping through `--sample` and running `ps`
+/// and `lsof`. The signal is what a call does, not how long it takes, so a slow runner cannot
+/// fail it and a fast one cannot pass it without the fix: the daemon's runner and sleeper count
+/// the `ps`/`lsof` runs and the sleeps a call makes (its background threads excluded). A cold
+/// call samples and collects; once warm (waited for as an event, within a generous cap) a call
+/// does neither, and on macOS says how old the attribution it answered from is. The calls come
+/// back to back, so the held table is never too old to serve.
+#[test]
+fn a_warm_daemon_answers_load_without_sampling_again() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (spawns, sleeps) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let system = Ctx { os: Kind::current(), ..Ctx::system("dev") };
+    let host = Ctx {
+        runner: Arc::new(CallSpawns { inner: Arc::clone(&system.runner), count: Arc::clone(&spawns) }),
+        sleeper: Arc::new(CallSleeps { inner: Arc::clone(&system.sleeper), count: Arc::clone(&sleeps) }),
+        ..system
+    };
+    let live = LiveDaemon::start_with("load", "dev", |server| {
+        let opts = spectra_daemon::daemonhost::Options {
+            collectors: collectors::host_collectors(&host),
+            clock: Arc::clone(&host.clock),
+            timeout: Duration::ZERO,
+            answer_within: Duration::ZERO,
+            alerts: None,
+        };
+        Arc::new(spectra_daemon::daemonhost::Service::new(opts)).register(server);
+    });
+    let ctx = live.ctx("dev");
+    let mac = ctx.os.resolve() != Kind::Linux;
+    // A hold names a cause, so its answers are always attributed: forced by asking for more free
+    // memory than any host has, whatever the host's load. The backoff floor is off, so a runner with
+    // little free memory still gets a hold, not a backoff.
+    let opts = crate::load::Options { min_free_gb: 1e9, backoff_free_gb: 0.0, ..crate::load::Options::default() };
+    let mut err = Vec::new();
+    // What one call cost: (ps/lsof runs, sleeps) it made, and its report.
+    let mut ask = || {
+        let before = (spawns.load(Ordering::SeqCst), sleeps.load(Ordering::SeqCst));
+        let rep = crate::reports::load_via_daemon(&ctx, &opts, &mut err).expect("the daemon answers load.report");
+        ((spawns.load(Ordering::SeqCst) - before.0, sleeps.load(Ordering::SeqCst) - before.1), rep)
+    };
+    let ((cold_spawns, cold_sleeps), cold) = ask();
+    assert!(cold_sleeps > 0, "a cold daemon samples the window by sleeping, and the counter sees it");
+    assert!(!mac || cold_spawns > 0, "a cold macOS daemon runs ps and lsof itself, and the counter sees it");
+    assert_eq!(cold.attribution_age_ms, None, "the cold call's table is its own");
+    assert!(cold.storm_checked && !cold.notes.iter().any(|n| n.contains("older than this spectra")), "{:?}", cold.notes);
+    let cap = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let (cost, _) = ask();
+        if cost == (0, 0) {
+            break;
+        }
+        assert!(std::time::Instant::now() < cap, "the daemon still samples or collects for each call: {cost:?} (ps/lsof runs, sleeps)");
+    }
+    for _ in 0..3 {
+        let (cost, rep) = ask();
+        assert_eq!(cost, (0, 0), "a warm call runs no ps/lsof and does not sleep (ps/lsof runs, sleeps)");
+        assert!(!rep.top_rss.is_empty(), "the processes are attributed");
+        assert_eq!(rep.verdict, "hold");
+        assert_eq!(rep.attribution_age_ms.is_some(), mac, "macOS answers from the held table and says how old it is");
+        let age = rep.attribution_age_ms.unwrap_or(0);
+        assert!(u128::try_from(age).is_ok_and(|a| a <= super::loadtable::SERVE_WITHIN.as_millis()), "a table {age} ms old was served");
+        // macOS's aggregate HOST_CPU_LOAD_INFO often stands still for a second, so a window
+        // there can count no ticks and report no host CPU, held or slept (#1360 moves it).
+        assert!(rep.host_cpu_pct.is_some() || mac, "host CPU comes from the held reading");
+    }
+    assert!(err.is_empty(), "{}", String::from_utf8_lossy(&err));
+}
+
+/// A macOS context whose `ps` and `lsof` answer one process, on a clock the test moves: 8 CPUs at
+/// a load of 1.00 with about 150 GiB available, so the default thresholds admit and a load limit
+/// of 0.1 per CPU holds. `spawns` counts the `ps` and `lsof` runs made by a call, not by the
+/// table's background refresh.
+fn table_ctx(clock: &Arc<spectra_base::clock::FakeClock>) -> (Ctx, Arc<FakeRunner>, Arc<std::sync::atomic::AtomicUsize>) {
+    use spectra_host::process::{FixedProcesses, PS_COLUMNS};
+    let runner = Arc::new(FakeRunner::new());
+    runner.on_stdout(
+        spectra_base::proc::match_exact("ps", &["-axwwo", PS_COLUMNS]),
+        "9 1 0.0 1000 100 501 me Sat May 2 22:37:01 2026 /usr/bin/other\n",
+    );
+    runner.on_stdout(spectra_base::proc::match_exact("ps", &["-axwwo", "pid=,comm="]), "");
+    runner.on_stdout(Box::new(|c| c.name == "lsof"), "p9\nfcwd\nn/work\n");
+    runner.on_stdout(spectra_base::proc::match_exact("sysctl", &["-n", "vm.loadavg"]), "{ 1.00 1.00 1.00 }\n");
+    runner.on_stdout(
+        spectra_base::proc::match_exact("vm_stat", &[]),
+        "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                          10000000.\n",
+    );
+    let spawns = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let ctx = Ctx {
+        os: Kind::Darwin,
+        clock: Arc::clone(clock) as _,
+        runner: Arc::new(CallSpawns { inner: Arc::clone(&runner) as _, count: Arc::clone(&spawns) }),
+        processes: Arc::new(FixedProcesses::default()),
+        load: Arc::new(spectra_host::hostload::FixedLoad { cpus: 8, ..Default::default() }),
+        sleeper: Arc::new(spectra_base::clock::FakeSleeper::new()),
+        ..Ctx::system("dev")
+    };
+    (ctx, runner, spawns)
+}
+
+fn ps_runs(r: &FakeRunner) -> usize {
+    r.calls().iter().filter(|c| c.name == "ps").count()
+}
+
+fn fake_clock() -> Arc<spectra_base::clock::FakeClock> {
+    Arc::new(spectra_base::clock::FakeClock::new(jiff::Timestamp::from_second(1_000_000).expect("time")))
+}
+
+/// A held table on `clock`'s monotonic time.
+fn held_table(ctx: &Ctx, clock: &Arc<spectra_base::clock::FakeClock>) -> Arc<super::loadtable::LoadTable> {
+    Arc::new(super::loadtable::LoadTable::with_monotonic(ctx, Arc::clone(clock) as _))
+}
+
+/// Waits (as an event, within a generous cap) until a table newer than `at` is held.
+fn wait_refresh(held: &super::loadtable::LoadTable, at: Option<Duration>) {
+    let cap = std::time::Instant::now() + Duration::from_secs(10);
+    while held.held_at() == at {
+        assert!(std::time::Instant::now() < cap, "the background refresh never landed");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// `--sample 0`, so no call waits a CPU window: what is counted is only the table.
+fn no_sample(opts: crate::load::Options) -> crate::load::Options {
+    crate::load::Options { sample: spectra_base::gojson::GoDuration(0), ..opts }
+}
+
+fn hold_opts() -> crate::load::Options {
+    no_sample(crate::load::Options { max_load_per_cpu: 0.1, ..crate::load::Options::default() })
+}
+
+fn admit_opts() -> crate::load::Options {
+    no_sample(crate::load::Options::default())
+}
+
+/// One `load.report` through `held`: its report and the `ps`/`lsof` runs it made itself.
+fn ask(
+    held: &Arc<super::loadtable::LoadTable>,
+    ctx: &Ctx,
+    spawns: &std::sync::atomic::AtomicUsize,
+    opts: &crate::load::Options,
+) -> (spectra_host::hostload::Report, usize) {
+    let before = spawns.load(std::sync::atomic::Ordering::SeqCst);
+    let rep = super::loadtable::report(held, ctx, opts, crate::load::Extras::default()).expect("report");
+    (rep, spawns.load(std::sync::atomic::Ordering::SeqCst) - before)
+}
+
+// #1363: the daemon holds `load`'s process table, serves it while young, and refreshes it in the
+// background once a second old; a table older than SERVE_WITHIN is never served.
+#[test]
+fn the_held_load_table_is_served_while_young_and_refreshed() {
+    use super::loadtable::{REFRESH_AFTER, SERVE_WITHIN};
+    let clock = fake_clock();
+    let (ctx, runner, _) = table_ctx(&clock);
+    let held = held_table(&ctx, &clock);
+    assert!(held.fresh().is_none(), "nothing is held yet");
+    let first = held.collect(&ctx);
+    assert_eq!((first.procs.len(), first.cwds.get(&9).map(String::as_str)), (1, Some("/work")));
+    assert_eq!(ps_runs(&runner), 2, "collected once: the table and the comm listing");
+    assert_eq!(held.fresh().expect("held").age, Duration::ZERO, "a young table is served as held");
+    assert_eq!(ps_runs(&runner), 2, "and not collected again");
+
+    clock.advance(REFRESH_AFTER);
+    let at = held.held_at();
+    assert_eq!(held.fresh().expect("served while it refreshes").age, REFRESH_AFTER);
+    wait_refresh(&held, at);
+    assert_eq!(ps_runs(&runner), 4, "refreshed once in the background");
+
+    clock.advance(SERVE_WITHIN);
+    let at = held.held_at();
+    assert_eq!(held.fresh().expect("served at the limit").age, SERVE_WITHIN, "a table exactly SERVE_WITHIN old is still served");
+    wait_refresh(&held, at);
+    clock.advance(SERVE_WITHIN + Duration::from_millis(1));
+    assert!(held.fresh().is_none(), "a table older than SERVE_WITHIN is not served");
+
+    let linux = Ctx { os: Kind::Linux, ..ctx };
+    let on_linux = Arc::new(super::loadtable::LoadTable::new(&linux));
+    assert!(!on_linux.holds() && on_linux.fresh().is_none(), "Linux collects its own");
+}
+
+// #1363 review: a hold names a cause, so once the held table is older than SERVE_WITHIN the call
+// collects its own (and waits for it) instead of blaming processes from before the burst.
+#[test]
+fn a_hold_is_never_attributed_from_a_table_older_than_serve_within() {
+    use super::loadtable::SERVE_WITHIN;
+    let clock = fake_clock();
+    let (ctx, _, spawns) = table_ctx(&clock);
+    let held = held_table(&ctx, &clock);
+    let hold = hold_opts();
+    let (rep, ran) = ask(&held, &ctx, &spawns, &hold);
+    assert_eq!((rep.verdict.as_str(), ran, rep.attribution_age_ms), ("hold", 3, None), "a cold hold runs ps twice and lsof once itself");
+    assert_eq!((rep.process_count, rep.top_rss.len()), (1, 1), "and is attributed");
+    let (rep, ran) = ask(&held, &ctx, &spawns, &hold);
+    assert_eq!((ran, rep.attribution_age_ms), (0, Some(0)), "a hold right after it is answered from the held table");
+
+    for gap in [Duration::from_secs(45), SERVE_WITHIN + Duration::from_millis(1)] {
+        clock.advance(gap);
+        let (rep, ran) = ask(&held, &ctx, &spawns, &hold);
+        assert_eq!(ran, 3, "a hold {gap:?} after the table was collected collects its own");
+        assert_eq!((rep.attribution_age_ms, rep.process_count), (None, 1), "attributed from this call's table");
+        assert_ne!(rep.cause.kind, spectra_host::hostload::analyze::CAUSE_UNATTRIBUTED);
+    }
+}
+
+// #1363 review: an admit needs no cause, so with no young table it answers at once, unattributed
+// (no rows, cause `unattributed`), and starts a refresh so a call soon after is attributed.
+#[test]
+fn an_admit_without_a_young_table_answers_at_once_unattributed() {
+    use super::loadtable::SERVE_WITHIN;
+    use spectra_host::hostload::analyze::CAUSE_UNATTRIBUTED;
+    let clock = fake_clock();
+    let (ctx, runner, spawns) = table_ctx(&clock);
+    let held = held_table(&ctx, &clock);
+    let admit = admit_opts();
+    for when in ["cold", "after SERVE_WITHIN"] {
+        let at = held.held_at();
+        let (rep, ran) = ask(&held, &ctx, &spawns, &admit);
+        assert_eq!((rep.verdict.as_str(), ran, rep.attribution_age_ms), ("admit", 0, None), "{when}: the admit waits on no ps or lsof");
+        assert_eq!(rep.cause.kind, CAUSE_UNATTRIBUTED, "{when}: {:?}", rep.cause);
+        assert!(rep.top_cpu.is_empty() && rep.top_rss.is_empty() && rep.families.is_empty() && rep.dirs.is_empty());
+        assert_eq!(rep.process_count, 0);
+        wait_refresh(&held, at);
+        let (rep, ran) = ask(&held, &ctx, &spawns, &admit);
+        assert_eq!((ran, rep.attribution_age_ms, rep.process_count), (0, Some(0), 1), "{when}: the refresh attributes the next call");
+        clock.advance(SERVE_WITHIN + Duration::from_millis(1));
+    }
+    assert!(ps_runs(&runner) >= 4, "the refreshes ran ps");
+}
+
+// #1363 review (p3): the held table's age is monotonic. A wall clock stepped back neither leaves
+// the table reported 0 ms old past SERVE_WITHIN nor keeps it from being replaced; one stepped
+// forward does not age it.
+#[test]
+fn a_wall_clock_step_does_not_freeze_or_age_the_held_table() {
+    use super::loadtable::SERVE_WITHIN;
+    let clock = fake_clock();
+    let (ctx, _, spawns) = table_ctx(&clock);
+    let held = held_table(&ctx, &clock);
+    let hold = hold_opts();
+    let start = spectra_base::clock::Clock::now(clock.as_ref());
+    let (_, ran) = ask(&held, &ctx, &spawns, &hold);
+    assert_eq!(ran, 3);
+    clock.set(start.checked_add(jiff::SignedDuration::from_hours(1)).expect("time"));
+    let (rep, ran) = ask(&held, &ctx, &spawns, &hold);
+    assert_eq!((ran, rep.attribution_age_ms), (0, Some(0)), "a step forward does not age the table");
+    clock.set(start.checked_sub(jiff::SignedDuration::from_hours(1)).expect("time"));
+    clock.advance(SERVE_WITHIN + Duration::from_millis(1));
+    let (rep, ran) = ask(&held, &ctx, &spawns, &hold);
+    assert_eq!((ran, rep.attribution_age_ms), (3, None), "after a step back the table still expires and is replaced");
+    let (rep, ran) = ask(&held, &ctx, &spawns, &hold);
+    assert_eq!((ran, rep.attribution_age_ms), (0, Some(0)), "the replacement is served");
 }

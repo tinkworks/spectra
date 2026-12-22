@@ -325,7 +325,7 @@ fn a_blocked_store_never_blocks_probes_or_subscribers() {
     };
     for i in 0..22 {
         let pid = 10 + i;
-        b.set_argv(pid, &format!("parent argv {pid}"));
+        b.set_argv(pid, &format!("/parent/{pid} argv"));
         b.set(parent_rows(pid, 7));
         svc.tick_spawn(&CancelToken::new()).expect("probe");
         if i == 0 {
@@ -340,7 +340,11 @@ fn a_blocked_store_never_blocks_probes_or_subscribers() {
     }
     assert!(wait_for(Duration::from_secs(1), || received.load(Ordering::SeqCst) >= 22));
     assert_eq!(received.load(Ordering::SeqCst), 22, "subscriber events");
-    assert!(last.lock().expect("lock").contains("parent argv 31"), "stale subscriber payload: {}", last.lock().expect("lock"));
+    assert!(
+        last.lock().expect("lock").contains("/parent/31 (1 more argument)"),
+        "stale subscriber payload: {}",
+        last.lock().expect("lock")
+    );
     let (current, alerts) = svc.current();
     for _ in 0..20 {
         svc.enqueue_for_test(current.spawn.clone().expect("spawn"), alerts[0].clone());
@@ -348,7 +352,7 @@ fn a_blocked_store_never_blocks_probes_or_subscribers() {
     assert!(svc.spawn_persist_dropped_for_test() > 0, "expected persistence queue drops");
     assert!(
         alerts.len() == 1
-            && alerts[0].detail.contains("parent argv 31")
+            && alerts[0].detail.contains("/parent/31 (1 more argument)")
             && current.spawn.as_ref().is_some_and(|s| s.top_parents[0].pid == 31),
         "latest attribution: {:?} {alerts:?}",
         current.spawn
@@ -506,4 +510,133 @@ fn spawn_config_values_are_validated() {
         "{:?}",
         cfg.spawn
     );
+}
+
+/// A test that started 20 minutes ago and `n` shells of its group, all new at `now`.
+fn storm_rows(first: i64, n: i64, now: GoTime) -> Vec<SpawnProcess> {
+    let parent = SpawnProcess { pid: 10, ppid: 1, pgid: 10, uid: 501, comm: "flaky-test".into(), start: at(-1_200) };
+    let child = |i| SpawnProcess { pid: first + i, ppid: 10, pgid: 10, uid: 501, comm: "sh".into(), start: now };
+    std::iter::once(parent).chain((0..n).map(child)).collect()
+}
+
+#[test]
+fn a_process_storm_alerts_on_the_second_probe_and_clears_after_three() {
+    let clk = clock(0);
+    let (db, _dir) = test_db();
+    let b = FakeSpawnBackend::new(100_000, 100_000);
+    b.set_argv(10, "/work/x/flaky-test --token hunter2 --nocapture");
+    let svc = Service::new(spawn_opts(TestStore::new(db), b.clone(), clk.clone()));
+    let storm_alert = |svc: &Arc<Service>| svc.current().1.into_iter().find(|a| a.key == "process.storm");
+    let probe = |rows: Vec<SpawnProcess>| {
+        b.set(rows);
+        svc.tick_spawn(&CancelToken::new()).expect("probe");
+        clk.advance(Duration::from_secs(5));
+    };
+    let ended = |now| storm_rows(100, 3, now);
+    probe(storm_rows(100, 600, at(0)));
+    assert!(storm_alert(&svc).is_none(), "one probe is a burst");
+    probe(storm_rows(100, 600, at(0)));
+    let a = storm_alert(&svc).expect("the alert");
+    let s = a.spawn.as_ref().and_then(|s| s.storm.as_ref()).expect("the storm");
+    assert_eq!((a.severity.as_str(), s.pgid, s.processes), ("warn", 10, 601));
+    assert_eq!(a.detail, s.detail);
+    assert_eq!(s.since, at(-1_200));
+    let top = &a.spawn.as_ref().expect("spawn").top_parents[0];
+    assert_eq!((top.pid, top.argv.as_str()), (10, "/work/x/flaky-test (3 more arguments)"));
+    for secs in [10, 15] {
+        probe(ended(at(secs)));
+        assert!(storm_alert(&svc).is_some(), "still firing at {secs}");
+    }
+    probe(ended(at(20)));
+    assert!(storm_alert(&svc).is_none());
+    svc.stop_spawn_persister();
+}
+
+#[test]
+fn a_storm_of_groups_keeps_the_time_it_was_first_seen() {
+    let clk = clock(0);
+    let (db, _dir) = test_db();
+    let b = FakeSpawnBackend::new(100_000, 100_000);
+    let svc = Service::new(spawn_opts(TestStore::new(db), b.clone(), clk.clone()));
+    for probe in 0..4 {
+        let first = 100 + probe * 2_000;
+        let rows =
+            (first..first + 1_100).map(|pid| SpawnProcess { pid, ppid: 1, pgid: pid, uid: 501, comm: "sh".into(), start: at(probe * 5) });
+        b.set(rows.collect());
+        svc.tick_spawn(&CancelToken::new()).expect("probe");
+        clk.advance(Duration::from_secs(5));
+    }
+    let storm = svc.current().0.spawn.and_then(|s| s.storm).expect("the storm");
+    assert_eq!((storm.by.as_str(), storm.since), ("command", at(0)));
+    assert!(storm.detail.contains("; for at least 15 s; "), "the first probe's time");
+    svc.stop_spawn_persister();
+}
+
+#[test]
+fn another_alert_of_the_probe_names_the_job_instead_of_a_second_alert() {
+    let clk = clock(0);
+    let (db, _dir) = test_db();
+    let b = FakeSpawnBackend::new(1_000, 100_000);
+    let svc = Service::new(spawn_opts(TestStore::new(db), b.clone(), clk.clone()));
+    for probe in 0..3 {
+        b.set(storm_rows(100 + probe * 1_000, 800, at(probe * 5)));
+        svc.tick_spawn(&CancelToken::new()).expect("probe");
+        clk.advance(Duration::from_secs(5));
+    }
+    let alerts = svc.critical_alerts();
+    assert_eq!(alerts.iter().map(|a| a.key.as_str()).collect::<Vec<_>>(), ["procs.uid", "spawn.rate"]);
+    for a in &alerts {
+        assert!(a.holds && a.detail.contains("oldest living parent flaky-test (pid 10"), "{}", a.key);
+        assert_eq!(a.storm.as_ref().map(|s| s.pgid), Some(10));
+    }
+    assert!(svc.current().1.iter().all(|a| a.key != "process.storm"));
+    svc.stop_spawn_persister();
+}
+
+/// A simulator boot: 620 new processes in one probe, each with a group and a name of its own, are
+/// critical by rate, but nothing a caller must wait for.
+#[test]
+fn a_spawn_rate_holds_only_with_a_storm_in_two_probes_in_a_row() {
+    let clk = clock(0);
+    let (db, _dir) = test_db();
+    let b = FakeSpawnBackend::new(100_000, 100_000);
+    let svc = Service::new(spawn_opts(TestStore::new(db), b.clone(), clk.clone()));
+    let probe = |rows: Vec<SpawnProcess>| {
+        b.set(rows);
+        svc.tick_spawn(&CancelToken::new()).expect("probe");
+        clk.advance(Duration::from_secs(5));
+        let alerts = svc.critical_alerts();
+        assert_eq!(alerts.iter().map(|a| a.key.as_str()).collect::<Vec<_>>(), ["spawn.rate"]);
+        (alerts[0].holds, alerts[0].storm.is_some())
+    };
+    let boot = |first: i64, start: i64| -> Vec<SpawnProcess> {
+        (first..first + 620)
+            .map(|pid| SpawnProcess { pid, ppid: 1, pgid: pid, uid: 501, comm: format!("sim{pid}"), start: at(start) })
+            .collect()
+    };
+    probe_first(&b, &svc, &clk);
+    for i in 0..3 {
+        assert_eq!(probe(boot(1_000 * (i + 1), i * 5 + 5)), (false, false), "boot, probe {i}");
+    }
+    assert_eq!(probe(storm_rows(10_000, 800, at(20))), (false, false), "a storm in one probe");
+    assert_eq!(probe(storm_rows(11_000, 800, at(25))), (true, true), "in two");
+    assert_eq!(probe(boot(20_000, 30)), (false, false), "over at the first probe without one");
+    svc.stop_spawn_persister();
+}
+
+/// The first probe has no earlier one to count new processes from.
+fn probe_first(b: &Arc<FakeSpawnBackend>, svc: &Arc<Service>, clk: &FakeClock) {
+    b.set(storm_rows(100, 3, at(0)));
+    svc.tick_spawn(&CancelToken::new()).expect("probe");
+    clk.advance(Duration::from_secs(5));
+}
+
+#[test]
+fn load_and_disk_alerts_are_reported_but_do_not_hold() {
+    let clk = clock(0);
+    let (db, _dir) = test_db();
+    let svc = Service::new(spawn_opts(TestStore::new(db), FakeSpawnBackend::new(0, 0), clk));
+    svc.fire_for_test(&["disk.free", "load.high", "mem.available"]);
+    let holds: Vec<(String, bool)> = svc.critical_alerts().into_iter().map(|a| (a.key, a.holds)).collect();
+    assert_eq!(holds, [("disk.free".to_string(), false), ("load.high".to_string(), false), ("mem.available".to_string(), true)]);
 }

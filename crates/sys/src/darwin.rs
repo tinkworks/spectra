@@ -376,6 +376,8 @@ pub fn procargs2(pid: i32) -> io::Result<Vec<u8>> {
 pub struct ProcRow {
     pub pid: i32,
     pub ppid: i32,
+    /// The process group.
+    pub pgid: i32,
     /// The real uid.
     pub uid: u32,
     pub comm: String,
@@ -425,17 +427,22 @@ fn pids_returned(got: c_int, slots: usize) -> usize {
 fn proc_row(pid: c_int) -> ProcRow {
     let mut info = MaybeUninit::<libc::proc_bsdinfo>::zeroed();
     let size = size_of::<libc::proc_bsdinfo>() as c_int;
-    // SAFETY: `info` is a zeroed `proc_bsdinfo` of `size` bytes, the struct this flavor fills.
-    let n = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, info.as_mut_ptr().cast::<c_void>(), size) };
-    if n != size {
-        return ProcRow { pid, ppid: 0, uid: 0, comm: String::new(), start_sec: 0, start_usec: 0, known: false };
+    // The second try, argument 1, also finds a zombie: it holds its slot of the process limits.
+    let filled = [0, 1].into_iter().any(|zombies| {
+        // SAFETY: `info` is a zeroed `proc_bsdinfo` of `size` bytes, the struct this flavor fills.
+        let n = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, zombies, info.as_mut_ptr().cast::<c_void>(), size) };
+        n == size
+    });
+    if !filled {
+        return ProcRow { pid, ppid: 0, pgid: 0, uid: 0, comm: String::new(), start_sec: 0, start_usec: 0, known: false };
     }
-    // SAFETY: the call filled the whole struct (n == size), which holds only integers and arrays.
+    // SAFETY: a call filled the whole struct (n == size), which holds only integers and arrays.
     let info = unsafe { info.assume_init() };
     let comm: Vec<u8> = info.pbi_comm.iter().map(|&c| c as u8).take_while(|&b| b != 0).collect();
     ProcRow {
         pid,
         ppid: i32::try_from(info.pbi_ppid).unwrap_or(0),
+        pgid: i32::try_from(info.pbi_pgid).unwrap_or(0),
         uid: info.pbi_ruid,
         comm: String::from_utf8_lossy(&comm).into_owned(),
         start_sec: i64::try_from(info.pbi_start_tvsec).unwrap_or(0),
@@ -487,6 +494,24 @@ mod tests {
         // SAFETY: a null buffer with size 0 only asks how many pids the list holds.
         let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) } as usize;
         assert!(rows.len() * 2 >= count, "{} rows of {count} pids", rows.len());
+    }
+
+    #[test]
+    fn list_processes_has_the_group_and_a_zombie() {
+        let own = list_processes().expect("list").into_iter().find(|r| r.pid == own_pid()).expect("own row");
+        // SAFETY: getpgrp takes no arguments and cannot fail.
+        assert_eq!(own.pgid, unsafe { libc::getpgrp() });
+        #[allow(clippy::disallowed_methods)] // a real child, left unreaped until its row is read
+        let mut child = std::process::Command::new("/usr/bin/true").spawn().expect("spawn");
+        let pid = child.id() as i32;
+        let mut info = MaybeUninit::<libc::siginfo_t>::zeroed();
+        // SAFETY: `info` is a writable siginfo_t; WNOWAIT leaves the child a zombie.
+        let rc = unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, info.as_mut_ptr(), libc::WEXITED | libc::WNOWAIT) };
+        let row = list_processes().expect("list").into_iter().find(|r| r.pid == pid);
+        child.wait().expect("wait");
+        assert_eq!(rc, 0);
+        let row = row.expect("the zombie is listed");
+        assert!(row.known && row.ppid == own_pid() && row.pgid == own.pgid, "{row:?}");
     }
 
     #[test]

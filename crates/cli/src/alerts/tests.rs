@@ -397,3 +397,155 @@ fn health_text_sorts_kinds_by_cpu() {
         "Load: 1.00 / 2.00 / 3.00 across 8 cores\nMemory: normal, swap 12 MiB, free 41.2%\nDisk free: 100.0 GB\nTop kinds by CPU:\n  go 80.0%\n  node 12.5%\nTop processes:\n  gopls (pid 7) 80.0% CPU, 512 MiB RSS\nActive alerts: 1\n  [warn] T: D\n"
     );
 }
+
+/// A daemon running the real host-watch service over a database in its own temp dir, with one
+/// critical memory-pressure alert firing.
+struct LiveDaemon {
+    daemon: TestDaemon,
+    svc: Arc<spectra_daemon::hostwatch::Service>,
+    id: String,
+}
+
+struct Critical;
+
+impl spectra_daemon::hostwatch::Sampler for Critical {
+    fn collect(&self, _: &spectra_base::proc::CancelToken) -> Result<Sample, String> {
+        Ok(Sample {
+            at: GoTime::utc(Timestamp::now()),
+            ncpu: 4,
+            memory_pressure: "critical".into(),
+            data_free_gb: 100.0,
+            ..Sample::default()
+        })
+    }
+}
+
+fn live_daemon() -> LiveDaemon {
+    use spectra_daemon::hostwatch::{SampleStore, Service, ServiceOptions};
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let dir = format!("/tmp/spm-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let paths = Paths::in_dir(&dir);
+    let db: Arc<dyn SampleStore> = Arc::new(spectra_store::store::Db::open(&std::path::Path::new(&dir).join("w.db")).expect("database"));
+    let svc = Service::new(ServiceOptions {
+        collector: Some(Arc::new(Critical)),
+        store: Some(db),
+        interval: Duration::from_secs(3600),
+        ..ServiceOptions::default()
+    });
+    svc.tick(&spectra_base::proc::CancelToken::new()).expect("tick");
+    let server = Server::new(Options { paths: paths.clone(), version: "dev".into(), ..Options::default() });
+    spectra_daemon::hostwatch::register_methods(&server, &svc);
+    let (done_tx, done) = std::sync::mpsc::channel();
+    let running = server.clone();
+    std::thread::spawn(move || {
+        let _ = done_tx.send(running.run_blocking(std::future::pending()));
+    });
+    let started = (0..500).any(|_| {
+        let up = WatchClient::connect(None, &paths).is_some();
+        if !up {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        up
+    });
+    assert!(started, "server did not start");
+    let id = svc.alerts("firing", 10).expect("alerts")[0].id.clone();
+    LiveDaemon { daemon: TestDaemon { paths, server, done }, svc, id }
+}
+
+impl Drop for LiveDaemon {
+    fn drop(&mut self) {
+        self.svc.stop_spawn_persister();
+    }
+}
+
+fn json_of(out: &str) -> serde_json::Value {
+    serde_json::from_str(out).unwrap_or_else(|e| panic!("{e}: {out}"))
+}
+
+#[test]
+fn an_alert_is_marked_changed_cleared_and_listed_by_mark() {
+    let d = live_daemon();
+    let ctx = ctx_with(Arc::new(AtPaths(d.daemon.paths.clone())), &[]);
+    let id = d.id.as_str();
+
+    let (code, out, err) = run_alerts(&ctx, &["mark", id, "noise", "--note", "a build", "--json"]);
+    assert_eq!(code, 0, "{err}");
+    let m = &json_of(&out)[0]["mark"];
+    assert!(m["label"] == "noise" && m["by"] == "cli" && m["note"] == "a build" && m["at"].is_string(), "{out}");
+
+    let (code, out, err) = run_alerts(&ctx, &["mark", "--by", "reviewer", id, "useful"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.starts_with("SEVERITY") && out.contains("MARK") && out.contains("useful"), "{out}");
+    let (_, out, _) = run_alerts(&ctx, &["--state", "all", "--mark", "useful", "--json"]);
+    let listed = json_of(&out);
+    assert!(listed[0]["id"] == id && listed[0]["mark"]["by"] == "reviewer" && listed[0]["mark"].get("note").is_none(), "{out}");
+    for (filter, want) in [("useful", 1), ("noise", 0), ("marked", 1), ("unmarked", 0)] {
+        let (code, out, err) = run_alerts(&ctx, &["--mark", filter, "--json"]);
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(json_of(&out).as_array().map_or(0, Vec::len), want, "--mark {filter}: {out}");
+    }
+
+    let (code, out, _) = run_alerts(&ctx, &["unmark", id, "--json"]);
+    assert!(code == 0 && json_of(&out)[0].get("mark").is_none(), "{out}");
+    let (_, out, _) = run_alerts(&ctx, &["--mark", "unmarked", "--json"]);
+    assert_eq!(json_of(&out)[0]["id"], id);
+    let (_, out, _) = run_alerts(&ctx, &[]);
+    assert!(!out.contains("MARK"), "an unmarked listing keeps its columns: {out}");
+}
+
+#[test]
+fn export_prints_one_marked_alert_with_its_samples_per_line() {
+    let d = live_daemon();
+    let ctx = ctx_with(Arc::new(AtPaths(d.daemon.paths.clone())), &[]);
+    let (code, out, err) = run_alerts(&ctx, &["export"]);
+    assert!(code == 0 && out.is_empty(), "nothing is marked yet: {out}{err}");
+    assert_eq!(run_alerts(&ctx, &["mark", &d.id, "useful"]).0, 0);
+    let (code, out, err) = run_alerts(&ctx, &["export", "--mark", "useful"]);
+    assert_eq!(code, 0, "{err}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 1, "{out}");
+    let row = json_of(lines[0]);
+    assert!(row["alert"]["id"] == d.id.as_str() && row["alert"]["mark"]["label"] == "useful", "{out}");
+    assert!(row["samples"].as_array().is_some_and(|s| s.len() == 1 && s[0]["memory_pressure"] == "critical"), "{out}");
+    let (_, out, _) = run_alerts(&ctx, &["export", "--mark", "noise"]);
+    assert!(out.is_empty(), "{out}");
+}
+
+#[test]
+fn a_mark_on_an_unknown_alert_is_an_error() {
+    let d = live_daemon();
+    let ctx = ctx_with(Arc::new(AtPaths(d.daemon.paths.clone())), &[]);
+    for args in [&["mark", "nope", "noise"][..], &["unmark", "nope"][..]] {
+        let (code, out, err) = run_alerts(&ctx, args);
+        assert!(code == 1 && out.is_empty() && err.contains("unknown alert id"), "{args:?}: {out}{err}");
+    }
+}
+
+#[test]
+fn the_mark_arguments_parse() {
+    let parse = |args: &[&str]| {
+        let args: Vec<String> = args.iter().map(ToString::to_string).collect();
+        parse_options(&args, &mut Vec::new())
+    };
+    let o = parse(&["mark", "a1", "noise", "--note", "n", "--by", "me"]).expect("mark");
+    assert!(o.mode == Mode::Mark && o.id == "a1" && o.mark == "noise" && o.note == "n" && o.by == "me", "{o:?}");
+    let o = parse(&["mark", "--json", "a1", "useful"]).expect("flags first");
+    assert!(o.id == "a1" && o.mark == "useful" && o.by == "cli" && o.as_json, "{o:?}");
+    let o = parse(&["unmark", "a1"]).expect("unmark");
+    assert!(o.mode == Mode::Unmark && o.id == "a1" && o.mark.is_empty(), "{o:?}");
+    assert_eq!(parse(&["export"]).expect("export").mark, "marked");
+    assert_eq!(parse(&["--mark", "unmarked"]).expect("list filter").mark, "unmarked");
+    for bad in [
+        &["mark", "a1"][..],
+        &["mark", "a1", "maybe"],
+        &["mark", "a1", "noise", "extra"],
+        &["unmark"],
+        &["unmark", "a1", "noise"],
+        &["export", "--mark", "unmarked"],
+        &["--mark", "maybe"],
+        &["ack", "a1", "--mark", "noise"],
+    ] {
+        assert!(parse(bad).is_none(), "{bad:?} parsed");
+    }
+}

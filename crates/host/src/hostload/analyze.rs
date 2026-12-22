@@ -22,7 +22,12 @@ pub const CAUSE_INDEXING: &str = "indexing";
 pub const CAUSE_ROOTS: &str = "roots";
 pub const CAUSE_OTHER: &str = "other";
 pub const CAUSE_NONE: &str = "none";
+/// One job starts processes without end, or holds very many ([`crate::procstorm`]).
+pub const CAUSE_PROCESS_STORM: &str = "process-storm";
 pub const CAUSE_DISK: &str = "disk";
+/// No process table was read for this answer (a daemon's admit, #1363): nothing is attributed,
+/// rather than attributing from an old table.
+pub const CAUSE_UNATTRIBUTED: &str = "unattributed";
 
 /// A worktree root as typed, plus its symlink-resolved form (`lsof` reports resolved cwds, such
 /// as `/private/tmp` for `/tmp`).

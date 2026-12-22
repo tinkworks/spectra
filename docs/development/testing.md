@@ -136,7 +136,7 @@ from the same pinned tear `rev` as `tear-pbt` (#1289).
 | `mcp-jobs` | `crates/mcp/tear` | `JobStore` on a fake clock; gated tools start, finish, fail, cancel, are polled and are read, two actions per step | `one-terminal-state`, `cancelled-never-succeeds`, `results-kept-until-read` | `evict-early`: one finished job kept instead of 32 |
 
 ```bash
-scripts/tear-install.sh          # the tear CLI, from the checkout Cargo.lock pins (~/.cargo/bin)
+scripts/tear-install.sh          # the tear CLI of the pinned release, by SHA-256 (~/.cargo/bin)
 make tear                        # every model, 200 trials each (CI's `tear` job)
 make tear TEAR_ARGS='--plant-bug --runs 50'   # each model fails on its planted bug
 tear test crates/mcp/tear --test mcp-jobs --replay tpbt1_... --twice   # replay a failure twice
@@ -203,6 +203,7 @@ properties) and `MC<Name>.cfg` (which of them are checked, and the bounds):
 | Model | Properties | Bound |
 | --- | --- | --- |
 | `PublishCrates` (`scripts/publish-crates.sh` resume) | no crate uploaded twice or before its dependencies; a crate already on crates.io is never uploaded; a successful job published every crate; reruns end in a successful job | four crates, any already-published subset, up to two crashes or 429s, five cargo runs per job |
+| `HelperTokens` (the helper's confirmation tokens: [launchd mutation](../design/helper-launchd-mutation.md), [process terminate](../design/helper-process-terminate.md)) | single use, even when refused busy or rate-limited; no act on a target whose bound facts changed; no token accepted 60 s or more after prepare, by the clock read when the execution takes it (as `launchd.rs` does); at most four live tokens per uid per store, and a prepare that makes room drops the preparing uid's oldest; at most one change in flight; no launchd token valid for terminate, nor for a uid other than the one that asked for it at prepare | `MCHelperTokens`: two concurrent requests, two uids, two targets, two tokens, one fact change; `MCHelperTokensEviction` (same properties): one request, one uid, one target, five tokens; `MCHelperTokensEvictionUids` (same properties): one request, two uids, two targets, three tokens, one live token per uid, so an eviction happens while the other uid holds a token |
 | `DaemonLifecycle` (daemon start, requests, host-watch ticks, shutdown, `ensure_running` reconnect) | one daemon holds the lock and the socket at a time; no tick takes effect after shutdown or in a daemon refused the lock; shutdown always completes; a client without a connection eventually has a served one | four spawned daemons, two clients, one shutdown (requested or idle), two ticks |
 
 The PlusCal translation is not committed: `scripts/tlc.sh` copies the specs to a scratch
@@ -214,7 +215,7 @@ sha256 in the script:
 ```bash
 scripts/tlc.sh                    # every model
 scripts/tlc.sh MCPublishCrates
-scripts/test-tlc.sh               # what must fail does, and each property catches its mutant
+scripts/test-tlc.sh               # what must fail does, and each property catches its mutant, for both models
 ```
 
 The script downloads release binaries. Where there is none for the platform (dive on macOS), or
@@ -229,6 +230,22 @@ protects.
 Before you change either version, compare it once with Java's TLC, by hand: translate each spec
 with `pcal.trans` and with `dive translate --compat=tlc`, and check that the definitions are the
 same and that TLC and tlx report the same verdict and distinct states.
+
+`HelperTokens` abstracts a target's facts to one version per pid, the rate limit to a
+nondeterministic refusal, and the final re-check and signal to one step: the design's remaining
+race between the kqueue poll and `kill(2)` is out of scope.
+
+The properties compare what an execution did with what `prepare` was asked for (a ghost record per
+prepare), not with what it stored, so a token bound to the wrong uid, method or facts is caught.
+The mutex and eviction properties need two concurrent requests and five tokens, so they are
+checked by `MCHelperTokens` (mutex), `MCHelperTokensEviction` (the oldest of five) and `MCHelperTokensEvictionUids` (only the preparing uid's token is dropped). The limit of one in the last config only makes two uids reach it in a small model; `AtMostFourLive` is checked with the limit of four in the other two.
+
+The code each model step follows: `execute` in `crates/helper/src/launchd.rs` takes the token,
+then applies the rate limit, then `try_lock`s the one-change mutex, then checks the uid, the
+method, the expiry and the facts. `crates/helper/src/systemd.rs` (the Linux helper) repeats that
+order with its own store, so the model's "launchd" store stands for either. The terminate method
+is only proposed ([design](../design/helper-process-terminate.md)): its half of the model checks
+the design, not code.
 
 Trace validation keeps a model tied to the code. `DaemonLifecycleTrace.tla` replays recorded
 event sequences as steps of `DaemonLifecycle`, one event per step, so TLC reports a deadlock at
@@ -394,7 +411,7 @@ it goes in prose with its issue in [the Rust port design](../design/rust-port.md
 | `complexity` | clippy's `cognitive_complexity` only (threshold 15 in `clippy.toml`) |
 | `static-analysis` | `cargo clippy --all-targets --all-features -D warnings` |
 | `check-licenses` / `security` | `cargo deny check licenses` / `cargo deny check advisories bans sources`; `security` also runs `scripts/check-rules.sh` ([Written rules](#written-rules-and-cargolock-changes)) |
-| `codeql-analysis` | CodeQL for Rust and the workflows |
+| `codeql-analysis` | CodeQL for Rust and the workflows; on a pull request only when it changes a path CodeQL reads (`codeql-scope`, `scripts/codeql-scope.sh`) |
 | `core-boundary` | `scripts/check_no_remote_rust.sh` |
 | `docs` | mkdocs nav, lychee and `mkdocs build --strict` |
 
@@ -407,7 +424,8 @@ five at once), so `ci.yml`'s `test` is the only macOS job a pull request starts:
 there as a scoped step, never as a new job. `ci.yml` cancels a pull request's superseded run;
 runs on `main` are never cancelled.
 `.github/workflows/kani.yml` runs the Kani proofs ([Kani proofs](#kani-proofs)); not required yet.
-`.github/workflows/tlc.yml` checks the TLA+ models ([TLA+ models](#tla-models)); not required yet.
+`.github/workflows/tlc.yml` checks the TLA+ models and runs their mutants
+([TLA+ models](#tla-models)); not required yet.
 `.github/workflows/frozen-properties.yml` fails a PR that changes a frozen property file
 ([Frozen properties](#frozen-properties)); not required yet.
 
@@ -442,7 +460,10 @@ pass. `ci.yml`'s `ci-ok` job is the stable one to require: it needs `test`,
 `complexity`, `static-analysis`, `security`, `check-licenses`,
 `codeql-analysis`, `core-boundary`, `validate-workflows` and every
 `mcp-stdio-linux` matrix entry, and fails unless each of them succeeded (a
-skip counts as a failure). Keep `docs` required on its own, because `scripts/ci-backend.sh`
+skip counts as a failure). The one accepted skip is `codeql-analysis` on a pull request that
+changes no path CodeQL reads: `codeql-scope` succeeded and said `codeql=false`
+(`scripts/ci-ok.sh`, tested by `scripts/test-codeql-gate.sh`). A job skipped by its `if:` reports
+success, so the ruleset's own `codeql-analysis` check doesn't wait on it. Keep `docs` required on its own, because `scripts/ci-backend.sh`
 moves that check between GitHub and Buildkite. `JUnit Test Report` and
 `CodeQL` are reported by apps, not jobs, so the gate does not cover them.
 

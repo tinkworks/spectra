@@ -19,7 +19,7 @@ feature, so the Rust API and every other build are unchanged without it.
 - **Filesystem only at the store path.** With the `persist` feature, the SQLite store opens at
   `EngineConfig.store_path`, through `kae-spectra-store` (which creates the parent directory,
   mode 0700). Nothing else touches the filesystem. Without `persist`, a store path is refused.
-- **No `unsafe` written here.** The workspace forbids it outside `kae-spectra-sys`, which this
+- **No `unsafe` written here.** The workspace forbids it outside `spectra-sys`, which this
   crate does not use directly, and the lint stays on with `ffi`. The `extern "C"` scaffolding
   the bindings call is expanded from UniFFI's macros (`uniffi::setup_scaffolding!`,
   `#[uniffi::export]` and the derives) and its runtime (`uniffi_core`); the `unsafe_code` lint
@@ -213,7 +213,7 @@ found points at the snapshot just saved, which pruning always keeps.
 
 `kae-spectra-rules` checks for `aarch64-apple-ios`. Its Android check fails locally only because
 this machine's NDK is incomplete (`ring`'s C build). It was not used: the rules crate evaluates the
-desktop snapshot model (CEL, YAML rule files, `kae-spectra-host`, `-jvm` and `-macos` collectors),
+desktop snapshot model (CEL, YAML rule files, `spectra-host`, `-jvm` and `-macos` collectors),
 and its only mobile-relevant piece, `tracker_facts`, is a thin wrapper over
 `spectra_intel::Dataset::summarize`. The mobile core computes the same tracker facts from
 `kae-spectra-intel` directly, as the `mobile-tracker-contact` finding, and leaves CEL and the YAML

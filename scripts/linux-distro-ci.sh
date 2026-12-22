@@ -40,7 +40,7 @@ OUT=target/$TARGET/ci
 # The crates with Linux backends: host facts (hostos), processes, network, storage, sysinfo,
 # toolchain (base, host), the certificate and protocol parsers host uses (netcore), the snapshot store, the privileged helper, and the CLI with its
 # contract replays.
-CRATES="kae-spectra-base kae-spectra-netcore kae-spectra-host kae-spectra-store kae-spectra-helper kae-spectra"
+CRATES="kae-spectra-base kae-spectra-netcore spectra-host kae-spectra-store kae-spectra-helper kae-spectra"
 MANIFEST=$OUT/distro-tests
 
 TEST_USER=spectra-ci

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use spectra_base::clock::Sleeper;
+use spectra_base::clock::{Clock, Sleeper, sleep_sliced};
 use spectra_base::fs::{DirEntry, FileInfo, Fs};
 use spectra_base::proc::{Cmd, Output, RunError, Runner};
 use spectra_cli::api::Ctx;
@@ -22,17 +22,13 @@ const SLICE: Duration = Duration::from_millis(20);
 /// Waits `d` or until the call is cancelled, in slices of the inner sleeper.
 struct CancelSleeper {
     inner: Arc<dyn Sleeper>,
+    clock: Arc<dyn Clock>,
     cancel: Cancel,
 }
 
 impl Sleeper for CancelSleeper {
     fn sleep(&self, d: Duration) {
-        let mut left = d;
-        while !left.is_zero() && !self.cancel.is_cancelled() {
-            let step = left.min(SLICE);
-            self.inner.sleep(step);
-            left -= step;
-        }
+        sleep_sliced(self.inner.as_ref(), self.clock.as_ref(), d, SLICE, &|| self.cancel.is_cancelled());
     }
 }
 
@@ -113,7 +109,7 @@ impl Runner for StepRunner {
 /// and, when `steps` and the call reports progress, the load report's phases announced.
 pub fn for_call(base: &Ctx, call: &CallCtx, steps: bool) -> Ctx {
     let mut ctx = base.clone();
-    ctx.sleeper = Arc::new(CancelSleeper { inner: Arc::clone(&base.sleeper), cancel: call.cancel.clone() });
+    ctx.sleeper = Arc::new(CancelSleeper { inner: Arc::clone(&base.sleeper), clock: Arc::clone(&base.clock), cancel: call.cancel.clone() });
     if steps && call.progress.is_some() {
         ctx.sleeper = Arc::new(StepSleeper { inner: Arc::clone(&ctx.sleeper), call: call.clone() });
         ctx.fs = Arc::new(StepFs { inner: Arc::clone(&base.fs), call: call.clone() });

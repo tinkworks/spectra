@@ -359,11 +359,21 @@
           "number"
         ]
       },
+      "host_cpu_window_ms": {
+        "type": "integer"
+      },
       "elapsed_ms": {
         "type": "integer"
       },
       "process_count": {
         "type": "integer"
+      },
+      "attribution_age_ms": {
+        "type": [
+          "null",
+          "integer"
+        ],
+        "minimum": 0
       },
       "cgroup": {
         "type": [
