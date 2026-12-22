@@ -77,6 +77,7 @@ pub use spectra_netcore::netproto;
 pub mod netstate;
 pub mod nettop;
 pub mod orphans;
+pub mod outline;
 pub mod owner;
 pub mod powerlog;
 pub mod powerreport;

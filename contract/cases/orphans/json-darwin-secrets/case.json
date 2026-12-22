@@ -1,0 +1,162 @@
+{
+  "args": [
+    "orphans",
+    "--json",
+    "--root",
+    "/Users/user/wts"
+  ],
+  "cwd": "/Users/user/wts",
+  "details": {
+    "810": {
+      "thread_count": 1,
+      "bsd_name": "curl",
+      "executable_path": "/usr/bin/curl"
+    },
+    "811": {
+      "thread_count": 1,
+      "bsd_name": "curl",
+      "executable_path": "/usr/bin/curl"
+    },
+    "812": {
+      "thread_count": 1,
+      "bsd_name": "helm",
+      "executable_path": "/usr/local/bin/helm"
+    },
+    "813": {
+      "thread_count": 1,
+      "bsd_name": "srv",
+      "executable_path": "/usr/local/bin/srv"
+    },
+    "814": {
+      "thread_count": 1,
+      "bsd_name": "agentd",
+      "executable_path": "/Library/Dev/iOS 26.5.simruntime/RuntimeRoot/usr/libexec/agentd"
+    },
+    "815": {
+      "thread_count": 1,
+      "bsd_name": "env",
+      "executable_path": "/usr/bin/env"
+    },
+    "816": {
+      "thread_count": 1,
+      "bsd_name": "git",
+      "executable_path": "/usr/bin/git"
+    }
+  },
+  "exists": [
+    "/Users/user/wts/lane1/.git",
+    "/Users/user/wts/lane2/.git",
+    "/Users/user/repo/.git"
+  ],
+  "memory_bytes": 17179869184,
+  "now": "2026-11-23T10:00:00Z",
+  "os": "darwin",
+  "self_pid": 4242,
+  "tz_offset": -21600,
+  "argv": {
+    "810": [
+      "curl",
+      "--user",
+      "me:hunter2-a",
+      "https://h.example/x?token=hunter2-b"
+    ],
+    "811": [
+      "curl",
+      "-d",
+      "{\"password\": \"hunter2-c\"}",
+      "/services/T0/hunter2-d"
+    ],
+    "812": [
+      "/usr/local/bin/helm",
+      "install",
+      "--set",
+      "db.password=hunter2-e",
+      "/Users/user/wts/lane1/chart"
+    ],
+    "813": [
+      "srv: --password hunter2-f",
+      "",
+      ""
+    ],
+    "814": [
+      "hunter2-g",
+      "/tmp/in put/hunter2-h"
+    ],
+    "815": [
+      "env",
+      "TOKEN=hunter2-i",
+      "/usr/bin/git",
+      "push"
+    ],
+    "816": [
+      "git",
+      "push",
+      "--key",
+      "/tmp/hunter2-j"
+    ]
+  },
+  "origins": {
+    "response": {
+      "recording_since": "2026-11-23T04:00:00Z",
+      "records": 3,
+      "max_records": 4096,
+      "answers": [
+        {
+          "pid": 810,
+          "start_time": "2026-11-23T07:00:00Z",
+          "found": true,
+          "record": {
+            "pid": 810,
+            "start_time": "2026-11-23T07:00:00Z",
+            "ppid": 200,
+            "parent_start_time": "2026-11-23T05:00:00Z",
+            "parent_comm": "zsh",
+            "comm": "curl",
+            "cwd": "/Users/user/wts/lane1",
+            "first_seen": "2026-11-23T07:00:00Z",
+            "last_seen": "2026-11-23T07:00:00Z",
+            "baseline": true
+          },
+          "ancestors": [
+            {
+              "pid": 200,
+              "start_time": "2026-11-23T05:00:00Z"
+            },
+            {
+              "pid": 100,
+              "start_time": "2026-11-23T04:00:00Z"
+            }
+          ]
+        }
+      ],
+      "ancestors": [
+        {
+          "pid": 200,
+          "start_time": "2026-11-23T05:00:00Z",
+          "ppid": 100,
+          "parent_start_time": "2026-11-23T04:00:00Z",
+          "parent_comm": "claude",
+          "comm": "zsh",
+          "argv": "/bin/zsh -c TOKEN=hunter2-l npm start",
+          "outline": "/bin/zsh (2 more arguments)",
+          "cwd": "/Users/user/wts/lane1",
+          "first_seen": "2026-11-23T07:00:00Z",
+          "last_seen": "2026-11-23T07:00:00Z",
+          "baseline": true
+        },
+        {
+          "pid": 100,
+          "start_time": "2026-11-23T04:00:00Z",
+          "ppid": 1,
+          "comm": "claude",
+          "argv": "claude --api-key hunter2-m",
+          "cwd": "/Users/user/wts/lane1",
+          "first_seen": "2026-11-23T07:00:00Z",
+          "last_seen": "2026-11-23T07:00:00Z",
+          "baseline": true
+        }
+      ]
+    },
+    "unavailable": ""
+  }
+}

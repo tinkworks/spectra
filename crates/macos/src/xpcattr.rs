@@ -16,6 +16,7 @@ use spectra_base::env::Env;
 use spectra_base::gojson::{self, GoDuration};
 use spectra_base::hostos::{Kind, Unsupported};
 use spectra_base::proc::{Cmd, RunError, Runner};
+use spectra_host::outline;
 use spectra_host::process::Info;
 
 use crate::detect::gopath;
@@ -44,6 +45,7 @@ pub struct Client {
     #[serde(skip_serializing_if = "gojson::is_empty")]
     pub name: String,
     #[serde(skip_serializing_if = "gojson::is_empty")]
+    /// The part of it that may be shown, see [`spectra_host::outline`].
     pub command_line: String,
     /// Samples (`sample`) or ports (`lsmp`).
     pub weight: i64,
@@ -189,7 +191,7 @@ pub fn resolve(weights: &BTreeMap<i64, i64>, procs: &[Info]) -> Vec<Client> {
             }
             if let Some(p) = by_pid.get(&pid) {
                 c.name = proc_name(p);
-                c.command_line.clone_from(&p.full_command_line);
+                c.command_line = outline::of_unread(p).1;
                 c.chain = parent_chain(p, &by_pid);
                 c.launcher = launcher_of(&c.chain);
             }

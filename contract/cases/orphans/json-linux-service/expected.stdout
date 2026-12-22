@@ -18,7 +18,7 @@
           "cwd_missing": false,
           "cwd_unreadable": false,
           "command": "sleep",
-          "command_line": "sleep 600",
+          "command_line": "sleep (1 more argument)",
           "descendants": 0,
           "subtree_rss_kib": 98304,
           "daemon_by_design": false,

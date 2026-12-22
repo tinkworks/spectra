@@ -13,7 +13,7 @@
         "ppid": 100,
         "user": "user",
         "command": "slot",
-        "command_line": "slot run",
+        "command_line": "slot (1 more argument)",
         "cwd": "/Users/user/wts/lane1",
         "matched": "/Users/user/wts/lane1",
         "started": "2026-11-22T16:53:20-06:00",

@@ -15,6 +15,7 @@ use spectra_base::logger::{Logger, Value};
 use spectra_base::proc::CancelToken;
 use spectra_host::goerr::quote;
 use spectra_host::hostcpu::{self, Ticks};
+use spectra_host::outline::{Program, linux_argv, outline};
 use spectra_host::process::parse_proc_args2;
 use spectra_host::procstorm::{self, Details, Newest, Proc, Reading, Storm, Thresholds};
 
@@ -47,6 +48,10 @@ pub trait SpawnBackend: Send + Sync {
     /// The arguments with their boundaries; empty when unreadable.
     fn args(&self, pid: i64) -> Vec<String> {
         self.argv(pid).unwrap_or_default().split_whitespace().map(str::to_string).collect()
+    }
+    /// Who `pid` is; `comm` is its name in [`SpawnBackend::list`].
+    fn program(&self, _pid: i64, comm: &str) -> Program {
+        Program::from_kernel(comm)
     }
     /// The host's cumulative CPU ticks; `None` leaves a storm's system time unmeasured.
     fn cpu_ticks(&self) -> Option<Ticks> {
@@ -132,6 +137,10 @@ struct BackendDetails<'a>(&'a dyn SpawnBackend);
 impl Details for BackendDetails<'_> {
     fn argv(&self, pid: i64) -> Vec<String> {
         self.0.args(pid)
+    }
+
+    fn program(&self, pid: i64, comm: &str) -> Program {
+        self.0.program(pid, comm)
     }
 
     fn cwd(&self, pid: i64) -> String {
@@ -274,7 +283,7 @@ pub(super) fn attribute_spawn(state: &mut SpawnState, processes: &[SpawnProcess]
     state.top_parents.truncate(5);
     if read_argv {
         for parent in &mut state.top_parents {
-            parent.argv = procstorm::outline(&parent.comm, &backend.args(parent.pid));
+            parent.argv = outline(&backend.program(parent.pid, &parent.comm), &backend.args(parent.pid));
         }
     }
     state.top_commands = commands.into_iter().map(|(comm, count)| SpawnCommand { comm: comm.to_string(), count }).collect();
@@ -456,7 +465,11 @@ impl SpawnBackend for LinuxBackend {
     }
 
     fn args(&self, pid: i64) -> Vec<String> {
-        procstorm::linux_argv(self.fs.as_ref(), pid)
+        linux_argv(self.fs.as_ref(), pid)
+    }
+
+    fn program(&self, pid: i64, comm: &str) -> Program {
+        Program::from_linux(self.fs.as_ref(), pid, comm)
     }
 
     fn cpu_ticks(&self) -> Option<Ticks> {

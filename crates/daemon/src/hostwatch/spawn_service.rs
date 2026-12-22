@@ -11,7 +11,8 @@ use serde_json::value::RawValue;
 use spectra_base::gojson::{self, GoTime};
 use spectra_base::logger::Value;
 use spectra_base::proc::CancelToken;
-use spectra_host::{procstorm, spawnorigin};
+use spectra_host::outline::outline;
+use spectra_host::spawnorigin;
 
 use super::engine::STORM_KEY;
 use super::model::{Alert, Condition, Event, LimitUsage, Sample, SpawnState, usage};
@@ -128,7 +129,9 @@ impl Service {
         let cwds = backend.cwds(cancel, &pids).unwrap_or_default();
         for k in pending {
             let argv = backend.argv(k.pid).unwrap_or_default();
-            self.origins.set_detail(k, &argv, cwds.get(&k.pid).map_or("", String::as_str));
+            let comm = processes.iter().find(|p| p.pid == k.pid).map_or("", |p| p.comm.as_str());
+            let shown = outline(&backend.program(k.pid, comm), &backend.args(k.pid));
+            self.origins.set_detail(k, &argv, &shown, cwds.get(&k.pid).map_or("", String::as_str));
         }
     }
 
@@ -171,7 +174,7 @@ impl Service {
         let cache = tracker.argv.get_or_insert_with(BTreeMap::new);
         cache.retain(|pid, _| state.top_parents.iter().any(|p| p.pid == *pid));
         for parent in &mut state.top_parents {
-            let read = || procstorm::outline(&parent.comm, &backend.args(parent.pid));
+            let read = || outline(&backend.program(parent.pid, &parent.comm), &backend.args(parent.pid));
             parent.argv = cache.entry(parent.pid).or_insert_with(read).clone();
         }
     }

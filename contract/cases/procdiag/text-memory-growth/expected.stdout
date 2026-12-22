@@ -1,5 +1,5 @@
 === pid 80 (grow) — memory-growth ===
-  cmd:      /usr/bin/app --serve
+  cmd:      /usr/bin/app (1 more argument)
   sampled:  1.0s, 1 thread(s) (S=1)
   cpu:      0% of one core
   memory:   rss 120 MiB (+20.0 MiB/s), anon 120 MiB, swap 400 MiB

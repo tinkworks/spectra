@@ -1,0 +1,135 @@
+//! No secret gets into an outline, whatever shape its argument has. Every secret here is made up
+//! and holds `hunter2`.
+
+use super::*;
+use crate::testfs::MapFs;
+
+fn argv(line: &str) -> Vec<String> {
+    line.split('|').map(str::to_string).collect()
+}
+
+fn program(given: &str, kernel: &str, exe: &str) -> Program {
+    Program { given: given.into(), kernel: kernel.into(), exe: exe.into() }
+}
+
+#[test]
+fn shows_program_subcommand_and_paths_only() {
+    for (given, want) in [
+        ("cargo|nextest|run|--workspace", "cargo nextest (2 more arguments)"),
+        ("bash|/work/x/run.sh|hunter2", "bash /work/x/run.sh (1 more argument)"),
+        ("cp|./a|../b/c", "cp ./a ../b/c"),
+        ("/usr/bin/git|push|/tmp/r", "/usr/bin/git push /tmp/r"),
+        // The issue's four shapes: a flag's value, a URL, a JSON body, key=value.
+        ("curl|--user|me:hunter2", "curl (2 more arguments)"),
+        ("curl|https://h.example/x?token=hunter2", "curl (1 more argument)"),
+        ("curl|-d|{\"password\": \"hunter2\"}", "curl (2 more arguments)"),
+        ("helm|install|--set|db.password=hunter2", "helm (3 more arguments)"),
+        // What looks like a path.
+        ("srv|--password=/hunter2", "srv (1 more argument)"),
+        ("srv|--key|/tmp/hunter2|--port|80", "srv (4 more arguments)"),
+        ("srv|/tmp/x?sig=hunter2", "srv (1 more argument)"),
+        ("srv|/hunter2/x", "srv (1 more argument)"),
+        ("curl|/services/T0/B0/hunter2", "curl (1 more argument)"),
+        ("mount_smbfs|//me:hunter2@host/share", "mount_smbfs (1 more argument)"),
+        ("mount|//host/hunter2", "mount (1 more argument)"),
+        ("srv|/tmp/a b hunter2", "srv (1 more argument)"),
+        // Only a known program's plain word is a subcommand.
+        ("login|hunter", "login (1 more argument)"),
+        ("git|Hunter2", "git (1 more argument)"),
+        ("git|-c|hunter", "git (2 more arguments)"),
+        // An environment before the command, and a command in a shell's argument.
+        ("env|TOKEN=hunter2|/usr/bin/srv", "env /usr/bin/srv (1 more argument)"),
+        ("sh|-c|TOKEN=hunter2 srv", "sh (2 more arguments)"),
+    ] {
+        let argv = argv(given);
+        let name = base(&argv[0]).to_string();
+        assert_eq!(outline(&Program::from_kernel(&name), &argv), want, "{given}");
+    }
+    assert_eq!(outline(&Program::from_kernel("x"), &[]), "");
+}
+
+#[test]
+fn a_program_cannot_name_itself() {
+    let exe = "/opt/x/bin/srv";
+    for (argv0, program, want) in [
+        ("hunter2", program("hunter2", "", exe), exe),
+        ("hunter2", program("hunter2", "srv", ""), "srv"),
+        ("hunter2/x", program("x", "srv", exe), exe),
+        ("srv: --password hunter2", program("srv: --password hunter2", "srv", ""), "srv"),
+        ("srv: --password hunter2", program("srv: --password hunter2", "", ""), "unknown"),
+        ("srv: --password hunter2", program("srv", "", ""), "srv"),
+        ("srv\u{1b}[2J", program("srv\u{1b}[2J", "sr\u{1b}v", ""), "sr?v"),
+        // Its own name in another form.
+        ("-zsh", program("-zsh", "zsh", "/bin/zsh"), "-zsh"),
+        ("python3", program("python3", "Python", "/opt/P/Python"), "python3"),
+        ("/opt/a-program-with-a-long-name", program("", "a-program-with-a", ""), "/opt/a-program-with-a-long-name"),
+        ("/Apps/My App", program("My App", "My App", "/Apps/My App"), "/Apps/My App"),
+        // Neither name from the kernel: a plain one is taken.
+        ("/opt/x/srv", program("srv", "", ""), "/opt/x/srv"),
+    ] {
+        assert_eq!(outline(&program, &[argv0.to_string()]), want, "{argv0} {program:?}");
+        assert!(!program.name().contains("hunter2") || program.kernel.is_empty() && program.exe.is_empty(), "{program:?}");
+    }
+    assert_eq!(program("tmux: server", "", "/usr/bin/tmux").name(), "tmux");
+    assert_eq!(program("tmux: server", "", "").name_beside("/bin/tmux (1 more argument)"), "tmux");
+    assert_eq!(program("srv: hunter2", "", "").name_beside(""), UNKNOWN);
+    assert_eq!(program("My App", "My App", "").name(), "My App");
+    assert_eq!(program("srv --password hunter2", "", "").name(), UNKNOWN);
+}
+
+#[test]
+fn a_joined_line_shows_only_its_program() {
+    let app = program("My App", "", "/Applications/My App");
+    for (program, line, want) in [
+        (program("srv", "", ""), "srv /tmp/hunter2", "srv (arguments not shown)"),
+        (program("srv", "", ""), "/opt/srv", "/opt/srv"),
+        (program("git", "", ""), "git hunter", "git (arguments not shown)"),
+        (app.clone(), "/Applications/My App", "/Applications/My App"),
+        (app.clone(), "/Applications/My App --key hunter2", "/Applications/My App (arguments not shown)"),
+        (app, "/Applications/My Apphunter2 x", "/Applications/My App (arguments not shown)"),
+        (program("hunter2", "", "/bin/srv"), "hunter2 --x", "/bin/srv (arguments not shown)"),
+    ] {
+        assert_eq!(unread(&program, line), want, "{line}");
+    }
+}
+
+#[test]
+fn a_listed_process_is_read_from_the_kernel() {
+    let runner = spectra_base::proc::FakeRunner::new();
+    let env = spectra_base::env::MapEnv::default();
+    let clock = spectra_base::clock::FakeClock::new(jiff::Timestamp::UNIX_EPOCH);
+    let fs = MapFs::new([("/proc/7/cmdline", "srv\0--key\0hunter2\0")]);
+    let tz = jiff::tz::TimeZone::UTC;
+    let details = process::Details { executable_path: "/opt/srv".into(), ..Default::default() };
+    let argv = ["srv", "--key", "hunter2"].map(String::from).to_vec();
+    let mac = process::FixedProcesses { details: [(7, details)].into(), argv: [(7, argv)].into(), ..Default::default() };
+    let seams = |os, source| Seams { os, runner: &runner, env: &env, fs: &fs, clock: &clock, source, tz: &tz, proc_fs: "" };
+    let listed = |line: &str, exe: &str| Info {
+        pid: 7,
+        command: "srv".into(),
+        full_command_line: line.into(),
+        executable_path: exe.into(),
+        ..Info::default()
+    };
+    let none = process::FixedProcesses::default();
+    for (s, exe) in [(seams(Kind::Darwin, &mac), ""), (seams(Kind::Linux, &none), "/opt/srv")] {
+        assert_eq!(of_listed(&s, &listed("srv --key hunter2", exe)), ("srv".into(), "srv (2 more arguments)".into()));
+        // Another process has the pid by now.
+        assert_eq!(of_listed(&s, &listed("srv /tmp/hunter2", exe)).1, "srv (arguments not shown)");
+    }
+}
+
+#[test]
+fn a_long_outline_is_cut_but_keeps_its_count() {
+    let mut args = vec!["cp".to_string(), "hunter2".to_string()];
+    args.extend((0..100).map(|i| format!("/tmp/{i}")));
+    let line = outline(&Program::from_kernel("cp"), &args);
+    assert!(line.ends_with("\u{2026} (1 more argument)") && line.chars().count() < 230, "{line}");
+}
+
+#[test]
+fn a_linux_program_is_its_executable() {
+    let fs = MapFs::new([("/proc/7/cmdline", "hunter2\0--x\0")]).with_links([("/proc/7/exe", "/usr/bin/srv")]);
+    let p = Program::from_linux(&fs, 7, "hunter2");
+    assert_eq!(outline(&p, &linux_argv(&fs, 7)), "/usr/bin/srv (1 more argument)");
+}

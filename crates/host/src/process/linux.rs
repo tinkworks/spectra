@@ -157,7 +157,7 @@ fn parse_linux_stat(data: &[u8]) -> Option<LinuxStat> {
 
 /// Go's `readExeLink`: the kernel-reported executable, and whether it was deleted. Kernel threads
 /// and (without privilege) other users' processes have no readable link.
-fn read_exe_link(fs: &dyn Fs, dir: &str) -> (String, bool) {
+pub fn read_exe_link(fs: &dyn Fs, dir: &str) -> (String, bool) {
     let Ok(target) = fs.read_link(Path::new(&format!("{dir}/exe"))) else { return (String::new(), false) };
     let target = target.to_string_lossy().into_owned();
     match target.strip_suffix(DELETED_SUFFIX) {

@@ -26,6 +26,8 @@ use serde::{Deserialize, Serialize};
 use spectra_base::fs::Fs;
 use spectra_base::gojson::{self, GoTime};
 
+use crate::outline::{Program, outline};
+
 /// The pids macOS hands out before it starts over (`PID_MAX`, less the ones it never reuses).
 pub const DARWIN_PID_CYCLE: i64 = 99_900;
 /// Linux's default `kernel.pid_max`, for when it can't be read.
@@ -123,7 +125,7 @@ pub struct Parent {
     pub pid: i64,
     pub command: String,
     pub started_at: GoTime,
-    /// The part of it that may be shown, see [`outline`]; absent when unreadable.
+    /// The part of it that may be shown, see [`crate::outline`]; absent when unreadable.
     #[serde(skip_serializing_if = "gojson::is_empty")]
     pub command_line: String,
 }
@@ -172,49 +174,10 @@ pub struct Storm {
 /// Reads what a listing leaves out, for the one or few processes a storm names.
 pub trait Details {
     fn argv(&self, pid: i64) -> Vec<String>;
+    /// Who `pid` is; `comm` is its name in the listing.
+    fn program(&self, pid: i64, comm: &str) -> Program;
     /// Empty when unreadable.
     fn cwd(&self, pid: i64) -> String;
-}
-
-/// The argv of a Linux process, from `/proc/<pid>/cmdline`.
-pub fn linux_argv(fs: &dyn Fs, pid: i64) -> Vec<String> {
-    let Ok(data) = fs.read(Path::new(&format!("/proc/{pid}/cmdline"))) else { return Vec::new() };
-    let text = String::from_utf8_lossy(&data);
-    let text = text.trim_end_matches('\0');
-    if text.is_empty() { Vec::new() } else { text.split('\0').map(str::to_string).collect() }
-}
-
-/// Programs whose first argument is a subcommand when it is a plain word.
-const WITH_SUBCOMMAND: &[&str] = &[
-    "brew", "bun", "bundle", "cargo", "docker", "gh", "git", "go", "gradle", "gradlew", "just", "kubectl", "make", "npm", "npx", "pnpm",
-    "rustup", "spectra", "swift", "uv", "yarn",
-];
-
-/// What of a command line may be shown, stored and sent: the program, its subcommand, the paths
-/// that are arguments of their own, and how many arguments are left out. Any other argument can hold
-/// a secret, and so can a path that follows a flag. `name` stands in for an `argv[0]` that is no
-/// plain path, as a process can put anything there.
-pub fn outline(name: &str, argv: &[String]) -> String {
-    let Some(program) = argv.first() else { return String::new() };
-    let plain = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || "/._-".contains(c));
-    let mut shown = vec![if plain(program) { program.as_str() } else { name }];
-    let base = program.rsplit('/').next().unwrap_or_default();
-    for (i, pair) in argv.windows(2).enumerate() {
-        let (before, arg) = (&pair[0], pair[1].as_str());
-        let word = i == 0 && WITH_SUBCOMMAND.contains(&base) && arg.len() <= 20 && arg.starts_with(|c: char| c.is_ascii_lowercase());
-        let subcommand = word && arg.chars().all(|c| c.is_ascii_lowercase() || c == '-');
-        let path = ["/", "./", "../"].iter().any(|p| arg.starts_with(p)) && plain(arg) && (i == 0 || !before.starts_with('-'));
-        if subcommand || path {
-            shown.push(arg);
-        }
-    }
-    let hidden = argv.len() - shown.len();
-    let line: String = shown.join(" ").chars().take(200).collect();
-    match hidden {
-        0 => line,
-        1 => format!("{line} (1 more argument)"),
-        n => format!("{line} ({n} more arguments)"),
-    }
 }
 
 /// Linux's `kernel.pid_max`, or its default when it can't be read.
@@ -309,7 +272,7 @@ impl Found {
         if let Some(d) = details {
             let old_enough = |start: Timestamp| nanos_between(start, now) >= DETAIL_MIN_AGE;
             if let Some(p) = storm.parent.as_mut().filter(|p| old_enough(p.started_at.instant)) {
-                p.command_line = outline(&p.command, &d.argv(p.pid));
+                p.command_line = outline(&d.program(p.pid, &p.command), &d.argv(p.pid));
                 storm.cwd = d.cwd(p.pid);
             }
             for (_, pid) in asked.into_iter().filter(|(start, _)| old_enough(*start)) {

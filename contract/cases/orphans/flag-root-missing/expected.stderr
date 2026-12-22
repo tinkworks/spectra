@@ -9,6 +9,8 @@ be the parent of live work. Known daemonize-by-design tools are listed
 separately and left out of the exit code and --pids.
 
 Flags:
+  -full-command-lines
+    	Show every argument, for a person at their own terminal. Not the default, because arguments can hold passwords and tokens, and output ends up in logs and agents' transcripts
   -json
     	Emit JSON instead of text
   -min-age duration

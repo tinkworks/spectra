@@ -18,6 +18,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use spectra_base::gojson::{self, GoTime};
 
+use crate::outline;
 use crate::process::{Info, sub_nanos};
 
 pub use report::{LIMITATIONS, MIN_WINDOW, Report, ReportDeps, ReportOptions, build_report};
@@ -116,6 +117,7 @@ pub struct Holder {
     pub user: String,
     pub command: String,
     #[serde(skip_serializing_if = "gojson::is_empty")]
+    /// The part of it that may be shown, see [`crate::outline`].
     pub command_line: String,
     #[serde(skip_serializing_if = "gojson::is_empty")]
     pub cwd: String,
@@ -361,7 +363,7 @@ fn new_holder(t: &Table<'_>, p: &Info, s: &Sample, cwd: &str, matched: &str, tre
         ppid: p.ppid,
         user: p.user.clone(),
         command: p.command.clone(),
-        command_line: p.full_command_line.clone(),
+        command_line: outline::of_unread(p).1,
         cwd: cwd.to_string(),
         matched: matched.to_string(),
         started: p.start_time,

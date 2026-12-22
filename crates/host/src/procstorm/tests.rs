@@ -182,6 +182,10 @@ impl Details for Fake {
     fn cwd(&self, _: i64) -> String {
         "/work/x".into()
     }
+
+    fn program(&self, _: i64, comm: &str) -> Program {
+        Program { given: comm.into(), ..Program::default() }
+    }
 }
 
 #[test]
@@ -199,6 +203,10 @@ impl Details for NeverAsked {
         panic!("argv of {pid}, which just started")
     }
 
+    fn program(&self, pid: i64, _: &str) -> Program {
+        panic!("program of {pid}, which just started")
+    }
+
     fn cwd(&self, pid: i64) -> String {
         panic!("cwd of {pid}, which just started")
     }
@@ -211,29 +219,6 @@ fn a_process_that_just_started_is_not_asked_for_details() {
     procs.extend((0..900).map(|i| row(5_000 + i, 4_000, 4_000, "sh", 1_800 - i)));
     let s = assess(&reading(&procs, None), &Thresholds::default()).expect("a storm").describe(Some(&NeverAsked));
     assert_eq!(s.parent.expect("the parent").command_line, "");
-}
-
-#[test]
-fn a_command_line_shows_program_subcommand_and_paths_only() {
-    for (given, want) in [
-        ("cargo|nextest|run|--workspace", "cargo nextest (2 more arguments)"),
-        ("sh|-c|curl -d hunter2 example.com", "sh (2 more arguments)"),
-        ("bash|/work/x/run.sh|hunter2", "bash /work/x/run.sh (1 more argument)"),
-        ("cp|./a|../b/c", "cp ./a ../b/c"),
-        ("srv|--key|/hunter2|--port|80", "srv (4 more arguments)"),
-        ("curl|--user|me:hunter2|https://h/x", "curl (3 more arguments)"),
-        ("srv|/x?sig=hunter2", "srv (1 more argument)"),
-        // Only a known program's plain word is a subcommand.
-        ("login|hunter", "login (1 more argument)"),
-        ("git|Hunter2", "git (1 more argument)"),
-        // A process can rewrite its argv[0].
-        ("srv: --password hunter2", "comm"),
-        ("srv\u{1b}[2J", "comm"),
-    ] {
-        let argv: Vec<String> = given.split('|').map(str::to_string).collect();
-        assert_eq!(outline("comm", &argv), want, "{given}");
-    }
-    assert_eq!(outline("comm", &[]), "");
 }
 
 #[test]

@@ -39,7 +39,7 @@ fn parent_exit_while_recording() {
             200 => "/bin/zsh -c npm start",
             _ => "",
         };
-        s.set_detail(k, argv, "/w/l-1");
+        s.set_detail(k, argv, "", "/w/l-1");
     }
     server.ppid = 1;
     s.observe(&at(10), &[agent, server]);
@@ -223,7 +223,7 @@ fn pending_detail_limit_and_once() {
     let keys = s.pending_detail(3);
     assert_eq!(keys.len(), 3);
     for k in keys {
-        s.set_detail(k, "", ""); // unreadable still counts as read
+        s.set_detail(k, "", "", ""); // unreadable still counts as read
     }
     assert_eq!(s.pending_detail(10).len(), 2);
 }

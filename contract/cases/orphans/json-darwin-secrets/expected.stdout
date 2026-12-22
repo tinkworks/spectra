@@ -1,0 +1,214 @@
+{
+  "roots": [
+    "/Users/user/wts"
+  ],
+  "groups": [
+    {
+      "root": "/Users/user/wts",
+      "worktree": "/Users/user/wts/lane1",
+      "worktree_removed": false,
+      "processes": [
+        {
+          "pid": 810,
+          "user": "user",
+          "age_seconds": 10800,
+          "rss_kib": 9000,
+          "cpu_pct": 0,
+          "cwd": "/Users/user/wts/lane1",
+          "cwd_missing": true,
+          "cwd_unreadable": false,
+          "command": "curl",
+          "command_line": "curl (3 more arguments)",
+          "descendants": 0,
+          "subtree_rss_kib": 9000,
+          "daemon_by_design": false,
+          "origin": {
+            "known": true,
+            "recording_since": "2026-11-23T04:00:00Z",
+            "first_seen": "2026-11-23T07:00:00Z",
+            "parent": {
+              "pid": 200,
+              "start_time": "2026-11-23T05:00:00Z",
+              "command": "zsh",
+              "command_line": "/bin/zsh (2 more arguments)",
+              "cwd": "/Users/user/wts/lane1",
+              "role": "shell",
+              "alive": false,
+              "depth": 1
+            },
+            "session": {
+              "pid": 200,
+              "start_time": "2026-11-23T05:00:00Z",
+              "command": "zsh",
+              "command_line": "/bin/zsh (2 more arguments)",
+              "cwd": "/Users/user/wts/lane1",
+              "role": "shell",
+              "alive": false,
+              "depth": 1
+            },
+            "agent": {
+              "pid": 100,
+              "start_time": "2026-11-23T04:00:00Z",
+              "command": "claude",
+              "command_line": "claude (arguments not shown)",
+              "cwd": "/Users/user/wts/lane1",
+              "role": "ai_agent",
+              "alive": false,
+              "depth": 2
+            }
+          }
+        },
+        {
+          "pid": 811,
+          "user": "user",
+          "age_seconds": 10800,
+          "rss_kib": 8900,
+          "cpu_pct": 0,
+          "cwd": "/Users/user/wts/lane1",
+          "cwd_missing": true,
+          "cwd_unreadable": false,
+          "command": "curl",
+          "command_line": "curl (3 more arguments)",
+          "descendants": 0,
+          "subtree_rss_kib": 8900,
+          "daemon_by_design": false,
+          "origin": {
+            "known": false,
+            "reason": "not recorded by the daemon (started before recording began, or exited and was evicted)",
+            "recording_since": "2026-11-23T04:00:00Z"
+          }
+        },
+        {
+          "pid": 812,
+          "user": "user",
+          "age_seconds": 10800,
+          "rss_kib": 8800,
+          "cpu_pct": 0,
+          "cwd": "/Users/user/wts/lane1",
+          "cwd_missing": true,
+          "cwd_unreadable": false,
+          "command": "helm",
+          "command_line": "/usr/local/bin/helm /Users/user/wts/lane1/chart (3 more arguments)",
+          "descendants": 0,
+          "subtree_rss_kib": 8800,
+          "daemon_by_design": false,
+          "origin": {
+            "known": false,
+            "reason": "not recorded by the daemon (started before recording began, or exited and was evicted)",
+            "recording_since": "2026-11-23T04:00:00Z"
+          }
+        },
+        {
+          "pid": 813,
+          "user": "user",
+          "age_seconds": 10800,
+          "rss_kib": 8700,
+          "cpu_pct": 0,
+          "cwd": "/Users/user/wts/lane1",
+          "cwd_missing": true,
+          "cwd_unreadable": false,
+          "command": "srv",
+          "command_line": "/usr/local/bin/srv (2 more arguments)",
+          "descendants": 0,
+          "subtree_rss_kib": 8700,
+          "daemon_by_design": false,
+          "origin": {
+            "known": false,
+            "reason": "not recorded by the daemon (started before recording began, or exited and was evicted)",
+            "recording_since": "2026-11-23T04:00:00Z"
+          }
+        },
+        {
+          "pid": 814,
+          "user": "user",
+          "age_seconds": 10800,
+          "rss_kib": 8600,
+          "cpu_pct": 0,
+          "cwd": "/Users/user/wts/lane1",
+          "cwd_missing": true,
+          "cwd_unreadable": false,
+          "command": "agentd",
+          "command_line": "/Library/Dev/iOS 26.5.simruntime/RuntimeRoot/usr/libexec/agentd (1 more argument)",
+          "descendants": 0,
+          "subtree_rss_kib": 8600,
+          "daemon_by_design": false,
+          "origin": {
+            "known": false,
+            "reason": "not recorded by the daemon (started before recording began, or exited and was evicted)",
+            "recording_since": "2026-11-23T04:00:00Z"
+          }
+        },
+        {
+          "pid": 815,
+          "user": "user",
+          "age_seconds": 10800,
+          "rss_kib": 8500,
+          "cpu_pct": 0,
+          "cwd": "/Users/user/wts/lane1",
+          "cwd_missing": true,
+          "cwd_unreadable": false,
+          "command": "env",
+          "command_line": "env /usr/bin/git (2 more arguments)",
+          "descendants": 0,
+          "subtree_rss_kib": 8500,
+          "daemon_by_design": false,
+          "origin": {
+            "known": false,
+            "reason": "not recorded by the daemon (started before recording began, or exited and was evicted)",
+            "recording_since": "2026-11-23T04:00:00Z"
+          }
+        },
+        {
+          "pid": 816,
+          "user": "user",
+          "age_seconds": 10800,
+          "rss_kib": 8400,
+          "cpu_pct": 0,
+          "cwd": "/Users/user/wts/lane1",
+          "cwd_missing": true,
+          "cwd_unreadable": false,
+          "command": "git",
+          "command_line": "git push (2 more arguments)",
+          "descendants": 0,
+          "subtree_rss_kib": 8400,
+          "daemon_by_design": false,
+          "origin": {
+            "known": false,
+            "reason": "not recorded by the daemon (started before recording began, or exited and was evicted)",
+            "recording_since": "2026-11-23T04:00:00Z"
+          }
+        },
+        {
+          "pid": 817,
+          "user": "user",
+          "age_seconds": 10800,
+          "rss_kib": 8300,
+          "cpu_pct": 0,
+          "cwd": "/Users/user/wts/lane1",
+          "cwd_missing": true,
+          "cwd_unreadable": false,
+          "command": "login",
+          "command_line": "login (arguments not shown)",
+          "descendants": 0,
+          "subtree_rss_kib": 8300,
+          "daemon_by_design": false,
+          "origin": {
+            "known": false,
+            "reason": "not recorded by the daemon (started before recording began, or exited and was evicted)",
+            "recording_since": "2026-11-23T04:00:00Z"
+          }
+        }
+      ],
+      "rss_kib": 69200
+    }
+  ],
+  "total": 8,
+  "daemon_by_design_total": 0,
+  "skipped_unreadable_cwd": 0,
+  "limitations": [
+    "PPID 1 is a heuristic: per-user launchd/systemd services, tools that daemonize on purpose, and anything started with nohup/disown also have PPID 1.",
+    "This list is evidence, not a kill list: a candidate with descendants may be the parent of live work.",
+    "Processes whose working directory cannot be read (other users) are skipped and counted.",
+    "Origins come from the running daemon's spawn probe (every 5s by default, held in memory only): a process whose parent exited within one probe, or that started before the daemon, has an unknown origin."
+  ]
+}

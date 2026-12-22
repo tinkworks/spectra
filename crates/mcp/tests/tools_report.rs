@@ -46,6 +46,7 @@ struct Host {
     page_size: u64,
     memory_bytes: u64,
     details: BTreeMap<i64, Details>,
+    argv: BTreeMap<i64, Vec<String>>,
     euid: i64,
     self_pid: i64,
     env: BTreeMap<String, String>,
@@ -196,7 +197,10 @@ fn registry(ctx: Ctx) -> Registry {
 
 /// The seams a report case replays.
 fn report_ctx(case: &Case) -> Ctx {
-    let host = case.input::<Recorded>().host;
+    host_ctx(case, case.input::<Recorded>().host)
+}
+
+fn host_ctx(case: &Case, host: Host) -> Ctx {
     let os = if host.os == "darwin" { Kind::Darwin } else { Kind::Linux };
     let base = common::fixture_ctx(case, os);
     let clock = Arc::new(FakeClock::new(NOW.parse().expect("now")));
@@ -239,7 +243,7 @@ fn report_ctx(case: &Case) -> Ctx {
             details: host.details,
             memory_bytes: host.memory_bytes,
             page_size: host.page_size,
-            ..Default::default()
+            argv: host.argv,
         }),
         load: Arc::new(FixedLoad { cpus: host.cpus, cwd: host.cwd, ..Default::default() }),
         system: Arc::new(FixedIdentity { uid: host.euid, euid: host.euid, pid: host.self_pid }),
@@ -465,6 +469,20 @@ fn a_job_answers_what_go_answered_a_direct_call() {
     wait_until("the job to finish", || wire.text("job_status", &format!(r#"{{"job_id":"{id}"}}"#)).contains(r#""status": "completed""#));
     assert_eq!(wire.text("job_result", &format!(r#"{{"job_id":"{id}"}}"#)), want);
     assert_eq!(wire.text("orphans", args), want);
+    wire.close();
+}
+
+/// `orphans` over MCP has no secret from a command line, and no way to ask for the whole line: the
+/// CLI's flag changes nothing here.
+#[test]
+fn orphans_never_answers_with_arguments() {
+    let case = spectra_contract::cases("orphans").into_iter().find(|c| c.name == "json-darwin-secrets").expect("case");
+    let mut wire = Wire::start(registry(host_ctx(&case, case.input::<Host>())));
+    for args in [r#"{"roots":["/Users/user/wts"]}"#, r#"{"roots":["/Users/user/wts"],"full_command_lines":true}"#] {
+        let text = wire.text("orphans", args);
+        assert!(text.contains("/usr/local/bin/helm /Users/user/wts/lane1/chart (3 more arguments)"), "{text}");
+        assert!(!text.contains("hunter2"), "{text}");
+    }
     wire.close();
 }
 
