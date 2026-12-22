@@ -78,7 +78,7 @@ window; `elapsed_ms` includes any table the call collected.
 and `idle` tools. `--no-daemon` (or `SPECTRA_NO_DAEMON=1`) measures locally;
 a missing or older daemon falls back to local measurement silently.
 
-The `cause` kind is `indexing`, `roots`, `ci-runner`, `disk`, `other`, `none`
+The `cause` kind is `indexing`, `roots`, `ci-runner`, `process-storm`, `disk`, `other`, `none`
 or, from a macOS daemon's `admit` (above), `unattributed`.
 `ci-runner` names work from a self-hosted CI runner on the host: a process
 with a GitHub Actions `Runner.Worker` / `Runner.Listener`, `gitlab-runner` or
@@ -92,6 +92,44 @@ together) is compared with the CI total: the busiest root wins when its total
 is at least the CI total (a root at 200% beats four CI jobs at 40% each, 160%;
 it loses to four at 80% each, 320%), and CI stays the cause otherwise. A
 leading lane is therefore still reported as `roots`.
+
+`process_storm` is present when one job starts processes without end or holds very many
+of them: each can live too short to show in `top_cpu`, so the host only looks busy. It is then
+also the cause, unless the disk is, and an `admit` becomes a `hold`. Two things count as a
+storm (`signals` lists the thresholds crossed):
+
+- many processes: one process group has 500 or more alive (20 per CPU if that is more), or one
+  command of one user twice as many, and half of them started in the last minute, or they are half of
+  the processes of a user who is at 40% of the process limit or more. A server's long-lived workers
+  are not a storm.
+- few at once but restarting without end: 150 or more new processes per second and CPU on the
+  host, 40% or more system time, and one group or command with at least 6 processes per CPU (and at
+  least 64), a quarter of them under a minute old. A parallel build doesn't reach all three. This
+  needs the host CPU sample, so `--sample 0` turns it off.
+
+It names what the processes share (`by`: `process_group` with its `pgid`, or `command`), how many
+are alive (`processes`), `new_per_sec`, `system_pct`, the start of the oldest one (`since`: it has
+run at least that long), the oldest living `parent`, the working directory, and the user's processes
+against the limit (`user_processes`, `user_limit`, `0` when unknown or unlimited). `severity` is
+`critical` from 50% of that limit. `detail` says it all in one sentence.
+
+`new_per_sec` is for the whole host and counts processes that already ended: pids are handed out in
+order, so the pids and start times of the living ones show how many came between them. When all but
+that rate looks like a storm, the call measures it for another 250 ms. On Linux it
+counts threads too. The parent's `command_line` is only its program, a known program's subcommand,
+paths that are arguments of their own, and how many arguments are left out, as any other argument
+can hold a secret. Spectra only reports a storm; it ends nothing.
+
+`critical_alerts` lists the daemon's firing critical alerts (`key`, `title`, `detail`,
+`fired_at`), when the daemon answers and has any. One with `holds` turns an `admit` into a `hold`.
+`load.high` and `disk.free` don't, as this call's own limits judge them, nor does `spawn.rate`
+unless the daemon found a storm in its last two probes: booting a simulator starts as many
+processes. The daemon's storm is then in `process_storm`, with the time it was first seen. A
+script that makes its own verdict should start nothing while `process_storm` is present or an
+alert holds. `--no-daemon` has no alerts, but looks for a storm itself.
+
+A daemon's answer has `storm_checked`. When it doesn't, the daemon is older than this check, no
+storm was looked for, and `notes` says so: restart the daemon.
 
 `devices` counts booted iOS simulators (one per CoreSimulator device UDID) and
 running Android emulator instances (one per `qemu-system-*` process that has

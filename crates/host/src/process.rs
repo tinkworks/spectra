@@ -120,6 +120,10 @@ pub struct Info {
     /// empty when unknown. Not part of any output; [`crate::lineage::reparented_on`] reads it.
     #[serde(skip)]
     pub cgroup: String,
+    /// Linux: the process group; 0 elsewhere. Not part of any output;
+    /// [`crate::procstorm`] reads it.
+    #[serde(skip)]
+    pub pgid: i64,
 }
 
 /// Open descriptors grouped by `lsof` TYPE and path (Go's `FDBreakdown`).

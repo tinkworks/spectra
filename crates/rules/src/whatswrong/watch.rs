@@ -40,6 +40,8 @@ pub struct SpawnState {
     pub top_parents: Vec<SpawnParent>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub top_commands: Vec<SpawnCommand>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub storm: Option<spectra_host::procstorm::Storm>,
 }
 
 /// Go's `hostwatch.SpawnParent`.

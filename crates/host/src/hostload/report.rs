@@ -17,9 +17,11 @@ use super::devices::{DEFAULT_BOOT_WINDOW, Devices};
 use super::sample::{Baseline, Sampler};
 use super::source::LoadSource;
 use super::spotlight::{RootSpotlight, SpotlightProbe};
-use super::verdict::{Reading, Thresholds, Verdict, decide};
+use super::storm::{self, FiringAlert};
+use super::verdict::{Decision, Reading, Thresholds, Verdict, decide};
 use crate::pressure::gopath;
 use crate::process::{self, Info};
+use crate::procstorm::Storm;
 
 /// The `spectra load --json` document; the MCP load tool returns the same value. It reads back
 /// from that JSON, a missing field, or a nil list, at its zero value.
@@ -96,6 +98,17 @@ pub struct Report {
     /// The cgroup's own CPU check (cgroup v2 only); its verdict is folded into `verdict`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cgroup_cpu: Option<CgroupCpu>,
+    /// Present when one job starts processes without end or holds very many; then it is also the
+    /// cause (`process-storm`), unless the disk is, and an admit becomes a hold.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub process_storm: Option<Storm>,
+    /// Set in a daemon's answer: it looked for a process storm. A daemon from before that check
+    /// leaves it out, and the caller then adds a note.
+    #[serde(skip_serializing_if = "gojson::is_empty")]
+    pub storm_checked: bool,
+    /// The daemon's firing critical alerts, when it answered and has any.
+    #[serde(skip_serializing_if = "gojson::is_empty")]
+    pub critical_alerts: Vec<FiringAlert>,
 }
 
 /// The load check's inputs (the CLI's flags).
@@ -204,6 +217,9 @@ pub struct ReportDeps<'a> {
     /// is attributed. When it says no, neither `procs` nor `cwds` is read and the cause is
     /// [`analyze::CAUSE_UNATTRIBUTED`]; `None` attributes every answer.
     pub attribute: Option<&'a dyn Fn(Verdict) -> bool>,
+    /// The host watch's firing critical alerts. One that [`FiringAlert::holds`] turns an admit into
+    /// a hold.
+    pub alerts: &'a [FiringAlert],
 }
 
 /// Go's `ResolveRoots`: each non-empty root made absolute (`abs`) and symlink-resolved (`eval`),
@@ -255,7 +271,7 @@ pub fn build_report(opts: &ReportOptions, deps: &ReportDeps<'_>) -> Result<Repor
     let (effective_cpus, effective_available_bytes) = effective_slice(cgroup.as_ref(), &reading);
     let host = reading.clone();
     reading.bound_by(effective_available_bytes);
-    let dec = decide(
+    let mut dec = decide(
         &reading,
         &Thresholds {
             max_load_per_cpu: opts.max_load_per_cpu,
@@ -265,6 +281,10 @@ pub fn build_report(opts: &ReportOptions, deps: &ReportDeps<'_>) -> Result<Repor
             backoff_free_disk_gb: opts.backoff_free_disk_gb,
         },
     );
+
+    if let Some(a) = deps.alerts.iter().find(|a| a.holds) {
+        hold(&mut dec, || format!("critical alert {}: {}", a.key, a.detail));
+    }
 
     let cpu_src = deps.host.cgroup_cpu_source();
     let first_stat: Cell<Option<(CpuStat, i128)>> = Cell::new(None);
@@ -301,6 +321,10 @@ pub fn build_report(opts: &ReportOptions, deps: &ReportDeps<'_>) -> Result<Repor
         cpu_ticks: Some(&cpu_ticks),
     };
     let (procs, window, basis, host_cpu) = sampler.sample(opts.sample);
+    let process_storm = storm::with_alerts(storm::find(deps, &procs, host_cpu), deps.alerts, deps.clock.now());
+    if let Some(s) = &process_storm {
+        hold(&mut dec, || format!("process storm: {}", s.detail));
+    }
     let cpu_check = cpu_src.as_ref().and_then(|src| {
         let window = first_stat.get().and_then(|(before, t0)| {
             let after = deps.host.cgroup_cpu_stat(src)?;
@@ -332,6 +356,8 @@ pub fn build_report(opts: &ReportOptions, deps: &ReportDeps<'_>) -> Result<Repor
             format!("volume of {} free space could not be read", opts.path)
         };
         Cause { kind: analyze::CAUSE_DISK.to_string(), detail, ..Cause::default() }
+    } else if let Some(s) = &process_storm {
+        storm::cause(s, &root_list, deps.exists)
     } else if !attribute {
         let detail = format!("not attributed: a {} answer needs no cause, so no process table was read for it", verdict.as_str());
         Cause { kind: analyze::CAUSE_UNATTRIBUTED.to_string(), detail, ..Cause::default() }
@@ -374,7 +400,18 @@ pub fn build_report(opts: &ReportOptions, deps: &ReportDeps<'_>) -> Result<Repor
         effective_cpus,
         effective_available_bytes,
         cgroup_cpu: cpu_check.map(|c| c.report),
+        process_storm,
+        storm_checked: false,
+        critical_alerts: deps.alerts.to_vec(),
     })
+}
+
+/// Turns an admit into a hold; a stricter verdict keeps its own reason.
+fn hold(dec: &mut Decision, reason: impl FnOnce() -> String) {
+    if dec.verdict == Verdict::Admit {
+        dec.verdict = Verdict::Hold;
+        dec.reason = reason();
+    }
 }
 
 /// Each root's Spotlight state, only when indexing is the cause and roots were named.

@@ -5,7 +5,7 @@
 
 use spectra_base::proc::{Cmd, Runner};
 
-use super::{Cpu, Detail, Mark, Row, Semantics, Source};
+use super::{Cpu, Detail, Mark, Marked, Row, Semantics, Source};
 use crate::process::parse_lstart;
 use crate::sysinfo::rusage::RusageSource;
 
@@ -40,8 +40,8 @@ impl Source for MacSource<'_> {
         Detail { cpu, peak_rss_kib: None, write_bytes }
     }
 
-    fn marked(&self, _pid: i64, _mark: &Mark) -> Option<bool> {
-        None
+    fn marked(&self, _pid: i64, _mark: &Mark) -> Marked {
+        Marked::Unreadable
     }
 
     fn semantics(&self) -> Semantics {

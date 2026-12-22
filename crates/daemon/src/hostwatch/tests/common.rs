@@ -255,7 +255,7 @@ impl SpawnBackend for FakeSpawnBackend {
 }
 
 pub fn spawn_processes(first: i64, n: i64, ppid: i64, comm: &str) -> Vec<SpawnProcess> {
-    (0..n).map(|i| SpawnProcess { pid: first + i, ppid, uid: 501, comm: comm.to_string(), start: GoTime::zero() }).collect()
+    (0..n).map(|i| SpawnProcess { pid: first + i, ppid, pgid: 0, uid: 501, comm: comm.to_string(), start: GoTime::zero() }).collect()
 }
 
 /// Counts notifications.

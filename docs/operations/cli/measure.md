@@ -154,14 +154,25 @@ or is reparented, so:
   totals, and its CPU is not counted twice when the parent reaps it;
 - a grandchild that outlives the job (its parent exited and it was reparented
   to pid 1 or a subreaper) is followed, counted, and reported in `survivors`;
-  measuring stops when the job's own process exits, it does not wait for them;
+  measuring stops when the job's own process exits, it does not wait for them.
+  `survivors` are the members alive at the one scan taken after that exit, plus
+  any process the extra looks below find by its mark; the extra looks never
+  take a survivor away, and what a survivor uses during them is not counted;
 - a process that moves to another session or process group (`setsid`, a double
   fork) is found by the environment variable `SPECTRA_MEASURE_ID`, which the
   command passes to its descendants. This works where `/proc/<pid>/environ` is
   readable (Linux, the same user or root). It misses a descendant that clears
   its environment, and it does not apply to `--pid`, whose job was not started
   with the variable, nor on macOS, which cannot read another process's
-  environment. There the tree is found by parentage only;
+  environment. There the tree is found by parentage only. A process whose
+  `environ` cannot be read (another user's, or one that is gone) is asked once
+  and left out. One whose `environ` reads empty or cut short (no NUL at the end),
+  as a process in the middle of `execve` does, cannot be told yet: it is asked
+  again at the next scan and, after the job's own process exits, up to 20 more
+  times, 2 ms apart, each a read of the process table. A process that is still
+  not told then, or that exits first, is left out and a note gives their number.
+  Some never can be told: one started with `env -i`, or a program that writes
+  over its environment area;
 - a pid reused by an unrelated process is not confused with a member: a
   process is identified by its pid and start time.
 
@@ -178,6 +189,13 @@ x86-64 release build, measuring `sleep 5` costs the measuring process:
 | 115 | 10ms | 1.5 s per 5 s, about 30% |
 | 519 | 100ms (default) | 0.76 s per 5 s, about 15% |
 | 519 | 20ms | 3.0 s per 5 s, about 60% |
+
+After the job's own process exits there is one more scan, and while some
+process started during the job cannot be told to carry the job's mark yet
+(above), up to 20 more reads of the process table, 2 ms apart: at most about
+40 ms plus the reads. They happen only on Linux, and only while such a process
+exists; on macOS, and for processes whose `environ` cannot be read, there are
+none.
 
 Its resident set is about 8 MiB. The measured job is not slowed by sampling
 (the reads are of `/proc`, not of the job), only by the CPU the sampler takes

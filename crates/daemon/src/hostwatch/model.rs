@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use spectra_base::gojson::{self, GoTime};
+use spectra_host::procstorm::Storm;
 
 /// One firing or resolved alert (Go's `Alert`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -171,6 +172,9 @@ pub struct SpawnState {
     pub top_parents: Vec<SpawnParent>,
     #[serde(skip_serializing_if = "gojson::is_empty")]
     pub top_commands: Vec<SpawnCommand>,
+    /// One job starting processes without end, or holding very many.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub storm: Option<Storm>,
 }
 
 /// A threshold crossing the engine turns into an alert (Go's `Condition`).

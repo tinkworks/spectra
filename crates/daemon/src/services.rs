@@ -72,12 +72,17 @@ impl Services for HostServices {
         if let Some(build) = &env.whatswrong {
             collectors.whatswrong = Some(build(Arc::clone(&watch)));
         }
+        let alerts: daemonhost::AlertsFn = {
+            let watch = Arc::clone(&watch);
+            Arc::new(move || watch.critical_alerts())
+        };
         start_watch(server, env, watch);
         let host_facts = daemonhost::Service::new(daemonhost::Options {
             collectors,
             clock: Arc::clone(&env.clock),
             timeout: Duration::ZERO,
             answer_within: Duration::ZERO,
+            alerts: Some(alerts),
         });
         Arc::new(host_facts).register(server);
         let interval = env.watch_interval;

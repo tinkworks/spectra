@@ -14,6 +14,9 @@ use spectra_base::hostos::Kind;
 use spectra_base::logger::{Logger, Value};
 use spectra_base::proc::CancelToken;
 use spectra_host::goerr::quote;
+use spectra_host::hostcpu::{self, Ticks};
+use spectra_host::process::parse_proc_args2;
+use spectra_host::procstorm::{self, Details, Newest, Proc, Reading, Storm, Thresholds};
 
 use super::config::Config;
 use super::model::{Condition, SpawnCommand, SpawnParent, SpawnState};
@@ -28,6 +31,8 @@ pub(super) const LINUX_CLOCK_TICKS: i64 = 100;
 pub struct SpawnProcess {
     pub pid: i64,
     pub ppid: i64,
+    /// The process group; 0 when unknown.
+    pub pgid: i64,
     pub uid: i64,
     pub comm: String,
     /// The process start time; zero when the backend cannot read it, which leaves the process out
@@ -39,6 +44,22 @@ pub struct SpawnProcess {
 pub trait SpawnBackend: Send + Sync {
     fn list(&self) -> Result<Vec<SpawnProcess>, String>;
     fn argv(&self, pid: i64) -> Result<String, String>;
+    /// The arguments with their boundaries; empty when unreadable.
+    fn args(&self, pid: i64) -> Vec<String> {
+        self.argv(pid).unwrap_or_default().split_whitespace().map(str::to_string).collect()
+    }
+    /// The host's cumulative CPU ticks; `None` leaves a storm's system time unmeasured.
+    fn cpu_ticks(&self) -> Option<Ticks> {
+        None
+    }
+    /// The logical CPU count.
+    fn cpus(&self) -> i64 {
+        1
+    }
+    /// How many pids the kernel hands out before starting over.
+    fn pid_cycle(&self) -> i64 {
+        procstorm::DARWIN_PID_CYCLE
+    }
     /// The per-user and the system-wide process limits (zero when unknown).
     fn limits(&self) -> (i64, i64);
     /// The working directories of `pids`, when this backend can read them (Go's optional
@@ -64,6 +85,58 @@ pub(super) struct SpawnTracker {
     at: Option<Timestamp>,
     warn_streak: i64,
     pub(super) argv: Option<BTreeMap<i64, String>>,
+    cpu: hostcpu::Sampler,
+    newest: Option<Newest>,
+    storm: StormTracker,
+}
+
+/// A process storm between probes: when it was first seen, and how many probes in a row had it.
+#[derive(Default)]
+struct StormTracker {
+    last: Option<Storm>,
+    seen: i64,
+    missed: i64,
+}
+
+/// It is a storm after this many probes in a row: a short burst is not one.
+const STORM_PROBES: i64 = 2;
+/// A storm not seen for this many probes has ended, as its alert clears then.
+const STORM_GONE: i64 = 3;
+
+impl StormTracker {
+    /// Folds in one probe's finding and answers with it from the [`STORM_PROBES`]th in a row on; it
+    /// keeps the start an earlier probe saw.
+    fn update(&mut self, found: Option<Storm>, at: Timestamp) -> Option<Storm> {
+        let Some(mut storm) = found else {
+            self.seen = 0;
+            self.missed += 1;
+            if self.missed >= STORM_GONE {
+                self.last = None;
+            }
+            return None;
+        };
+        self.missed = 0;
+        self.seen += 1;
+        let first = self.last.as_ref().filter(|l| l.same_job(&storm)).map_or(at, |l| l.since.instant);
+        if storm.since.is_zero() || first < storm.since.instant {
+            storm.since = GoTime::utc(first);
+            storm.write_detail(at);
+        }
+        self.last = Some(storm.clone());
+        (self.seen >= STORM_PROBES).then_some(storm)
+    }
+}
+
+struct BackendDetails<'a>(&'a dyn SpawnBackend);
+
+impl Details for BackendDetails<'_> {
+    fn argv(&self, pid: i64) -> Vec<String> {
+        self.0.args(pid)
+    }
+
+    fn cwd(&self, pid: i64) -> String {
+        self.0.cwds(&CancelToken::new(), &[pid]).and_then(|mut c| c.remove(&pid)).unwrap_or_default()
+    }
 }
 
 impl SpawnTracker {
@@ -94,6 +167,43 @@ impl SpawnTracker {
         self.previous = Some(current);
         self.at = Some(at.instant);
         s
+    }
+
+    /// Looks for a process storm in the same listing ([`procstorm`]) and sets `state.storm`. The
+    /// system time is the host's since the probe before.
+    pub(super) fn find_storm(&mut self, cfg: &Config, state: &mut SpawnState, processes: &[SpawnProcess], b: &dyn SpawnBackend) {
+        let cpu = self.cpu.observe(b.cpu_ticks());
+        let rows: Vec<Proc> = processes.iter().map(storm_row).collect();
+        let newest = procstorm::newest(&rows, state.at.instant);
+        let before = std::mem::replace(&mut self.newest, newest);
+        let reading = Reading {
+            procs: &rows,
+            now: state.at.instant,
+            cpus: b.cpus(),
+            system_pct: cpu.map(|c| 100.0 * c.system),
+            measured_rate: before.zip(newest).map(|(a, z)| procstorm::rate_between(a, z, b.pid_cycle())),
+            pid_cycle: b.pid_cycle(),
+            user_limit: state.uid_limit,
+        };
+        let details = BackendDetails(b);
+        let details = cfg.spawn.details.then_some(&details as &dyn Details);
+        let found = procstorm::assess(&reading, &Thresholds::default()).map(|f| f.describe(details));
+        state.storm = self.storm.update(found, state.at.instant);
+    }
+}
+
+fn count(n: usize) -> i64 {
+    i64::try_from(n).unwrap_or(i64::MAX)
+}
+
+fn storm_row(p: &SpawnProcess) -> Proc {
+    Proc {
+        pid: p.pid,
+        ppid: p.ppid,
+        pgid: p.pgid,
+        uid: p.uid,
+        command: p.comm.clone(),
+        start: (!p.start.is_zero()).then_some(p.start.instant),
     }
 }
 
@@ -164,9 +274,7 @@ pub(super) fn attribute_spawn(state: &mut SpawnState, processes: &[SpawnProcess]
     state.top_parents.truncate(5);
     if read_argv {
         for parent in &mut state.top_parents {
-            if let Ok(argv) = backend.argv(parent.pid) {
-                parent.argv = truncate_runes(&argv, 200);
-            }
+            parent.argv = procstorm::outline(&parent.comm, &backend.args(parent.pid));
         }
     }
     state.top_commands = commands.into_iter().map(|(comm, count)| SpawnCommand { comm: comm.to_string(), count }).collect();
@@ -321,7 +429,8 @@ impl LinuxBackend {
             .and_then(|l| l.split_whitespace().nth(1).and_then(|v| v.parse::<i64>().ok()))
             .filter(|u| *u >= 0)
             .ok_or_else(|| format!("invalid uid pid {pid}"))?;
-        Ok(SpawnProcess { pid, ppid, uid, comm: text[left + 1..right].to_string(), start: linux_start(&fields, btime) })
+        let pgid = fields.get(2).and_then(|f| f.parse().ok()).unwrap_or(0);
+        Ok(SpawnProcess { pid, ppid, pgid, uid, comm: text[left + 1..right].to_string(), start: linux_start(&fields, btime) })
     }
 }
 
@@ -344,6 +453,22 @@ impl SpawnBackend for LinuxBackend {
     fn argv(&self, pid: i64) -> Result<String, String> {
         let b = self.fs.read(Path::new(&format!("/proc/{pid}/cmdline"))).map_err(|e| format!("cmdline pid {pid}: {e}"))?;
         Ok(String::from_utf8_lossy(&b).replace('\0', " ").trim().to_string())
+    }
+
+    fn args(&self, pid: i64) -> Vec<String> {
+        procstorm::linux_argv(self.fs.as_ref(), pid)
+    }
+
+    fn cpu_ticks(&self) -> Option<Ticks> {
+        hostcpu::read(Kind::Linux, self.fs.as_ref())
+    }
+
+    fn cpus(&self) -> i64 {
+        count(self.sys.ncpu())
+    }
+
+    fn pid_cycle(&self) -> i64 {
+        procstorm::linux_pid_cycle(self.fs.as_ref())
     }
 
     fn limits(&self) -> (i64, i64) {
@@ -395,7 +520,7 @@ impl SpawnBackend for DarwinBackend {
                 } else {
                     GoTime::zero()
                 };
-                SpawnProcess { pid: r.pid, ppid: r.ppid, uid: r.uid, comm: r.comm, start }
+                SpawnProcess { pid: r.pid, ppid: r.ppid, pgid: r.pgid, uid: r.uid, comm: r.comm, start }
             })
             .collect())
     }
@@ -403,6 +528,18 @@ impl SpawnBackend for DarwinBackend {
     fn argv(&self, pid: i64) -> Result<String, String> {
         let raw = self.sys.darwin_procargs2(pid).map_err(|e| format!("kern.procargs2 pid {pid}: {e}"))?;
         join_proc_args2(&raw).map_err(|e| format!("kern.procargs2 pid {pid}: {e}"))
+    }
+
+    fn args(&self, pid: i64) -> Vec<String> {
+        self.sys.darwin_procargs2(pid).and_then(|raw| parse_proc_args2(&raw)).unwrap_or_default()
+    }
+
+    fn cpu_ticks(&self) -> Option<Ticks> {
+        self.sys.darwin_cpu_ticks()
+    }
+
+    fn cpus(&self) -> i64 {
+        count(self.sys.ncpu())
     }
 
     fn limits(&self) -> (i64, i64) {
