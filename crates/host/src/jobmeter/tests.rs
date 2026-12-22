@@ -57,7 +57,7 @@ impl Frames {
             detail: Box::new(|_, _| Detail::default()),
             marks: Box::new(|_| Marked::No),
             early_reads: true,
-            sem: super::Semantics { cpu_includes_reaped_children: true, io_includes_reaped_children: true },
+            sem: super::Semantics { cpu_includes_reaped_children: true, io_includes_reaped_children: true, ..super::Semantics::default() },
         }
     }
 
@@ -109,6 +109,7 @@ fn row(pid: i64, ppid: i64, start: u64, rss_kib: i64, cpu: (u64, u64, u64, u64))
         ppid,
         start,
         zombie: false,
+        pre_exec: false,
         command: format!("p{pid}"),
         rss_kib,
         cpu: Some(Cpu { user_ms: cpu.0, system_ms: cpu.1, child_user_ms: cpu.2, child_system_ms: cpu.3 }),
@@ -934,4 +935,163 @@ fn a_candidate_that_exits_before_its_mark_is_told_is_noted() {
     let rec = run_command(&job(10, 0, None), &cmd(), mark(), &params(&src, &sim, &never)).expect("record");
     assert_eq!(rec.samples, 2, "nothing left to ask after the job: {rec:?}");
     assert!(rec.notes.iter().any(|n| n.starts_with("1 process(es)")), "{:?}", rec.notes);
+}
+
+/// `/proc` as a series of steps: listing it moves on to the next one (the last stays), and every
+/// file is read from the step the last listing showed.
+struct ProcSteps {
+    steps: Vec<MapFs>,
+    listed: Mutex<usize>,
+}
+
+impl ProcSteps {
+    fn now(&self) -> &MapFs {
+        let listed = *self.listed.lock().expect("lock");
+        &self.steps[listed.saturating_sub(1).min(self.steps.len() - 1)]
+    }
+}
+
+impl spectra_base::fs::Fs for ProcSteps {
+    fn read(&self, path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+        self.now().read(path)
+    }
+    fn read_dir(&self, path: &std::path::Path) -> std::io::Result<Vec<spectra_base::fs::DirEntry>> {
+        *self.listed.lock().expect("lock") += 1;
+        self.now().read_dir(path)
+    }
+    fn metadata(&self, path: &std::path::Path) -> std::io::Result<spectra_base::fs::FileInfo> {
+        self.now().metadata(path)
+    }
+    fn symlink_metadata(&self, path: &std::path::Path) -> std::io::Result<spectra_base::fs::FileInfo> {
+        self.now().symlink_metadata(path)
+    }
+    fn read_link(&self, path: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+        self.now().read_link(path)
+    }
+}
+
+/// What spectra itself peaks at in these tests.
+const OWN_KIB: u64 = 80_000;
+
+/// `PF_FORKNOEXEC` alone, and no flag.
+const HELD: u32 = 0x40;
+const EXECED: u32 = 0;
+
+/// A process as `/proc` shows it: pid, parent, flags, resident KiB in `stat`, `VmHWM` in `status`.
+type Shown = (i64, i64, u32, u64, u64);
+
+/// One step of `/proc`: `procs`, and spectra's own `status` when it can be read.
+fn proc_step(procs: &[Shown], own_kib: Option<u64>) -> MapFs {
+    let mut files: Vec<(String, String)> = Vec::new();
+    for (pid, ppid, flags, rss, hwm) in procs {
+        let pages = rss / 4;
+        files.push((
+            format!("/proc/{pid}/stat"),
+            format!("{pid} (p{pid}) S {ppid} 10 10 0 -1 {flags} 0 0 0 0 0 0 0 0 20 0 1 0 {} 0 {pages} 0", 90 + pid),
+        ));
+        files.push((format!("/proc/{pid}/status"), format!("VmHWM:\t{hwm} kB\n")));
+        files.push((format!("/proc/{pid}/io"), "write_bytes: 0\n".into()));
+    }
+    files.extend(own_kib.map(|k| ("/proc/self/status".to_string(), format!("Name:\tspectra\nVmHWM:\t{k} kB\n"))));
+    MapFs::new(files.iter().map(|(p, c)| (p.as_str(), c.as_str())))
+}
+
+/// Measures a job (pid 10) that `/proc` shows as `steps`, one per scan, and for which the kernel's
+/// total at the exit is `total_kib`.
+fn measured_on_linux(steps: Vec<MapFs>, total_kib: u64) -> super::Record {
+    let sim = Sim::new();
+    let polls = (steps.len() - 1) * 5;
+    let fs = ProcSteps { steps, listed: Mutex::new(0) };
+    let src = super::LinuxSource { fs: &fs, page_size: 4096 };
+    let usage = Usage { user_micros: 1_000, system_micros: 0, max_rss_kib: total_kib };
+    run_command(&job(10, polls, Some(usage)), &cmd(), mark(), &params(&src, &sim, &never)).expect("record")
+}
+
+fn peaks(r: &super::Record) -> (Option<i64>, Option<i64>) {
+    (r.peak_process_rss_kib, r.peak_rss_kib)
+}
+
+#[test]
+fn a_job_only_seen_before_its_exec_is_not_charged_with_spectras_memory() {
+    // The child still runs in spectra's memory, and the kernel's total keeps that over the exec.
+    let held = proc_step(&[(10, 1, HELD, OWN_KIB, OWN_KIB)], Some(OWN_KIB));
+    let rec = measured_on_linux(vec![held], OWN_KIB);
+    assert_eq!(peaks(&rec), (None, None), "{rec:?}");
+    for field in ["peak_process_rss_kib", "peak_rss_kib"] {
+        let why = &rec.unavailable[field];
+        assert!(why.contains("spectra's own") && why.contains("80000 KiB"), "{why}");
+        assert!(!rec.precision.contains_key(field), "{rec:?}");
+    }
+    assert_eq!(rec.precision["cpu_user_ms"], Precision::REAPED, "the CPU time is the job's own");
+}
+
+#[test]
+fn a_job_seen_after_its_exec_has_its_own_peak_not_spectras() {
+    // The second scan reads the known processes' `status` before the table, when the child is still
+    // held, so that reading is spectra's although the table then shows the exec.
+    let held = proc_step(&[(10, 1, HELD, OWN_KIB, OWN_KIB)], Some(OWN_KIB));
+    let running = proc_step(&[(10, 1, EXECED, 1000, 1200)], Some(OWN_KIB));
+    let rec = measured_on_linux(vec![held, running], OWN_KIB);
+    assert_eq!(peaks(&rec), (Some(1200), Some(1200)), "{rec:?}");
+    assert_eq!(rec.precision["peak_process_rss_kib"], Precision::SAMPLED);
+    assert!(rec.notes.iter().any(|n| n.contains("peak_process_rss_kib") && n.contains("80000 KiB")), "{:?}", rec.notes);
+}
+
+#[test]
+fn a_row_that_mixes_the_memory_before_the_exec_with_the_flags_after_it_does_not_count() {
+    // The kernel takes the memory first and the flags later, for one line of `stat`.
+    let torn = proc_step(&[(10, 1, EXECED, OWN_KIB, 1200)], Some(OWN_KIB));
+    let running = proc_step(&[(10, 1, EXECED, 1000, 1200)], Some(OWN_KIB));
+    let rec = measured_on_linux(vec![torn, running], OWN_KIB);
+    assert_eq!(peaks(&rec), (Some(1200), Some(1200)), "{rec:?}");
+}
+
+#[test]
+fn the_kernels_total_is_the_jobs_only_when_it_is_clearly_above_spectras_own_peak() {
+    let running = |own| vec![proc_step(&[(10, 1, EXECED, 1000, 1200)], own)];
+    for (total, own, want, precision) in [
+        (OWN_KIB + 1025, Some(OWN_KIB), 81_025, Precision::REAPED),
+        (OWN_KIB + 1024, Some(OWN_KIB), 1200, Precision::SAMPLED),
+        (OWN_KIB, Some(OWN_KIB), 1200, Precision::SAMPLED),
+        (1100, Some(OWN_KIB), 1200, Precision::SAMPLED),
+        // Without spectra's own peak nothing says whose the total is.
+        (500_000, None, 1200, Precision::SAMPLED),
+    ] {
+        let rec = measured_on_linux(running(own), total);
+        assert_eq!(peaks(&rec), (Some(want), Some(want)), "{total} {own:?}: {rec:?}");
+        assert_eq!(rec.precision["peak_process_rss_kib"], precision, "{total} {own:?}");
+        let noted = rec.notes.iter().any(|n| n.starts_with("peak_process_rss_kib"));
+        assert_eq!(noted, precision == Precision::SAMPLED, "{total} {own:?}: {:?}", rec.notes);
+    }
+}
+
+#[test]
+fn a_sample_a_little_above_the_kernels_total_is_the_same_reading_on_linux() {
+    // `VmHWM` adds up the per-CPU parts of the count and `ru_maxrss` does not.
+    for (hwm, precision) in [(201_024, Precision::REAPED), (201_025, Precision::SAMPLED)] {
+        let rec = measured_on_linux(vec![proc_step(&[(10, 1, EXECED, 1000, hwm)], Some(OWN_KIB))], 200_000);
+        assert_eq!(rec.peak_process_rss_kib, i64::try_from(hwm).ok());
+        assert_eq!(rec.precision["peak_process_rss_kib"], precision, "{hwm}");
+    }
+    // Elsewhere any sample above the total is a process the total does not have.
+    let sim = Sim::new();
+    let src = Frames::new(vec![vec![row(10, 1, 100, 1001, (0, 0, 0, 0))]]);
+    let usage = Usage { user_micros: 0, system_micros: 0, max_rss_kib: 1000 };
+    let rec = run_command(&job(10, 0, Some(usage)), &cmd(), mark(), &params(&src, &sim, &never)).expect("record");
+    assert_eq!((rec.peak_process_rss_kib, rec.precision["peak_process_rss_kib"].as_str()), (Some(1001), Precision::SAMPLED));
+}
+
+#[test]
+fn a_fork_inside_the_job_and_a_followed_fork_count_with_the_memory_they_hold() {
+    // A child the job forked and that never execs holds the job's memory, not spectra's.
+    let step = || proc_step(&[(10, 1, EXECED, 1000, 1200), (11, 10, HELD, 3000, 3000)], Some(OWN_KIB));
+    let rec = measured_on_linux(vec![step(), step()], OWN_KIB);
+    // The first scan that shows the job after its exec counts it by its `VmHWM` at most.
+    assert_eq!(peaks(&rec), (Some(3000), Some(4000)), "{rec:?}");
+
+    let sim = Sim::new();
+    let fs = proc_step(&[(10, 1, HELD, 5000, 5100)], Some(OWN_KIB));
+    let src = super::LinuxSource { fs: &fs, page_size: 4096 };
+    let rec = run_pid(10, Some(Duration::from_millis(10)), &params(&src, &sim, &never)).expect("record");
+    assert_eq!(peaks(&rec), (Some(5100), Some(5100)), "{rec:?}");
 }

@@ -7,7 +7,9 @@
 //!
 //! - `reaped`: the kernel's own total for every process the job's tree reaped (`wait4`), however
 //!   short-lived: the CPU time and the largest single process's peak resident set of a command.
-//!   A descendant that was reparented away, or whose parent ignores SIGCHLD, is not in it.
+//!   A descendant that was reparented away, or whose parent ignores SIGCHLD, is not in it. On
+//!   Linux the memory total also holds what this process itself had when it started the command
+//!   (see [`Semantics::spawn_shares_memory`]), so it is used only when it is above that.
 //! - `measured`: read directly: the wall time of a command (a thread waits for the exit, so
 //!   scanning does not lengthen it) and its exit status.
 //! - `sampled`: a lower bound, because a process that starts and ends between two samples is not
@@ -60,6 +62,9 @@ pub struct Row {
     pub zombie: bool,
     pub command: String,
     pub rss_kib: i64,
+    /// Forked and not yet past an `execve`: its memory is still that of the process that made it.
+    /// `false` where the OS does not say.
+    pub pre_exec: bool,
     /// Read by the scan itself when the OS gives it there.
     pub cpu: Option<Cpu>,
 }
@@ -100,6 +105,14 @@ pub struct Semantics {
     pub cpu_includes_reaped_children: bool,
     /// A process's disk reading holds that of the children it has waited for.
     pub io_includes_reaped_children: bool,
+    /// A command this process starts holds this process's memory until its `execve`, and the
+    /// kernel's total for it (`ru_maxrss`) keeps the peak of that memory. Linux: `vfork` shares it,
+    /// `fork` copies it, and `exec_mmap` folds the old memory's peak into the total. macOS starts
+    /// the total anew.
+    pub spawn_shares_memory: bool,
+    /// How far apart, in KiB, two of the kernel's figures for one process's resident set are still
+    /// taken to be the same.
+    pub rss_slack_kib: i64,
 }
 
 /// A scan: the table, and readings taken *before* it.
@@ -128,6 +141,12 @@ pub trait Source: Send + Sync {
 
     /// Whether `pid` carries `mark` in its environment.
     fn marked(&self, pid: i64, mark: &Mark) -> Marked;
+
+    /// The peak resident set of this process itself, for [`Semantics::spawn_shares_memory`];
+    /// `None` when it cannot be read.
+    fn own_peak_rss_kib(&self) -> Option<i64> {
+        None
+    }
 
     /// What its counters hold.
     fn semantics(&self) -> Semantics {

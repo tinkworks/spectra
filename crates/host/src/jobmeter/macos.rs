@@ -45,7 +45,9 @@ impl Source for MacSource<'_> {
     }
 
     fn semantics(&self) -> Semantics {
-        Semantics::default() // readings are the process's own
+        // Readings are the process's own, and the peak of a command does not hold this process's
+        // memory (measured: docs/operations/cli/measure.md).
+        Semantics::default()
     }
 
     fn caveats(&self) -> Vec<String> {
@@ -77,6 +79,7 @@ fn parse_ps_line(line: &str) -> Option<Row> {
         zombie: f.get(2)?.starts_with('Z'),
         command: f.get(9..)?.join(" "),
         rss_kib: num(3)?,
+        pre_exec: false, // `posix_spawn` returns after the exec here
         cpu: None,
     })
 }

@@ -15,7 +15,8 @@ pub struct Reaped {
     /// System CPU time, same scope.
     pub system_micros: u64,
     /// The resident set of the largest single process in that scope, in KiB (`ru_maxrss`: KiB on
-    /// Linux, bytes on macOS, normalised here). Not a sum over the tree.
+    /// Linux, bytes on macOS, normalised here). Not a sum over the tree. Linux keeps it over `execve`, so
+    /// there it is never below what the caller held when it started the child.
     pub max_rss_kib: u64,
 }
 

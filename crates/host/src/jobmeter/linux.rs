@@ -7,11 +7,26 @@ use spectra_base::fs::Fs;
 use super::{Cpu, Detail, Mark, Marked, Row, Scan, Semantics, Source};
 use crate::process::LINUX_CLK_TCK;
 
+/// `PF_FORKNOEXEC` in the flags of `/proc/<pid>/stat`: set by `fork`, cleared by `execve` once the
+/// process has its new memory.
+const PF_FORKNOEXEC: i64 = 0x40;
+
+/// Since Linux 6.2 a process's resident set is counted in per-CPU parts of up to 32 pages (more
+/// above 16 CPUs) each for its file, anonymous and shared pages. `ru_maxrss` leaves the parts out,
+/// `VmHWM` adds them up since 6.16. 1 MiB is eight CPUs' parts of one kind, with 4 KiB pages.
+const RSS_SLACK_KIB: i64 = 1024;
+
 /// `/proc` as a [`Source`].
 pub struct LinuxSource<'a> {
     pub fs: &'a dyn Fs,
     /// The kernel's page size, which `/proc/<pid>/stat` counts resident pages in.
     pub page_size: u64,
+}
+
+impl LinuxSource<'_> {
+    fn peak_rss_kib(&self, pid: &str) -> Option<i64> {
+        self.fs.read_to_string(Path::new(&format!("/proc/{pid}/status"))).ok().and_then(|s| status_kib(&s, "VmHWM:"))
+    }
 }
 
 impl Source for LinuxSource<'_> {
@@ -40,7 +55,7 @@ impl Source for LinuxSource<'_> {
 
     fn detail(&self, row: &Row) -> Detail {
         let pid = row.pid;
-        let peak_rss_kib = self.fs.read_to_string(Path::new(&format!("/proc/{pid}/status"))).ok().and_then(|s| status_kib(&s, "VmHWM:"));
+        let peak_rss_kib = self.peak_rss_kib(&pid.to_string());
         let write_bytes = Some(match self.fs.read_to_string(Path::new(&format!("/proc/{pid}/io"))) {
             Ok(s) => io_write_bytes(&s).ok_or_else(|| format!("/proc/{pid}/io has no write_bytes")),
             Err(e) => Err(format!("/proc/{pid}/io: {e}")),
@@ -49,7 +64,16 @@ impl Source for LinuxSource<'_> {
     }
 
     fn semantics(&self) -> Semantics {
-        Semantics { cpu_includes_reaped_children: true, io_includes_reaped_children: true }
+        Semantics {
+            cpu_includes_reaped_children: true,
+            io_includes_reaped_children: true,
+            spawn_shares_memory: true,
+            rss_slack_kib: RSS_SLACK_KIB,
+        }
+    }
+
+    fn own_peak_rss_kib(&self) -> Option<i64> {
+        self.peak_rss_kib("self")
     }
 
     fn marked(&self, pid: i64, mark: &Mark) -> Marked {
@@ -95,6 +119,7 @@ pub(super) fn parse_stat(pid: i64, text: &str, page_size: u64) -> Option<Row> {
         zombie: matches!(rest.first().copied(), Some("Z" | "X")),
         command,
         rss_kib: pages.saturating_mul(i64::try_from(page_size / 1024).unwrap_or(4)),
+        pre_exec: field(6)? & PF_FORKNOEXEC != 0,
         cpu: Some(Cpu {
             user_ms: ticks_ms(field(11)?),
             system_ms: ticks_ms(field(12)?),

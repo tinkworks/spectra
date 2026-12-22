@@ -3,6 +3,7 @@
 
 #![cfg(target_os = "linux")]
 
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use spectra_base::clock::{Clock, SystemClock, SystemSleeper};
@@ -42,16 +43,54 @@ fn the_exit_status_and_signal_are_reported() {
     assert_eq!((r.exit_code, r.signal), (None, Some(9)));
 }
 
+/// Memory this test process holds, so that a job charged with it shows.
+const HELD_MIB: usize = 64;
+
+/// Taken once and kept: the tests of this file can run as threads of one process.
+fn hold_memory() {
+    static HELD: OnceLock<Vec<u8>> = OnceLock::new();
+    // Not zeros: those pages would not be resident before they are written.
+    std::hint::black_box(HELD.get_or_init(|| vec![7u8; HELD_MIB << 20]));
+}
+
+/// A small job's peak is far below what this process holds, or `null` with the reason.
+fn assert_not_charged_with_ours(r: &Record) {
+    let whole = i64::try_from(HELD_MIB).expect("small") * 1024;
+    for (field, peak) in [("peak_process_rss_kib", r.peak_process_rss_kib), ("peak_rss_kib", r.peak_rss_kib)] {
+        match peak {
+            Some(kib) => {
+                assert!(kib > 0 && kib < whole / 2, "{field}: {r:?}");
+                assert_eq!(r.precision[field], "sampled", "{r:?}");
+            }
+            None => assert!(r.unavailable[field].contains("spectra's own"), "{field}: {r:?}"),
+        }
+    }
+}
+
 #[test]
-fn a_very_short_job_still_has_reaped_cpu_and_peak_memory() {
+fn a_very_short_job_has_reaped_cpu_and_is_not_charged_with_the_memory_it_was_started_from() {
+    hold_memory();
+    // Many starts: the first sample can fall before the exec, after it, or after the exit.
+    for _ in 0..50 {
+        let r = measure("true");
+        assert_not_charged_with_ours(&r);
+        assert_eq!(r.precision["cpu_user_ms"], "reaped", "{r:?}");
+    }
     let r = measure("true");
     // Taken by the thread that waits for the exit, so a loaded host only makes it larger by what
     // the scheduler took; the bound is for a hang, not for speed (the unit tests pin the source).
     assert!(r.wall_ms < 2000, "{r:?}");
     assert_eq!(r.precision["wall_ms"], "measured");
-    assert!(r.peak_process_rss_kib.is_some_and(|k| k > 0), "{r:?}");
-    assert_eq!(r.precision["peak_process_rss_kib"], "reaped");
     assert!(r.cpu_user_ms.is_some() && r.cpu_system_ms.is_some(), "{r:?}");
+}
+
+#[test]
+fn a_small_job_that_lives_long_enough_has_its_own_sampled_peak() {
+    hold_memory();
+    let r = measure("sleep 0.3");
+    assert!(r.peak_process_rss_kib.is_some(), "{r:?}");
+    assert_not_charged_with_ours(&r);
+    assert!(r.notes.iter().any(|n| n.contains("spectra's own memory")), "{:?}", r.notes);
 }
 
 #[test]
@@ -66,6 +105,8 @@ fn a_child_that_exits_before_the_parent_counts_toward_the_peak_and_cpu() {
     let r = measure(&format!("{}; sleep 0.2", hold(120)));
     let peak = r.peak_process_rss_kib.expect("peak");
     assert!((120 * 1024..160 * 1024).contains(&peak), "{peak}");
+    // More than this process ever holds, so the kernel's total is the job's.
+    assert_eq!(r.precision["peak_process_rss_kib"], "reaped", "{r:?}");
     assert!(r.peak_rss_kib >= r.peak_process_rss_kib);
     assert!(r.processes_seen >= 2, "{r:?}");
 }

@@ -69,7 +69,9 @@ are passed to the command's processes and it is waited for; a second kills it.
 Each field says how it was read (precision in --json): reaped fields are the
 kernel's total for what the command's tree reaped (wait4), measured ones are
 read directly, sampled ones are a lower bound from reads of the process table
-every --interval. A field that
+every --interval. On Linux the kernel's peak memory of a command includes
+spectra's own at its start, so a command that stays below that has a sampled
+peak, or none. A field that
 could not be read is null with the reason under unavailable, never 0. See
 docs/operations/cli/measure.md.
 
