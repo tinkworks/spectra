@@ -507,3 +507,63 @@ fn spawn_config_values_are_validated() {
         cfg.spawn
     );
 }
+
+/// A test that started 20 minutes ago and `n` shells of its group, all new at `now`.
+fn storm_rows(first: i64, n: i64, now: GoTime) -> Vec<SpawnProcess> {
+    let parent = SpawnProcess { pid: 10, ppid: 1, pgid: 10, uid: 501, comm: "flaky-test".into(), start: at(-1_200) };
+    let child = |i| SpawnProcess { pid: first + i, ppid: 10, pgid: 10, uid: 501, comm: "sh".into(), start: now };
+    std::iter::once(parent).chain((0..n).map(child)).collect()
+}
+
+#[test]
+fn a_process_storm_alerts_on_the_second_probe_and_clears_after_three() {
+    let clk = clock(0);
+    let (db, _dir) = test_db();
+    let b = FakeSpawnBackend::new(100_000, 100_000);
+    b.set_argv(10, "/work/x/flaky-test --token hunter2 --nocapture");
+    let svc = Service::new(spawn_opts(TestStore::new(db), b.clone(), clk.clone()));
+    let storm_alert = |svc: &Arc<Service>| svc.current().1.into_iter().find(|a| a.key == "process.storm");
+    let probe = |rows: Vec<SpawnProcess>| {
+        b.set(rows);
+        svc.tick_spawn(&CancelToken::new()).expect("probe");
+        clk.advance(Duration::from_secs(5));
+    };
+    let ended = |now| storm_rows(100, 3, now);
+    probe(storm_rows(100, 600, at(0)));
+    assert!(storm_alert(&svc).is_none(), "one probe is a burst");
+    probe(storm_rows(1_000, 700, at(5)));
+    let a = storm_alert(&svc).expect("the alert");
+    let s = a.spawn.as_ref().and_then(|s| s.storm.as_ref()).expect("the storm");
+    assert_eq!((a.severity.as_str(), s.pgid, s.processes), ("warn", 10, 701));
+    assert_eq!(a.detail, s.detail);
+    assert_eq!(s.since, at(-1_200));
+    let top = &a.spawn.as_ref().expect("spawn").top_parents[0];
+    assert_eq!((top.pid, top.argv.as_str()), (10, "/work/x/flaky-test --token [redacted]"));
+    for secs in [10, 15] {
+        probe(ended(at(secs)));
+        assert!(storm_alert(&svc).is_some(), "still firing at {secs}");
+    }
+    probe(ended(at(20)));
+    assert!(storm_alert(&svc).is_none());
+    svc.stop_spawn_persister();
+}
+
+#[test]
+fn a_storm_of_groups_keeps_the_time_it_was_first_seen() {
+    let clk = clock(0);
+    let (db, _dir) = test_db();
+    let b = FakeSpawnBackend::new(100_000, 100_000);
+    let svc = Service::new(spawn_opts(TestStore::new(db), b.clone(), clk.clone()));
+    for probe in 0..4 {
+        let first = 100 + probe * 2_000;
+        let rows =
+            (first..first + 1_100).map(|pid| SpawnProcess { pid, ppid: 1, pgid: pid, uid: 501, comm: "sh".into(), start: at(probe * 5) });
+        b.set(rows.collect());
+        svc.tick_spawn(&CancelToken::new()).expect("probe");
+        clk.advance(Duration::from_secs(5));
+    }
+    let storm = svc.current().0.spawn.and_then(|s| s.storm).expect("the storm");
+    assert_eq!((storm.by.as_str(), storm.since), ("command", at(0)));
+    assert!(storm.detail.contains("; for at least 15 s; "), "{}", storm.detail);
+    svc.stop_spawn_persister();
+}

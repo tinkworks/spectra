@@ -371,6 +371,10 @@ pub fn write_text(w: &mut dyn Write, r: &Report) {
         }
     }
     let _ = writeln!(w, "cause    {}  {}{}", r.cause.kind, r.cause.detail, attribution_age(r.attribution_age_ms));
+    // The cause already has the sentence, unless the disk is the cause.
+    if let Some(s) = r.process_storm.as_ref().filter(|s| s.detail != r.cause.detail) {
+        let _ = writeln!(w, "storm    {}  {}", s.severity, s.detail);
+    }
     for n in &r.notes {
         let _ = writeln!(w, "note     {n}");
     }

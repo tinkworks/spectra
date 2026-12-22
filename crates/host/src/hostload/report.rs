@@ -17,9 +17,11 @@ use super::devices::{DEFAULT_BOOT_WINDOW, Devices};
 use super::sample::{Baseline, Sampler};
 use super::source::LoadSource;
 use super::spotlight::{RootSpotlight, SpotlightProbe};
+use super::storm;
 use super::verdict::{Reading, Thresholds, Verdict, decide};
 use crate::pressure::gopath;
 use crate::process::{self, Info};
+use crate::procstorm::Storm;
 
 /// The `spectra load --json` document; the MCP load tool returns the same value. It reads back
 /// from that JSON, a missing field, or a nil list, at its zero value.
@@ -96,6 +98,10 @@ pub struct Report {
     /// The cgroup's own CPU check (cgroup v2 only); its verdict is folded into `verdict`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cgroup_cpu: Option<CgroupCpu>,
+    /// Present when one job starts processes without end or holds very many; then it is also the
+    /// cause (`process-storm`), unless the disk is. It never changes the verdict.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub process_storm: Option<Storm>,
 }
 
 /// The load check's inputs (the CLI's flags).
@@ -324,6 +330,7 @@ pub fn build_report(opts: &ReportOptions, deps: &ReportDeps<'_>) -> Result<Repor
         &cwds,
         &analyze::Options { top_n: opts.top, roots: &root_list, exists: deps.exists, now: now(deps.clock), boot_window: opts.boot_window },
     );
+    let process_storm = storm::find(deps, &procs, host_cpu);
     let Analysis { top_cpu, top_rss, families, dirs, unknown, cause, devices } = an;
     let cause = if dec.disk && !cpu_escalated {
         let detail = if reading.disk_known {
@@ -332,6 +339,8 @@ pub fn build_report(opts: &ReportOptions, deps: &ReportDeps<'_>) -> Result<Repor
             format!("volume of {} free space could not be read", opts.path)
         };
         Cause { kind: analyze::CAUSE_DISK.to_string(), detail, ..Cause::default() }
+    } else if let Some(s) = &process_storm {
+        storm::cause(s, &root_list, deps.exists)
     } else if !attribute {
         let detail = format!("not attributed: a {} answer needs no cause, so no process table was read for it", verdict.as_str());
         Cause { kind: analyze::CAUSE_UNATTRIBUTED.to_string(), detail, ..Cause::default() }
@@ -374,6 +383,7 @@ pub fn build_report(opts: &ReportOptions, deps: &ReportDeps<'_>) -> Result<Repor
         effective_cpus,
         effective_available_bytes,
         cgroup_cpu: cpu_check.map(|c| c.report),
+        process_storm,
     })
 }
 

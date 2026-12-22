@@ -11,6 +11,7 @@
 //! - [`cgroup`]: the slice of the host this process's cgroup allows.
 //! - [`cgroupcpu`]: whether the cgroup itself is CPU-saturated or throttled at its quota.
 //! - [`spotlight`]: whether each `--root` is excluded from indexing.
+//! - `storm`: whether one job starts processes without end ([`crate::procstorm`]).
 //! - [`report`]: the document `spectra load --json` prints.
 
 pub mod analyze;
@@ -25,6 +26,7 @@ pub mod sample;
 mod size;
 pub mod source;
 pub mod spotlight;
+mod storm;
 pub mod tracker;
 pub mod verdict;
 

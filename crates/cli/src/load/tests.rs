@@ -584,3 +584,72 @@ fn root_is_repeatable_and_no_daemon_is_accepted() {
     assert_eq!(code, 0, "{err}");
     assert_eq!(json(&out)["cause"]["root"], "/r", "the second root leads: {}", json(&out)["cause"]);
 }
+
+/// 1,100 shells of one test on Linux, none two seconds old: too short-lived for the CPU table.
+fn storm_fs() -> Arc<MemFs> {
+    let fs = linux_fs("30.00 1 1 1/1 1", MEM16);
+    add_proc(&fs, &Proc { cmdline: "/r/wt1/flaky-test --token hunter2", ..proc(4242, "flaky-test", 1, 10, 90_000, Some("/r/wt1/sub")) });
+    for i in 0..1_100 {
+        add_proc(&fs, &proc(5000 + i, "sh", if i % 50 == 0 { 4242 } else { 1 }, 0, 99_980 + i / 10, Some("/r/wt1/sub")));
+    }
+    fs
+}
+
+#[test]
+fn a_process_storm_is_the_cause_and_changes_no_verdict() {
+    let (code, out, _) = run_load(&storm_fs(), &["--json", "--root", "/r", "--sample", "0"]);
+    let m = json(&out);
+    assert_eq!((code, &m["verdict"]), (3, &"hold".into()));
+    let s = &m["process_storm"];
+    assert_eq!((&s["by"], &s["command"], &s["processes"]), (&"command".into(), &"sh".into(), &1_100.into()), "{s}");
+    assert_eq!((&s["parent"]["pid"], &s["cwd"]), (&4242.into(), &"/r/wt1/sub".into()), "{s}");
+    assert_eq!(s["parent"]["command_line"], "/r/wt1/flaky-test --token [redacted]");
+    assert_eq!((&m["cause"]["kind"], &m["cause"]["worktree"], &m["cause"]["root"]), (&"process-storm".into(), &"wt1".into(), &"/r".into()));
+    assert_eq!(m["cause"]["detail"], s["detail"]);
+    assert!(!out.contains("hunter2"), "{out}");
+
+    let (_, text, _) = run_load(&storm_fs(), &["--sample", "0"]);
+    assert!(text.contains("cause    process-storm  1100 living processes named sh; "), "{text}");
+    assert_eq!(text.matches("living processes").count(), 1, "said once: {text}");
+
+    let (_, calm, _) = run_load(&linux_fs("1.00 1 1 1/1 1", MEM16), &["--json", "--sample", "0"]);
+    assert!(json(&calm).get("process_storm").is_none(), "{calm}");
+}
+
+/// A sleeper under which the kernel is busy and hands out `per_sec` pids a second.
+struct Forking {
+    fs: Arc<MemFs>,
+    clock: Arc<FakeClock>,
+    per_sec: u64,
+    slept: Mutex<Duration>,
+}
+
+impl Sleeper for Forking {
+    fn sleep(&self, d: Duration) {
+        let mut slept = self.slept.lock().expect("lock");
+        *slept += d;
+        let ms = u64::try_from(slept.as_millis()).expect("ms");
+        let pid = 6_000 + self.per_sec * ms / 1_000;
+        self.fs.set("/proc/stat", format!("cpu  {} 2 {} {}\nbtime {BOOT}\n", 1 + ms / 10, 3 + ms / 5, 4 + ms / 10));
+        self.fs.set("/proc/loadavg", format!("1.00 1 1 1/1 {pid}"));
+        self.clock.advance(d);
+    }
+}
+
+/// 100 processes at once on 4 CPUs, 50% system time: whether that is a storm depends on the rate,
+/// which nothing in the listing shows, so the call measures it.
+#[test]
+fn the_rate_is_measured_on_linux_when_it_alone_decides() {
+    for (per_sec, storm) in [(4_000, true), (100, false)] {
+        let fs = linux_fs("1.00 1 1 1/1 6000", MEM16);
+        for i in 0..100 {
+            add_proc(&fs, &proc(5000 + i, "sh", 1, 0, 100_090, None));
+        }
+        let (mut ctx, clock) = ctx_on(Arc::clone(&fs));
+        ctx.sleeper = Arc::new(Forking { fs, clock, per_sec, slept: Mutex::new(Duration::ZERO) });
+        let (_, out, err) = run_with(&ctx, &["load", "--json"]);
+        let m = json(&out);
+        let rate = m["process_storm"]["new_per_sec"].as_f64();
+        assert_eq!(rate, storm.then_some(4_000.0), "{err}{}", m["cause"]);
+    }
+}

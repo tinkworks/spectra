@@ -120,6 +120,12 @@ usage) can raise the verdict on its own. A cgroup path above the
 reader's cgroup namespace root (`/..`) is not resolved, so no limits are
 attributed to it.
 
+`process_storm` is present only when one job starts processes without end or
+holds very many; `cause.kind` is then `process-storm` unless the disk is the
+cause. What counts and what each field means is in
+[spectra load](../operations/cli/load.md). An alert has the same object in
+`spawn.storm`.
+
 <!-- fields: spectra.load v1 -->
 ```text
 attribution_age_ms number
@@ -206,6 +212,28 @@ min_free_gb number
 notes array
 notes[] string
 process_count number
+process_storm object
+process_storm.by string
+process_storm.command string
+process_storm.cwd string
+process_storm.detail string
+process_storm.new_per_sec number
+process_storm.parent object
+process_storm.parent.command string
+process_storm.parent.command_line string
+process_storm.parent.pid number
+process_storm.parent.started_at string
+process_storm.pgid number
+process_storm.processes number
+process_storm.severity string
+process_storm.signals array
+process_storm.signals[] string
+process_storm.since string
+process_storm.system_pct number
+process_storm.uid number
+process_storm.unexplained_system_pct number
+process_storm.user_limit number
+process_storm.user_processes number
 reason string
 spotlight array
 spotlight[] object

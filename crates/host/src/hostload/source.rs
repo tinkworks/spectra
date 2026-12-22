@@ -8,6 +8,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use serde::{Deserialize, Serialize};
 
 use crate::hostcpu::{self, Ticks};
+use crate::process::{HostProcesses, ProcessSource};
+use crate::procstorm;
 
 /// A bounded walk of a root (Go's `RootSize`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,6 +38,23 @@ pub trait LoadSource: Send + Sync {
     fn cpu_ticks(&self) -> Option<Ticks> {
         None
     }
+    /// Every process with its group and exact start time, where that is outside the filesystem
+    /// seam (macOS); `None` elsewhere, or when the listing failed. The process storm check reads
+    /// it: `ps` has whole-second start times, and a daemon's admit runs no `ps`.
+    fn storm_procs(&self) -> Option<Vec<procstorm::Proc>> {
+        None
+    }
+    /// The per-user process limit; 0 when unlimited or unknown.
+    fn user_process_limit(&self) -> i64 {
+        0
+    }
+    /// Argv and working directory of a process outside the filesystem seam (macOS).
+    fn argv(&self, _pid: i64) -> Vec<String> {
+        Vec::new()
+    }
+    fn process_cwd(&self, _pid: i64) -> String {
+        String::new()
+    }
 }
 
 /// The live host.
@@ -61,6 +80,22 @@ impl LoadSource for HostLoad {
 
     fn cpu_ticks(&self) -> Option<Ticks> {
         super::size::host_cpu_ticks()
+    }
+
+    fn storm_procs(&self) -> Option<Vec<procstorm::Proc>> {
+        super::size::storm_procs()
+    }
+
+    fn user_process_limit(&self) -> i64 {
+        super::size::user_process_limit()
+    }
+
+    fn argv(&self, pid: i64) -> Vec<String> {
+        HostProcesses.argv(pid).unwrap_or_default()
+    }
+
+    fn process_cwd(&self, pid: i64) -> String {
+        super::size::process_cwd(pid)
     }
 }
 
@@ -96,6 +131,12 @@ pub struct FixedLoad {
     /// Host CPU ticks, in [`hostcpu::from_mach`] order; each call takes the next, repeating the
     /// last.
     pub host_cpu_ticks: Vec<[u32; 4]>,
+    /// What [`LoadSource::storm_procs`] lists; empty answers `None`.
+    #[serde(skip)]
+    pub storm_procs: Vec<procstorm::Proc>,
+    pub user_process_limit: i64,
+    pub argv: BTreeMap<i64, Vec<String>>,
+    pub process_cwds: BTreeMap<i64, String>,
     /// How many recorded tick samples have been read; advances on each [`LoadSource::cpu_ticks`].
     #[serde(skip)]
     #[doc(hidden)]
@@ -110,6 +151,10 @@ impl Clone for FixedLoad {
             sizes: self.sizes.clone(),
             disk_free: self.disk_free.clone(),
             host_cpu_ticks: self.host_cpu_ticks.clone(),
+            storm_procs: self.storm_procs.clone(),
+            user_process_limit: self.user_process_limit,
+            argv: self.argv.clone(),
+            process_cwds: self.process_cwds.clone(),
             ticks_next: AtomicUsize::new(self.ticks_next.load(Ordering::SeqCst)),
         }
     }
@@ -122,6 +167,10 @@ impl PartialEq for FixedLoad {
             && self.sizes == other.sizes
             && self.disk_free == other.disk_free
             && self.host_cpu_ticks == other.host_cpu_ticks
+            && self.storm_procs == other.storm_procs
+            && self.user_process_limit == other.user_process_limit
+            && self.argv == other.argv
+            && self.process_cwds == other.process_cwds
     }
 }
 
@@ -158,5 +207,21 @@ impl LoadSource for FixedLoad {
         }
         let i = self.ticks_next.fetch_add(1, Ordering::SeqCst).min(self.host_cpu_ticks.len() - 1);
         Some(hostcpu::from_mach(self.host_cpu_ticks[i]))
+    }
+
+    fn storm_procs(&self) -> Option<Vec<procstorm::Proc>> {
+        (!self.storm_procs.is_empty()).then(|| self.storm_procs.clone())
+    }
+
+    fn user_process_limit(&self) -> i64 {
+        self.user_process_limit
+    }
+
+    fn argv(&self, pid: i64) -> Vec<String> {
+        self.argv.get(&pid).cloned().unwrap_or_default()
+    }
+
+    fn process_cwd(&self, pid: i64) -> String {
+        self.process_cwds.get(&pid).cloned().unwrap_or_default()
     }
 }
