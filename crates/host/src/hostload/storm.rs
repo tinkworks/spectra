@@ -9,7 +9,6 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use spectra_base::gojson::GoTime;
 
-use super::analyze::proc_cpu;
 use super::sample::HostCpuSample;
 use super::source::LoadSource;
 use super::{Host, ReportDeps, Root, analyze};
@@ -25,8 +24,8 @@ pub struct FiringAlert {
     pub title: String,
     pub detail: String,
     pub fired_at: GoTime,
-    /// Whether it turns an admit into a hold: all do except `load.high` and `disk.free`, which the
-    /// caller's own thresholds judge.
+    /// Whether it turns an admit into a hold: not `load.high` and `disk.free`, which the caller's own
+    /// thresholds judge, nor `spawn.rate` unless the watch found a storm in two probes in a row.
     pub holds: bool,
     /// The job behind it, if the watch found one; the report has it as `process_storm`.
     #[serde(skip)]
@@ -85,7 +84,7 @@ pub(super) fn find(deps: &ReportDeps<'_>, procs: &[Info], cpu: Option<HostCpuSam
         user_limit: load.user_process_limit(),
     };
     let t = Thresholds::default();
-    let mut found = match procstorm::assess(&reading, &t) {
+    let found = match procstorm::assess(&reading, &t) {
         Some(found) => found,
         None if procstorm::needs_rate(&reading, &t) => {
             reading.measured_rate = measure_rate(deps, reading.pid_cycle);
@@ -94,10 +93,6 @@ pub(super) fn find(deps: &ReportDeps<'_>, procs: &[Info], cpu: Option<HostCpuSam
         }
         None => return None,
     };
-    if let Some(c) = cpu.filter(|_| !procs.is_empty()) {
-        let listed = procs.iter().map(proc_cpu).sum();
-        found.storm.unexplained_system_pct = Some(procstorm::unexplained_system(c.system_pct, c.pct, listed, cpus));
-    }
     Some(found.describe(Some(&HostDetails { host, load })))
 }
 
@@ -114,11 +109,13 @@ fn measure_rate(deps: &ReportDeps<'_>, pid_cycle: i64) -> Option<f64> {
 /// On Linux the last field of `/proc/loadavg`: the pid handed out last.
 fn newest(deps: &ReportDeps<'_>) -> Option<Newest> {
     if deps.host.os() != Kind::Linux {
-        return procstorm::newest(&deps.load.storm_procs()?);
+        let procs = deps.load.storm_procs()?;
+        return procstorm::newest(&procs, deps.clock.now());
     }
     let text = deps.host.read_file("/proc/loadavg").ok()?;
     let pid = String::from_utf8_lossy(&text).split_whitespace().nth(4)?.parse().ok()?;
-    Some(Newest { start: deps.clock.now(), pid })
+    let at = deps.clock.now();
+    Some(Newest { at, start: at, pid })
 }
 
 fn proc_of(p: &Info) -> Proc {

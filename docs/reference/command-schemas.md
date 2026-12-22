@@ -239,7 +239,6 @@ process_storm.signals[] string
 process_storm.since string
 process_storm.system_pct number
 process_storm.uid number
-process_storm.unexplained_system_pct number
 process_storm.user_limit number
 process_storm.user_processes number
 reason string
@@ -263,6 +262,7 @@ spotlight[].volume.detail string
 spotlight[].volume.mount_point string
 spotlight[].volume.status string
 spotlight[].volume_error string
+storm_checked bool
 top_cpu array
 top_cpu[] object
 top_cpu[].command string

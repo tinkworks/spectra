@@ -585,6 +585,7 @@ fn a_warm_daemon_answers_load_without_sampling_again() {
     assert!(cold_sleeps > 0, "a cold daemon samples the window by sleeping, and the counter sees it");
     assert!(!mac || cold_spawns > 0, "a cold macOS daemon runs ps and lsof itself, and the counter sees it");
     assert_eq!(cold.attribution_age_ms, None, "the cold call's table is its own");
+    assert!(cold.storm_checked && !cold.notes.iter().any(|n| n.contains("older than this spectra")), "{:?}", cold.notes);
     let cap = std::time::Instant::now() + Duration::from_secs(20);
     loop {
         let (cost, _) = ask();

@@ -205,7 +205,11 @@ pub fn load_via_daemon(ctx: &Ctx, opts: &hostload::ReportOptions, stderr: &mut d
     };
     let timeout = std::time::Duration::from_nanos(u64::try_from(opts.sample.0).unwrap_or(0)) + std::time::Duration::from_secs(15);
     let reply = ctx.reports.call(ctx, METHOD_LOAD, &encode(&params)?, timeout);
-    decode(reply, "load", stderr)
+    let mut report: hostload::Report = decode(reply, "load", stderr)?;
+    if !report.storm_checked {
+        report.notes.push("the daemon is older than this spectra and did not look for a process storm; restart it".to_string());
+    }
+    Some(report)
 }
 
 /// Asks the daemon for the idle report, excluding this process's ancestors and descendants as a

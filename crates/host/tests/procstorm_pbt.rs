@@ -1,6 +1,6 @@
-//! procstorm: the new-process rate from pids, and the masking of command lines.
+//! procstorm: the new-process rate from pids, and what is shown of command lines.
 use jiff::Timestamp;
-use spectra_host::procstorm::{DARWIN_PID_CYCLE, Proc, Reading, Thresholds, assess, redact_argv, redact_line};
+use spectra_host::procstorm::{DARWIN_PID_CYCLE, Proc, Reading, Thresholds, assess, outline};
 use tear_pbt::prelude::*;
 
 /// Processes start at a steady rate and all but every `keep`th end: the rate read from the ones
@@ -40,31 +40,37 @@ fn the_rate_is_the_true_one_whatever_ended() {
 /// A secret passed in any of the usual ways never comes out, and other text never makes it panic.
 #[tear_pbt::test]
 fn no_secret_comes_out() {
-    let ways = 9;
+    let ways: Vec<fn(&str) -> Vec<String>> = vec![
+        |s| vec!["--user".into(), format!("me:{s}")],
+        |s| vec!["--data".into(), format!("user=me&password={s}")],
+        |s| vec!["-d".into(), format!("{{\"user\":\"me\",\"password\":\"{s}\"}}")],
+        |s| vec!["--set".into(), format!("a=x,db.password={s}")],
+        |s| vec![format!("Server=db;User=x;Password={s}")],
+        |s| vec![format!("--from-literal=password={s}")],
+        |s| vec!["--key".into(), format!("/{s}")],
+        |s| vec![format!("-p{s}")],
+        |s| vec![format!("https://me:{s}@host/path")],
+        |s| vec![format!("/path?sig={s}")],
+        |s| vec!["passphrase".into(), s.into()],
+        |s| vec![s.into()],
+    ];
+    let last = i64::try_from(ways.len()).expect("few") - 1;
     property(
         gens::tuple((
-            gens::i64_range(0..=ways - 1),
+            gens::i64_range(0..=last),
+            gens::constant_from(["curl", "git", "cargo", "/usr/bin/git", "sh"]),
             gens::i64_range(100_000..=999_999),
-            gens::string_of(gens::constant_from(['a', '-', '=', ':', '/', '@', '\'', '\u{e9}', '1']), 0..=12),
+            gens::string_of(gens::constant_from(['a', '-', '=', ':', '/', '.', ' ', '\u{e9}', '1']), 0..=24),
         )),
-        |_cx, (way, n, noise)| {
+        |_cx, (way, program, n, noise)| {
             let secret = format!("Zq{n}");
-            let args: Vec<String> = match way {
-                0 => vec!["--password".into(), secret.clone()],
-                1 => vec![format!("--api-key={secret}")],
-                2 => vec![format!("DB_PASSWORD={secret}")],
-                3 => vec![format!("-p{secret}")],
-                4 => vec!["-u".into(), format!("me:{secret}")],
-                5 => vec!["-H".into(), format!("Authorization: Bearer {secret}")],
-                6 => vec![format!("https://me:{secret}@host/path")],
-                7 => vec![format!("https://host/path?sig={secret}")],
-                _ => vec!["-c".into(), format!("run {secret}")],
-            };
-            let mut argv = vec!["prog".to_string(), noise];
-            argv.extend(args);
-            for shown in [redact_argv(&argv), redact_line(&argv.join(" "))] {
-                prop_assert!(!shown.contains(&secret), "{argv:?} came out as {shown}");
-            }
+            let mut argv = vec![program.to_string()];
+            argv.extend(noise.split(' ').map(str::to_string));
+            argv.extend(ways[usize::try_from(way).expect("small")](&secret));
+            let shown = outline("comm", &argv);
+            prop_assert!(!shown.contains(&secret), "{argv:?} came out as {shown}");
+            argv[0] = format!("title {secret}");
+            prop_assert!(!outline("comm", &argv).contains(&secret));
         },
     )
     .check();

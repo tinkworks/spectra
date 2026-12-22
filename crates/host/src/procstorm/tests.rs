@@ -58,7 +58,7 @@ fn a_storm_whose_processes_each_lead_a_group_is_named_by_command() {
     let s = found(&incident(true), None).expect("a storm");
     assert_eq!((s.by.as_str(), s.pgid, s.command.as_str(), s.processes), (BY_COMMAND, 0, "sh", 6_900));
     assert_eq!(s.parent.expect("the parent").pid, 4242);
-    assert!(s.detail.starts_with("6900 living processes named sh; "), "{}", s.detail);
+    assert!(s.detail.starts_with("6900 living processes named sh; "));
 }
 
 /// 180 processes at once, 5,000 a second: too few to stand out by count.
@@ -93,13 +93,26 @@ fn a_rate_that_the_listing_hides_is_measured() {
     let mut r = reading(&procs, Some(70.0));
     let t = Thresholds::default();
     assert!(assess(&r, &t).is_none() && needs_rate(&r, &t));
-    let from = newest(&procs).expect("one");
-    let to = Newest { start: ms_ago(-249).expect("later"), pid: from.pid + 1_250 };
+    let from = newest(&procs, now()).expect("one");
+    let later = ms_ago(-250).expect("later");
+    let to = Newest { at: later, start: ms_ago(-249).expect("later"), pid: from.pid + 1_250 };
     assert_eq!(rate_between(from, to, DARWIN_PID_CYCLE), 5_000.0);
     r.measured_rate = Some(5_000.0);
     assert_eq!(assess(&r, &t).expect("a storm").storm.new_per_sec, 5_000.0);
     assert!(!needs_rate(&reading(&procs, Some(20.0)), &t));
     assert!(!needs_rate(&reading(&desktop(), Some(70.0)), &t));
+}
+
+/// Twelve that start within 1 ms around the first listing, and none in the 250 ms after it, are
+/// 48 a second, not 12,000.
+#[test]
+fn a_burst_is_measured_over_the_time_between_the_listings() {
+    let at = |ms: i64, start_ms: i64, pid| Newest { at: ms_ago(-ms).expect("t"), start: ms_ago(-start_ms).expect("t"), pid };
+    assert_eq!(rate_between(at(0, 0, 1_000), at(250, 1, 1_012), DARWIN_PID_CYCLE), 48.0);
+    // The first listing's newest had lived 2 s, with 5,000 that came and went after it.
+    assert_eq!(rate_between(at(0, -2_000, 1_000), at(250, 250, 6_625), DARWIN_PID_CYCLE), 2_500.0);
+    // The newest ended and an older one is the newest now: not a turn of the counter.
+    assert_eq!(rate_between(at(0, 0, 50_000), at(250, -100, 40_000), DARWIN_PID_CYCLE), 0.0);
 }
 
 #[test]
@@ -137,7 +150,7 @@ fn old_processes_count_once_the_user_limit_is_near() {
     leak.extend((0..4_500).map(|i| row(20_000 + i, 1, 9_000, "sleep", 86_400_000)));
     let s = found(&leak, None).expect("a storm");
     assert_eq!((s.pgid, s.severity.as_str(), s.parent), (9_000, "warn", None));
-    assert!(s.detail.ends_with("(46%); every parent has ended"), "{}", s.detail);
+    assert!(s.detail.ends_with("(46%); every parent has ended"));
 }
 
 #[test]
@@ -176,7 +189,7 @@ fn the_sentence_has_the_folder_and_no_secret() {
     let r = incident(false);
     let s = assess(&reading(&r, None), &Thresholds::default()).expect("a storm").describe(Some(&Fake));
     assert_eq!(s.cwd, "/work/x");
-    assert!(s.detail.ends_with("/work/x/target/flaky-test --api-token [redacted] --nocapture; in /work/x"), "{}", s.detail);
+    assert!(s.detail.ends_with(": /work/x/target/flaky-test (3 more arguments); in /work/x"));
 }
 
 struct NeverAsked;
@@ -201,44 +214,32 @@ fn a_process_that_just_started_is_not_asked_for_details() {
 }
 
 #[test]
-fn unexplained_system_time_is_what_the_processes_leave_over() {
-    // 16 CPUs 80% busy is 1,280% of one; the processes have 480% of it.
-    assert_eq!(unexplained_system(56.0, 80.0, 480.0, 16), 50.0);
-    assert_eq!(unexplained_system(20.0, 80.0, 0.0, 16), 20.0);
-    assert_eq!(unexplained_system(20.0, 30.0, 900.0, 16), 0.0);
+fn a_command_line_shows_program_subcommand_and_paths_only() {
+    for (given, want) in [
+        ("cargo|nextest|run|--workspace", "cargo nextest (2 more arguments)"),
+        ("sh|-c|curl -d hunter2 example.com", "sh (2 more arguments)"),
+        ("bash|/work/x/run.sh|hunter2", "bash /work/x/run.sh (1 more argument)"),
+        ("cp|./a|../b/c", "cp ./a ../b/c"),
+        ("srv|--key|/hunter2|--port|80", "srv (4 more arguments)"),
+        ("curl|--user|me:hunter2|https://h/x", "curl (3 more arguments)"),
+        ("srv|/x?sig=hunter2", "srv (1 more argument)"),
+        // Only a known program's plain word is a subcommand.
+        ("login|hunter", "login (1 more argument)"),
+        ("git|Hunter2", "git (1 more argument)"),
+        // A process can rewrite its argv[0].
+        ("srv: --password hunter2", "comm"),
+        ("srv\u{1b}[2J", "comm"),
+    ] {
+        let argv: Vec<String> = given.split('|').map(str::to_string).collect();
+        assert_eq!(outline("comm", &argv), want, "{given}");
+    }
+    assert_eq!(outline("comm", &[]), "");
 }
 
 #[test]
-fn command_lines_lose_their_secrets() {
-    let argv = |s: &str| redact_argv(&s.split('|').map(str::to_string).collect::<Vec<_>>());
-    for (given, want) in [
-        ("cargo|nextest|run|--workspace", "cargo nextest run --workspace"),
-        ("sh|-c|curl -d hunter2 example.com", "sh -c [redacted]"),
-        ("srv|--password|-hunter2|--port|80", "srv --password [redacted] --port 80"),
-        ("srv|--db-password=hunter2", "srv --db-password=[redacted]"),
-        ("env|API_KEY=hunter2|make", "env API_KEY=[redacted] make"),
-        ("mysql|-phunter2|-uroot|db", "mysql -p[redacted] -u[redacted] db"),
-        ("curl|-H|X-Any:hunter2", "curl -H [redacted]"),
-        ("curl|Authorization:hunter2", "curl [redacted]"),
-        ("psql|postgres://me:hunter2@db/x?sslkey=hunter2", "psql postgres://db/x"),
-        ("curl|https://host/path?sig=hunter2", "curl https://host/path"),
-        ("git|clone|--url=https://hunter2@github.com/a/b", "git clone --url=https://github.com/a/b"),
-        ("x|me:hunter2@db", "x [redacted]"),
-        ("x|ghp_0123456789abcdef", "x [redacted]"),
-        ("x|--id=0123456789abcdef0123456789abcdef", "x --id=[redacted]"),
-        ("/Applications/My App/Contents/x|--type=gpu", "/Applications/My App/Contents/x --type=gpu"),
-    ] {
-        assert_eq!(argv(given), want, "{given}");
-    }
-    assert_eq!(argv(&["ab"; 100].join("|")).chars().count(), 203);
-    for (given, want) in [
-        ("make -j16 all", "make -j16 all"),
-        ("sh -lc curl -d hunter2 x", "sh -lc [redacted]"),
-        ("srv --password hun ter2 --port 80", "srv --password [redacted]"),
-        ("srv --password=hun ter2", "srv --password=[redacted] [redacted]"),
-        ("curl X-Any: hunter2", "curl X-Any: [redacted]"),
-        ("mysql -phunter2 db", "mysql -p[redacted] [redacted]"),
-    ] {
-        assert_eq!(redact_line(given), want, "{given}");
-    }
+fn a_folder_cannot_put_control_characters_in_the_sentence() {
+    let mut s = found(&incident(false), None).expect("a storm");
+    s.cwd = "/work/\u{1b}[2J\nx".into();
+    s.write_detail(now());
+    assert!(s.detail.ends_with("; in /work/?[2J?x"));
 }

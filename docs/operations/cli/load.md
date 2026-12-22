@@ -108,25 +108,28 @@ storm (`signals` lists the thresholds crossed):
   needs the host CPU sample, so `--sample 0` turns it off.
 
 It names what the processes share (`by`: `process_group` with its `pgid`, or `command`), how many
-are alive (`processes`), `new_per_sec`, `system_pct` and the part of it that no listed process
-accounts for (`unexplained_system_pct`, only when the answer is attributed), the start of the oldest
-one (`since`: it has run at least that long), the oldest living `parent`, the working directory,
-and the user's processes against the limit (`user_processes`, `user_limit`, `0` when unknown or
-unlimited). `severity` is `critical` from 50% of that limit. `detail` says it all in one sentence.
+are alive (`processes`), `new_per_sec`, `system_pct`, the start of the oldest one (`since`: it has
+run at least that long), the oldest living `parent`, the working directory, and the user's processes
+against the limit (`user_processes`, `user_limit`, `0` when unknown or unlimited). `severity` is
+`critical` from 50% of that limit. `detail` says it all in one sentence.
 
 `new_per_sec` is for the whole host and counts processes that already ended: pids are handed out in
 order, so the pids and start times of the living ones show how many came between them. When all but
 that rate looks like a storm, the call measures it for another 250 ms. On Linux it
-counts threads too. The parent's `command_line` has secrets masked: values of telling flags,
-variables and headers, credentials and queries of URLs, anything like a token, and any argument with
-white space, such as a script. Spectra only reports a storm; it ends nothing.
+counts threads too. The parent's `command_line` is only its program, a known program's subcommand,
+paths that are arguments of their own, and how many arguments are left out, as any other argument
+can hold a secret. Spectra only reports a storm; it ends nothing.
 
 `critical_alerts` lists the daemon's firing critical alerts (`key`, `title`, `detail`,
-`fired_at`), when the daemon answers and has any. One with `holds` turns an `admit` into a `hold`:
-all do except `load.high` and `disk.free`, which this call's own limits judge. When the
-daemon found the job behind an alert, it is in `process_storm`, with the time the daemon first saw
-it. A script that makes its own verdict should start nothing while `process_storm` is present or an
+`fired_at`), when the daemon answers and has any. One with `holds` turns an `admit` into a `hold`.
+`load.high` and `disk.free` don't, as this call's own limits judge them, nor does `spawn.rate`
+unless the daemon found a storm in its last two probes: booting a simulator starts as many
+processes. The daemon's storm is then in `process_storm`, with the time it was first seen. A
+script that makes its own verdict should start nothing while `process_storm` is present or an
 alert holds. `--no-daemon` has no alerts, but looks for a storm itself.
+
+A daemon's answer has `storm_checked`. When it doesn't, the daemon is older than this check, no
+storm was looked for, and `notes` says so: restart the daemon.
 
 `devices` counts booted iOS simulators (one per CoreSimulator device UDID) and
 running Android emulator instances (one per `qemu-system-*` process that has

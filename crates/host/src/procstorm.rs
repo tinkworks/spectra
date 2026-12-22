@@ -26,10 +26,6 @@ use serde::{Deserialize, Serialize};
 use spectra_base::fs::Fs;
 use spectra_base::gojson::{self, GoTime};
 
-mod redact;
-
-pub use redact::{redact_argv, redact_line};
-
 /// The pids macOS hands out before it starts over (`PID_MAX`, less the ones it never reuses).
 pub const DARWIN_PID_CYCLE: i64 = 99_900;
 /// Linux's default `kernel.pid_max`, for when it can't be read.
@@ -127,7 +123,7 @@ pub struct Parent {
     pub pid: i64,
     pub command: String,
     pub started_at: GoTime,
-    /// With values that look secret masked, see [`redact_argv`]; absent when unreadable.
+    /// The part of it that may be shown, see [`outline`]; absent when unreadable.
     #[serde(skip_serializing_if = "gojson::is_empty")]
     pub command_line: String,
 }
@@ -159,9 +155,6 @@ pub struct Storm {
     /// System time, percent of the whole host.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub system_pct: Option<f64>,
-    /// The part of `system_pct` that the listed processes' CPU can't account for.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub unexplained_system_pct: Option<f64>,
     /// The start of the oldest process counted, or when the daemon first saw the storm: it has run
     /// at least this long.
     pub since: GoTime,
@@ -189,6 +182,39 @@ pub fn linux_argv(fs: &dyn Fs, pid: i64) -> Vec<String> {
     let text = String::from_utf8_lossy(&data);
     let text = text.trim_end_matches('\0');
     if text.is_empty() { Vec::new() } else { text.split('\0').map(str::to_string).collect() }
+}
+
+/// Programs whose first argument is a subcommand when it is a plain word.
+const WITH_SUBCOMMAND: &[&str] = &[
+    "brew", "bun", "bundle", "cargo", "docker", "gh", "git", "go", "gradle", "gradlew", "just", "kubectl", "make", "npm", "npx", "pnpm",
+    "rustup", "spectra", "swift", "uv", "yarn",
+];
+
+/// What of a command line may be shown, stored and sent: the program, its subcommand, the paths
+/// that are arguments of their own, and how many arguments are left out. Any other argument can hold
+/// a secret, and so can a path that follows a flag. `name` stands in for an `argv[0]` that is no
+/// plain path, as a process can put anything there.
+pub fn outline(name: &str, argv: &[String]) -> String {
+    let Some(program) = argv.first() else { return String::new() };
+    let plain = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || "/._-".contains(c));
+    let mut shown = vec![if plain(program) { program.as_str() } else { name }];
+    let base = program.rsplit('/').next().unwrap_or_default();
+    for (i, pair) in argv.windows(2).enumerate() {
+        let (before, arg) = (&pair[0], pair[1].as_str());
+        let word = i == 0 && WITH_SUBCOMMAND.contains(&base) && arg.len() <= 20 && arg.starts_with(|c: char| c.is_ascii_lowercase());
+        let subcommand = word && arg.chars().all(|c| c.is_ascii_lowercase() || c == '-');
+        let path = ["/", "./", "../"].iter().any(|p| arg.starts_with(p)) && plain(arg) && (i == 0 || !before.starts_with('-'));
+        if subcommand || path {
+            shown.push(arg);
+        }
+    }
+    let hidden = argv.len() - shown.len();
+    let line: String = shown.join(" ").chars().take(200).collect();
+    match hidden {
+        0 => line,
+        1 => format!("{line} (1 more argument)"),
+        n => format!("{line} ({n} more arguments)"),
+    }
 }
 
 /// Linux's `kernel.pid_max`, or its default when it can't be read.
@@ -237,21 +263,29 @@ pub fn assess(r: &Reading<'_>, t: &Thresholds) -> Option<Found> {
     Some(Found { storm, asked, now: r.now })
 }
 
-/// The newest process at some moment.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+/// The newest process of a listing made at `at`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Newest {
+    pub at: Timestamp,
     pub start: Timestamp,
     pub pid: i64,
 }
 
-pub fn newest(procs: &[Proc]) -> Option<Newest> {
-    procs.iter().filter_map(|p| Some(Newest { start: p.start?, pid: p.pid })).max()
+pub fn newest(procs: &[Proc], at: Timestamp) -> Option<Newest> {
+    let (start, pid) = procs.iter().filter_map(|p| Some((p.start?, p.pid))).max()?;
+    Some(Newest { at, start, pid })
 }
 
-/// New processes per second from one moment's newest process to a later one's.
+/// New processes per second between two listings: the pids handed out from the newest process of
+/// one to the newest of the other, over the longer of the time between the listings and the time
+/// between the two starts. The first alone counts a burst right; the second is longer when the
+/// first listing's newest process was already old, and pids handed out before that listing count.
 pub fn rate_between(from: Newest, to: Newest, pid_cycle: i64) -> f64 {
-    let nanos = nanos_between(from.start, to.start);
-    if nanos <= 0 { 0.0 } else { step(from.pid, to.pid, pid_cycle).max(0) as f64 * SECOND as f64 / nanos as f64 }
+    let (listings, starts) = (nanos_between(from.at, to.at), nanos_between(from.start, to.start));
+    if listings <= 0 || starts <= 0 {
+        return 0.0;
+    }
+    step(from.pid, to.pid, pid_cycle).max(0) as f64 * SECOND as f64 / listings.max(starts) as f64
 }
 
 /// Whether measuring the rate can turn `r`, which is no storm yet, into one.
@@ -275,7 +309,7 @@ impl Found {
         if let Some(d) = details {
             let old_enough = |start: Timestamp| nanos_between(start, now) >= DETAIL_MIN_AGE;
             if let Some(p) = storm.parent.as_mut().filter(|p| old_enough(p.started_at.instant)) {
-                p.command_line = redact_argv(&d.argv(p.pid));
+                p.command_line = outline(&p.command, &d.argv(p.pid));
                 storm.cwd = d.cwd(p.pid);
             }
             for (_, pid) in asked.into_iter().filter(|(start, _)| old_enough(*start)) {
@@ -307,9 +341,6 @@ impl Storm {
         if let Some(p) = self.system_pct {
             s += &format!("; {p:.0}% of the CPU is system time");
         }
-        if let Some(p) = self.unexplained_system_pct.filter(|p| *p >= 1.0) {
-            s += &format!(" ({p:.0}% belongs to no listed process)");
-        }
         if !self.since.is_zero() {
             s += &format!("; for at least {}", ago(nanos_between(self.since.instant, now)));
         }
@@ -333,7 +364,8 @@ impl Storm {
         if !self.cwd.is_empty() {
             s += &format!("; in {}", self.cwd);
         }
-        self.detail = s;
+        // Names and folders are what the process chose: no line break or escape sequence gets out.
+        self.detail = s.replace(char::is_control, "?");
     }
 }
 
@@ -484,13 +516,6 @@ fn new_per_sec(r: &Reading<'_>) -> f64 {
 fn step(from: i64, to: i64, cycle: i64) -> i64 {
     let back = OUT_OF_ORDER.min(cycle / 2);
     (to - from + back).rem_euclid(cycle.max(1)) - back
-}
-
-/// The system time no listed process accounts for, percent of the host: what of the busy time is
-/// left after the processes' own CPU, at most the system time. `listed` is the sum of their CPU in
-/// percent of one core.
-pub fn unexplained_system(system_pct: f64, busy_pct: f64, listed: f64, cpus: i64) -> f64 {
-    (busy_pct - listed / cpus.max(1) as f64).clamp(0.0, system_pct.max(0.0))
 }
 
 #[cfg(test)]

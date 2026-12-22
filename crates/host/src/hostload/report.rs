@@ -102,6 +102,10 @@ pub struct Report {
     /// cause (`process-storm`), unless the disk is, and an admit becomes a hold.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub process_storm: Option<Storm>,
+    /// Set in a daemon's answer: it looked for a process storm. A daemon from before that check
+    /// leaves it out, and the caller then adds a note.
+    #[serde(skip_serializing_if = "gojson::is_empty")]
+    pub storm_checked: bool,
     /// The daemon's firing critical alerts, when it answered and has any.
     #[serde(skip_serializing_if = "gojson::is_empty")]
     pub critical_alerts: Vec<FiringAlert>,
@@ -397,6 +401,7 @@ pub fn build_report(opts: &ReportOptions, deps: &ReportDeps<'_>) -> Result<Repor
         effective_available_bytes,
         cgroup_cpu: cpu_check.map(|c| c.report),
         process_storm,
+        storm_checked: false,
         critical_alerts: deps.alerts.to_vec(),
     })
 }

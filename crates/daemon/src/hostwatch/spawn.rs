@@ -19,7 +19,6 @@ use spectra_host::process::parse_proc_args2;
 use spectra_host::procstorm::{self, Details, Newest, Proc, Reading, Storm, Thresholds};
 
 use super::config::Config;
-use super::engine::STORM_KEY;
 use super::model::{Condition, SpawnCommand, SpawnParent, SpawnState};
 use super::platform::HostSys;
 
@@ -46,8 +45,8 @@ pub trait SpawnBackend: Send + Sync {
     fn list(&self) -> Result<Vec<SpawnProcess>, String>;
     fn argv(&self, pid: i64) -> Result<String, String>;
     /// The arguments with their boundaries; empty when unreadable.
-    fn args(&self, _pid: i64) -> Vec<String> {
-        Vec::new()
+    fn args(&self, pid: i64) -> Vec<String> {
+        self.argv(pid).unwrap_or_default().split_whitespace().map(str::to_string).collect()
     }
     /// The host's cumulative CPU ticks; `None` leaves a storm's system time unmeasured.
     fn cpu_ticks(&self) -> Option<Ticks> {
@@ -99,13 +98,14 @@ struct StormTracker {
     missed: i64,
 }
 
-/// A storm alerts after this many probes in a row: a short burst is not one.
+/// It is a storm after this many probes in a row: a short burst is not one.
 const STORM_PROBES: i64 = 2;
 /// A storm not seen for this many probes has ended, as its alert clears then.
 const STORM_GONE: i64 = 3;
 
 impl StormTracker {
-    /// Folds in one probe's finding; it keeps the start an earlier probe saw.
+    /// Folds in one probe's finding and answers with it from the [`STORM_PROBES`]th in a row on; it
+    /// keeps the start an earlier probe saw.
     fn update(&mut self, found: Option<Storm>, at: Timestamp) -> Option<Storm> {
         let Some(mut storm) = found else {
             self.seen = 0;
@@ -123,7 +123,7 @@ impl StormTracker {
             storm.write_detail(at);
         }
         self.last = Some(storm.clone());
-        Some(storm)
+        (self.seen >= STORM_PROBES).then_some(storm)
     }
 }
 
@@ -174,7 +174,7 @@ impl SpawnTracker {
     pub(super) fn find_storm(&mut self, cfg: &Config, state: &mut SpawnState, processes: &[SpawnProcess], b: &dyn SpawnBackend) {
         let cpu = self.cpu.observe(b.cpu_ticks());
         let rows: Vec<Proc> = processes.iter().map(storm_row).collect();
-        let newest = procstorm::newest(&rows);
+        let newest = procstorm::newest(&rows, state.at.instant);
         let before = std::mem::replace(&mut self.newest, newest);
         let reading = Reading {
             procs: &rows,
@@ -189,12 +189,6 @@ impl SpawnTracker {
         let details = cfg.spawn.details.then_some(&details as &dyn Details);
         let found = procstorm::assess(&reading, &Thresholds::default()).map(|f| f.describe(details));
         state.storm = self.storm.update(found, state.at.instant);
-    }
-
-    /// The alert of a storm that lasted long enough.
-    pub(super) fn storm_condition(&self, state: &SpawnState) -> Option<Condition> {
-        let s = state.storm.as_ref().filter(|_| self.storm.seen >= STORM_PROBES)?;
-        Some(Condition::new(STORM_KEY, &s.severity, "Process storm", s.detail.clone()))
     }
 }
 
@@ -280,19 +274,12 @@ pub(super) fn attribute_spawn(state: &mut SpawnState, processes: &[SpawnProcess]
     state.top_parents.truncate(5);
     if read_argv {
         for parent in &mut state.top_parents {
-            if let Ok(argv) = backend.argv(parent.pid) {
-                parent.argv = printable_argv(&argv);
-            }
+            parent.argv = procstorm::outline(&parent.comm, &backend.args(parent.pid));
         }
     }
     state.top_commands = commands.into_iter().map(|(comm, count)| SpawnCommand { comm: comm.to_string(), count }).collect();
     state.top_commands.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.comm.cmp(&b.comm)));
     state.top_commands.truncate(5);
-}
-
-/// A parent's command line as an alert shows and stores it: secrets masked, 200 characters.
-pub(super) fn printable_argv(argv: &str) -> String {
-    truncate_runes(&procstorm::redact_line(argv), 200)
 }
 
 /// Go's `truncateRunes`.

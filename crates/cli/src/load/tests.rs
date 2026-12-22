@@ -604,7 +604,7 @@ fn a_process_storm_is_the_cause_and_holds() {
     let s = &m["process_storm"];
     assert_eq!((&s["by"], &s["command"], &s["processes"]), (&"command".into(), &"sh".into(), &1_100.into()), "{s}");
     assert_eq!((&s["parent"]["pid"], &s["cwd"]), (&4242.into(), &"/r/wt1/sub".into()), "{s}");
-    assert_eq!(s["parent"]["command_line"], "/r/wt1/flaky-test --token [redacted]");
+    assert_eq!(s["parent"]["command_line"], "/r/wt1/flaky-test (2 more arguments)");
     assert_eq!((&m["cause"]["kind"], &m["cause"]["worktree"], &m["cause"]["root"]), (&"process-storm".into(), &"wt1".into(), &"/r".into()));
     assert_eq!(m["cause"]["detail"], s["detail"]);
     assert!(!out.contains("hunter2"), "{out}");
@@ -678,6 +678,15 @@ fn a_firing_critical_alert_holds_and_names_the_job() {
     let mut text = Vec::new();
     write_text(&mut text, &r);
     assert!(String::from_utf8_lossy(&text).contains("\nalert    critical  procs.uid  T: D\n"));
+
+    // The call finds the same job itself, and takes over the time the watch first saw it.
+    let (ctx, clock) = ctx_on(storm_fs());
+    let found = collect_with(&ctx, &opts, &Extras::default()).expect("a report").process_storm.expect("a storm");
+    let mut watched = found.clone();
+    watched.since = spectra_base::gojson::GoTime::utc(clock.now() - jiff::SignedDuration::from_mins(20));
+    let alerts = [alert("procs.uid", true, Some(watched.clone()))];
+    let s = collect_with(&ctx, &opts, &Extras { alerts: &alerts, ..Extras::default() }).expect("a report").process_storm.expect("a storm");
+    assert!(s.since == watched.since && s.since != found.since && s.detail.contains("; for at least 20 min; "));
 
     let r = report(&[alert("disk.free", false, None)]);
     assert_eq!((r.verdict.as_str(), r.critical_alerts.len()), ("admit", 1), "the caller's thresholds judge the disk");

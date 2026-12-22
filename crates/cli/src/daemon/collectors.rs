@@ -130,6 +130,7 @@ fn load(ctx: &Ctx, tracker: &Arc<Tracker>) -> LoadFn {
         };
         let mut report = super::loadtable::report(&held, &c, &req.options, extras).map_err(|e| e.to_string())?;
         let took = i64::try_from(c.clock.now().duration_since(start).as_millis()).unwrap_or(0);
+        report.storm_checked = true;
         report.elapsed_ms = report.elapsed_ms.max(took);
         encode(&report)
     })
