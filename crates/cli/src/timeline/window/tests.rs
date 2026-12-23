@@ -305,3 +305,19 @@ fn a_cancelled_crash_sweep_stops_and_says_so() {
     };
     assert_eq!(built[0].window(&w).expect_err("cancelled"), "context canceled");
 }
+
+#[test]
+fn a_window_from_before_what_the_daemon_keeps_says_so() {
+    let dir = scratch("kept");
+    let c = ctx(Kind::Linux, &dir);
+    let notes = |from: &str| {
+        let opts = Options::parse(&c, from, "", GoDuration(0), GoDuration(0), "alert,metric,artifact").expect("valid");
+        collect(&c, &opts, &CancelToken::new()).sources.into_iter().map(|s| s.note).collect::<Vec<_>>()
+    };
+    let gone = |what: &str, days: i64| format!("the daemon deletes {what} after {days} days; the window starts before that");
+    assert_eq!(notes("2025-12-25T12:00:00Z"), ["", "", ""], "seven days exactly");
+    assert_eq!(notes("2025-12-25T11:59:59Z"), [String::new(), gone("samples", 7), String::new()]);
+    assert_eq!(notes("2025-12-01T00:00:00Z"), [gone("cleared alerts", 30), gone("samples", 7), String::new()]);
+    let (code, _, err) = run_timeline(&c, &["--from", "2025-12-20T00:00:00Z", "--source", "metric"]);
+    assert_eq!((code, err), (0, format!("timeline: metric: {}\n", gone("samples", 7))));
+}

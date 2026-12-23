@@ -277,7 +277,7 @@ fn run_starts_and_stops_the_sampler_with_the_service() {
 #[test]
 fn fresh_samples_survive_the_prune() {
     let f = fixture(|_| {});
-    let now = jiff::Timestamp::now(); // the store prunes against the real clock
+    let now = at(0).instant; // the store's clock
     f.clk.set(now.checked_sub(jiff::SignedDuration::from_secs(10 * 24 * 3600)).expect("in range"));
     f.tick(); // older than the 7-day retention
     f.clk.set(now);

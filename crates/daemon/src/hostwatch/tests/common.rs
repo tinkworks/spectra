@@ -7,9 +7,10 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use spectra_base::clock::FakeClock;
 use spectra_base::gojson::GoTime;
 use spectra_base::proc::CancelToken;
-use spectra_store::store::{AlertMarkRow, AlertRow, Db, HostSampleRow, ProcessMetricRow};
+use spectra_store::store::{AlertMarkRow, AlertRow, Db, HostSampleRow, Options, ProcessMetricRow, PruneStep};
 
 use super::at;
 use crate::hostwatch::{
@@ -18,10 +19,12 @@ use crate::hostwatch::{
 use crate::metrics;
 use crate::testutil::ShortDir;
 
-/// A database in its own short temp directory, which lives as long as the returned guard.
+/// A database in its own short temp directory, which lives as long as the returned guard. Its clock
+/// stands at `at(0)`, where the tests' samples start, so pruning leaves them.
 pub fn test_db() -> (Arc<Db>, ShortDir) {
     let dir = ShortDir::new();
-    let db = Db::open(&dir.join("w.db")).expect("open the database");
+    let db = Db::open_with_options(&dir.join("w.db"), Options { clock: Some(Arc::new(FakeClock::new(at(0).instant))), ids: None })
+        .expect("open the database");
     (Arc::new(db), dir)
 }
 
@@ -87,6 +90,9 @@ pub struct TestStore {
     pub host_samples: AtomicI32,
     pub alerts: AtomicI32,
     pub fail_metrics: AtomicI32,
+    pub fail_prunes: AtomicI32,
+    /// What the next prune steps answer instead of deleting anything.
+    pub prune_steps: Mutex<Vec<PruneStep>>,
     /// Reads of one minute's stored row.
     pub metric_reads: AtomicI32,
     pub on_save_host_sample: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
@@ -102,6 +108,8 @@ impl TestStore {
             host_samples: AtomicI32::new(0),
             alerts: AtomicI32::new(0),
             fail_metrics: AtomicI32::new(0),
+            fail_prunes: AtomicI32::new(0),
+            prune_steps: Mutex::default(),
             metric_reads: AtomicI32::new(0),
             on_save_host_sample: Mutex::new(None),
             on_upsert_alert: Mutex::new(None),
@@ -167,6 +175,16 @@ impl SampleStore for TestStore {
 
     fn prune_fd_samples(&self, keep_days: i64) -> StoreResult<i64> {
         SampleStore::prune_fd_samples(&*self.db, keep_days)
+    }
+
+    fn prune_process_metrics(&self, keep_days: i64, after: i64, batch: i64) -> StoreResult<PruneStep> {
+        if self.fail_prunes.fetch_sub(1, Ordering::SeqCst) > 0 {
+            return Err(StoreError::new("database is locked"));
+        }
+        if let Some(step) = self.prune_steps.lock().unwrap_or_else(PoisonError::into_inner).pop() {
+            return Ok(step);
+        }
+        SampleStore::prune_process_metrics(&*self.db, keep_days, after, batch)
     }
 
     fn list_host_samples(&self, since: GoTime, limit: i64) -> StoreResult<Vec<HostSampleRow>> {

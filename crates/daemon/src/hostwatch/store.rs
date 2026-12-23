@@ -5,7 +5,7 @@ use std::fmt;
 
 use spectra_base::gojson::GoTime;
 use spectra_store::snapshot::Snapshot;
-use spectra_store::store::{AlertMarkRow, AlertRow, Db, HostSampleRow, ProcessMetricRow};
+use spectra_store::store::{AlertMarkRow, AlertRow, Db, HostSampleRow, ProcessMetricRow, PruneStep};
 
 /// A store failure: its text, and whether the row asked for does not exist (Go's
 /// `store.ErrNotFound`).
@@ -47,6 +47,8 @@ pub trait SampleStore: Send + Sync {
     fn prune_resolved_alerts(&self, keep_days: i64) -> StoreResult<i64>;
     fn prune_jvm_samples(&self, keep_days: i64) -> StoreResult<i64>;
     fn prune_fd_samples(&self, keep_days: i64) -> StoreResult<i64>;
+    /// Deletes the old rows among the `batch` after `after`; see [`Db::prune_process_metrics`].
+    fn prune_process_metrics(&self, keep_days: i64, after: i64, batch: i64) -> StoreResult<PruneStep>;
     fn list_host_samples(&self, since: GoTime, limit: i64) -> StoreResult<Vec<HostSampleRow>>;
     fn get_process_metrics(&self, pid: i64, limit: i64) -> StoreResult<Vec<ProcessMetricRow>>;
     /// The stored rows of these minutes, each a pid and the minute's start.
@@ -101,6 +103,10 @@ impl SampleStore for Db {
 
     fn prune_fd_samples(&self, keep_days: i64) -> StoreResult<i64> {
         Ok(Db::prune_fd_samples(self, keep_days)?)
+    }
+
+    fn prune_process_metrics(&self, keep_days: i64, after: i64, batch: i64) -> StoreResult<PruneStep> {
+        Ok(Db::prune_process_metrics(self, keep_days, after, batch)?)
     }
 
     fn list_host_samples(&self, since: GoTime, limit: i64) -> StoreResult<Vec<HostSampleRow>> {

@@ -12,7 +12,7 @@ use spectra_base::proc::CancelToken;
 use spectra_daemon::daemoninventory::TimelineRange;
 use spectra_host::artifact::{self, JsonStore, Reads, Store as _};
 use spectra_macos::crashquery;
-use spectra_store::store::{self, Db};
+use spectra_store::store::{self, Db, RESOLVED_ALERTS_KEEP_DAYS, SAMPLES_KEEP_DAYS};
 use spectra_store::timeline::window::{
     self, Agg, AlertSource, ArtifactSource, CrashSource, Metric, MetricScan, MetricSource, Report, SnapshotSource, Unavailable, Window,
 };
@@ -307,7 +307,16 @@ pub fn collect_with(opts: &Options, sources: &[&dyn Source], cancel: &CancelToke
 pub fn collect(ctx: &Ctx, opts: &Options, cancel: &CancelToken) -> Report {
     let built = sources(ctx, ctx.os, &opts.sources, cancel);
     let refs: Vec<&dyn Source> = built.iter().map(|s| s.as_ref()).collect();
-    collect_with(opts, &refs, cancel)
+    let mut report = collect_with(opts, &refs, cancel);
+    let days = |n: i64| jiff::SignedDuration::from_hours(24 * n);
+    for (name, what, keep) in [("metric", "samples", SAMPLES_KEEP_DAYS), ("alert", "cleared alerts", RESOLVED_ALERTS_KEEP_DAYS)] {
+        if opts.from.instant < ctx.clock.now().checked_sub(days(keep)).unwrap_or(jiff::Timestamp::MIN) {
+            for s in report.sources.iter_mut().filter(|s| s.source == name) {
+                s.note = format!("the daemon deletes {what} after {keep} days; the window starts before that");
+            }
+        }
+    }
+    report
 }
 
 /// The command once a range flag is set.
@@ -327,10 +336,13 @@ pub fn run(cli: &mut Cli<'_>, fs: &FlagSet, since: GoDuration, flags: &Flags, as
     write_report(cli, &report, as_json)
 }
 
-/// Prints `report`: failures and caps to stderr, then the JSON or the text timeline.
+/// Prints `report`: failures, notes and caps to stderr, then the JSON or the text timeline.
 pub fn write_report(cli: &mut Cli<'_>, report: &Report, as_json: bool) -> i32 {
     for e in report.errors() {
         let _ = writeln!(cli.stderr, "timeline: {e}");
+    }
+    for s in report.sources.iter().filter(|s| !s.note.is_empty()) {
+        let _ = writeln!(cli.stderr, "timeline: {}: {}", s.source, s.note);
     }
     for s in report.sources.iter().filter(|s| s.truncated) {
         let _ = writeln!(cli.stderr, "timeline: {}: stopped at its cap of {}", s.source, s.cap);

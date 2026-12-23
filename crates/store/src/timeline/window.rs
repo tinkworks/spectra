@@ -54,6 +54,9 @@ pub struct SourceStat {
     /// Why the source gave nothing, when it failed.
     #[serde(skip_serializing_if = "gojson::is_empty")]
     pub error: String,
+    /// What the window asks for that is no longer stored.
+    #[serde(skip_serializing_if = "gojson::is_empty")]
+    pub note: String,
 }
 
 /// What `spectra timeline --from --until --json` prints.
