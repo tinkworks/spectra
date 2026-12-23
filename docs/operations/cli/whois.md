@@ -5,7 +5,7 @@ busy XPC/Mach service to the processes driving it. It samples the service, reads
 the client PID from its `com.apple.NSXPCConnection.user.<service>.<pid>` (or
 `.user.anonymous.<pid>`) dispatch queue names, and resolves each client to its
 command line (only what [`spectra orphans`](orphans.md) shows by default), parent chain, and launching tool (for example `xcodebuild`) with
-its share of the sampled work. `name` in a client and in its `chain` is the
+its share of the sampled work. `name` of the service, of a client and in its `chain` is the
 executable's file name. When the kernel gives no path for a process, it is the kernel's
 name for it, which can be cut to 15 bytes, and without one `unknown`; a process that ended but
 that its parent hasn't waited for is `<defunct>`. When the queue names carry no PID it falls back

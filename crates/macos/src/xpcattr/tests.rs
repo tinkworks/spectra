@@ -237,10 +237,25 @@ fn capture_unsupported_off_darwin() {
 #[test]
 fn capture_darwin_falls_back_to_lsmp() {
     let r = runner(|c| if c.name == "/usr/bin/sample" { out(SAMPLE_NO_PID) } else { out(LSMP.as_bytes()) });
-    let a = capture(&darwin(17874), &r, &test_procs).expect("capture");
+    let procs = || [test_procs(), vec![named(17874, 1, "cfprefsd")]].concat();
+    let a = capture(&darwin(17874), &r, &procs).expect("capture");
     assert_eq!((a.source.as_str(), a.name.as_str()), (SOURCE_LSMP, "cfprefsd"));
     let names: Vec<String> = r.1.lock().expect("lock").iter().map(|c| c.name.clone()).collect();
     assert_eq!(names, ["/usr/bin/sample", "/usr/bin/lsmp"]);
+}
+
+#[test]
+fn the_service_has_the_kernels_name_not_the_one_in_the_sample() {
+    let r = runner(|_| {
+        out(b"Process:         FAKESECRET [7]\n    9 Thread_1   DispatchQueue_3: com.apple.NSXPCConnection.user.anonymous.42\n")
+    });
+    let service = Info { bsd_name: "srv".into(), ..info(7, 1, "FAKESECRET", "", "FAKESECRET") };
+    // Without a row in the table nothing backs the sample's name.
+    for (procs, want) in [(vec![service], "srv"), (vec![], "unknown")] {
+        let a = capture(&darwin(7), &r, &|| procs.clone()).expect("capture");
+        assert_eq!(a.name, want);
+        assert!(a.summary().starts_with(&format!("{want} (7) busy")), "{}", a.summary());
+    }
 }
 
 // Go: TestCaptureToolOverrides. Sudo never takes the overrides, so the environment cannot choose

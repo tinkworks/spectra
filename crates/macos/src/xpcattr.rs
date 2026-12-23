@@ -332,7 +332,12 @@ pub fn capture_with_clock(
             Err(_) => {}
         }
     }
-    Ok(from_sample(o.pid, &name_from_sample(&sample_out), &sample_out, &go_string(&lsmp_out), &table))
+    // `sample` prints the longer of the kernel's names, which a process can write.
+    let mut name = name_from_sample(&sample_out);
+    if !name.is_empty() {
+        name = table.iter().find(|p| p.pid == o.pid).map_or_else(|| "unknown".to_string(), outline::kernel_name);
+    }
+    Ok(from_sample(o.pid, &name, &sample_out, &go_string(&lsmp_out), &table))
 }
 
 /// Go's `Duration.Round(time.Second)` for a positive duration.
