@@ -213,7 +213,8 @@ pub fn load_via_daemon(ctx: &Ctx, opts: &hostload::ReportOptions, stderr: &mut d
 }
 
 /// Asks the daemon for the idle report, excluding this process's ancestors and descendants as a
-/// local run would (Go's `idleViaDaemon`).
+/// local run would (Go's `idleViaDaemon`). `None` when the command should measure itself: also
+/// after the answer of a daemon that may not leave arguments out of command lines.
 pub fn idle_via_daemon(ctx: &Ctx, opts: &idle::ReportOptions, stderr: &mut dyn Write) -> Option<idle::Report> {
     let mut roots = opts.roots.clone();
     if roots.is_empty() && opts.pids.is_empty() {
@@ -236,7 +237,15 @@ pub fn idle_via_daemon(ctx: &Ctx, opts: &idle::ReportOptions, stderr: &mut dyn W
         exclude_pid: ctx.system.pid(),
     };
     let reply = ctx.reports.call(ctx, METHOD_IDLE, &encode(&params)?, opts.timeout + std::time::Duration::from_secs(5));
-    decode(reply, "idle", stderr)
+    let report: idle::Report = decode(reply, "idle", stderr)?;
+    if !report.arguments_left_out {
+        let _ = writeln!(
+            stderr,
+            "spectra idle: daemon: it is older than this spectra and may send whole command lines, so restart it; measuring locally"
+        );
+        return None;
+    }
+    Some(report)
 }
 
 fn decode<T: serde::de::DeserializeOwned>(

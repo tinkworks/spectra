@@ -522,7 +522,7 @@ fn passwd_lookup_follows_go_os_user() {
 fn proc_args2(argc: u32, exe: &str, args: &[&str]) -> Vec<u8> {
     let mut b = argc.to_ne_bytes().to_vec();
     b.extend_from_slice(exe.as_bytes());
-    b.extend_from_slice(&[0, 0, 0, 0]);
+    b.resize(4 + (exe.len() / 8 + 1) * 8, 0);
     for a in args {
         b.extend_from_slice(a.as_bytes());
         b.push(0);
@@ -547,6 +547,41 @@ fn proc_args2_parsing() {
         assert!(parse_proc_args2(&bad).is_err(), "{name}");
     }
     assert_eq!(parse_proc_args2(&proc_args2(0, "/bin/x", &[])), Ok(vec![]));
+}
+
+/// The kernel's layout, as `kern.procargs2` gave it on macOS 26 for paths of 58 to 66 bytes: the
+/// path is padded to a multiple of 8, and a NUL after that is an argument.
+#[test]
+fn proc_args2_keeps_empty_first_arguments() {
+    for len in 1..=17 {
+        for args in [vec!["", "--key", "x"], vec!["", "", "x"], vec!["srv", "", "x"], vec![""]] {
+            let mut raw = u32::try_from(args.len()).expect("argc").to_ne_bytes().to_vec();
+            raw.extend("a".repeat(len).as_bytes());
+            raw.resize(4 + (len / 8 + 1) * 8, 0);
+            for a in args.iter().chain(&["TOKEN=hunter2"]) {
+                raw.extend(a.as_bytes());
+                raw.push(0);
+            }
+            assert_eq!(parse_proc_args2(&raw), Ok(args.iter().map(|a| a.to_string()).collect()), "path of {len}");
+        }
+    }
+    let ends_in_padding = [&1u32.to_ne_bytes()[..], b"/bin/x\0"].concat();
+    assert!(parse_proc_args2(&ends_in_padding).is_err());
+}
+
+/// The same from this Mac's kernel.
+#[cfg(target_os = "macos")]
+#[test]
+#[allow(clippy::disallowed_methods)]
+fn a_live_empty_first_argument_is_kept() {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let mut cat =
+        Command::new("/bin/cat").arg0("").arg("-u").env_clear().env("TOKEN", "hunter2").stdin(Stdio::piped()).spawn().expect("cat");
+    let argv = HostProcesses.argv(i64::from(cat.id()));
+    drop(cat.stdin.take());
+    cat.wait().expect("cat ends with its input");
+    assert_eq!(argv, Ok(vec![String::new(), "-u".to_string()]));
 }
 
 // Go: TestSplitCmdline, TestArgvMatchesListing.

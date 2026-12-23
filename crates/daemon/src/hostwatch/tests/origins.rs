@@ -189,6 +189,7 @@ fn procargs2_joins_the_arguments_with_spaces() {
         ("no exe terminator", [1_i32.to_ne_bytes().as_slice(), b"abc"].concat(), "", true),
         ("argc beyond data", proc_args2(5, "/bin/x", 0, &["a", "b"], &[]), "a b", false),
         ("empty arg", proc_args2(3, "/bin/x", 0, &["a", "", "b"], &[]), "a  b", false),
+        ("empty first arg", proc_args2(2, "/bin/x", 1, &["", "--key"], &["TOKEN=hunter2"]), " --key", false),
     ];
     for (name, raw, want, want_err) in cases {
         let got = join_proc_args2(&raw);

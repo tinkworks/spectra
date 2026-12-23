@@ -14,8 +14,9 @@ use crate::process::{self, Info, Seams};
 
 /// The most of an outline that is kept, without the count.
 const MAX_CHARS: usize = 200;
-/// The kernels cut the names they keep to 15 (Linux) or 16 (macOS) bytes.
-const KERNEL_NAME_MIN_CUT: usize = 15;
+/// How many bytes a name that a kernel cut has: 15 in Linux's `comm` and macOS's `pbi_comm`, 16 in
+/// what macOS's `ps` prints, 31 in macOS's `pbi_name`.
+const CUT_LENGTHS: &[usize] = &[15, 16, 31];
 /// The name of a program that has none to show.
 const UNKNOWN: &str = "unknown";
 
@@ -93,13 +94,31 @@ impl Program {
         base(&self.exe)
     }
 
-    /// Whether `name` is this program's. With neither name from the kernel, a plain one passes.
+    /// Whether `name` is this program's. With neither name from the kernel, a plain one passes
+    /// that can't be a flag.
     fn is_named(&self, name: &str) -> bool {
         let known = [self.exe_name(), self.kernel.as_str()];
         if known.iter().all(|k| k.is_empty()) {
-            return plain(name);
+            return plain(name) && !name.starts_with('-');
         }
-        known.iter().any(|k| !k.is_empty() && (name == *k || (plain(name) && same_program(name, k))))
+        // The path of the executable is never cut, so with one a longer name has nothing to back it.
+        let longer = self.exe.is_empty() && CUT_LENGTHS.contains(&self.kernel.len()) && name.starts_with(&self.kernel);
+        known.iter().any(|k| !k.is_empty() && (name == *k || (plain(name) && same_program(name, k)))) || (longer && plain(name))
+    }
+
+    /// Whether the folder in `argv0` is the executable's. With no path from the kernel, one passes
+    /// that would as an argument.
+    fn is_in_folder(&self, argv0: &str) -> bool {
+        let Some((folder, _)) = argv0.rsplit_once('/') else { return true };
+        let Some((known, _)) = self.exe.rsplit_once('/') else { return is_path(argv0) };
+        if argv0.starts_with('/') {
+            return folder == known;
+        }
+        // From a working directory that isn't known here: `./srv`, `../bin/srv`, `target/debug/srv`.
+        let mut named = folder.split('/').skip_while(|f| [".", ".."].contains(f)).collect::<Vec<_>>();
+        named.reverse();
+        let mut folders = known.rsplit('/').filter(|f| !f.is_empty());
+        named.into_iter().all(|f| folders.next() == Some(f))
     }
 
     /// The name to show for it.
@@ -122,10 +141,18 @@ impl Program {
 
     /// `argv0` when it is this program's, else the executable, else [`Program::name`].
     fn shown(&self, argv0: &str) -> String {
-        if (plain(argv0) && self.is_named(base(argv0))) || (!argv0.is_empty() && argv0 == self.exe) {
+        if !argv0.is_empty() && argv0 == self.exe {
             return printable(argv0);
         }
-        if self.exe.is_empty() { self.name() } else { printable(&self.exe) }
+        let named = plain(argv0) && self.is_named(base(argv0));
+        if named && self.is_in_folder(argv0) {
+            return argv0.to_string();
+        }
+        match (self.exe.is_empty(), named) {
+            (false, _) => printable(&self.exe),
+            (true, true) => base(argv0).to_string(),
+            (true, false) => self.name(),
+        }
     }
 }
 
@@ -134,10 +161,14 @@ pub fn outline(program: &Program, argv: &[String]) -> String {
     let Some(argv0) = argv.first() else { return String::new() };
     let mut shown = vec![program.shown(argv0)];
     let subcommands = WITH_SUBCOMMAND.contains(&base(&shown[0]));
+    // `-zsh` is a login shell. Any other `argv[0]` with a dash can be a flag, as when the arguments
+    // came from a line without the program.
+    let is_program = shown[0] == *argv0;
     for (i, pair) in argv.windows(2).enumerate() {
         let (before, arg) = (&pair[0], pair[1].as_str());
         // What follows a flag can be its value.
-        if (i == 0 && subcommands && is_subcommand(arg)) || (is_path(arg) && (i == 0 || !before.starts_with('-'))) {
+        let after_flag = before.starts_with('-') && !(i == 0 && is_program);
+        if (i == 0 && subcommands && is_subcommand(arg)) || (is_path(arg) && !after_flag) {
             shown.push(arg.to_string());
         }
     }
@@ -154,6 +185,8 @@ pub fn unread(program: &Program, line: &str) -> String {
     let alone = line == program.exe || !line.contains(char::is_whitespace);
     let argv0 = match line.strip_prefix(program.exe.as_str()) {
         Some(rest) if !program.exe.is_empty() && (rest.is_empty() || rest.starts_with(' ')) => program.exe.as_str(),
+        // An empty `argv[0]`: the next word is an argument.
+        _ if line.starts_with(char::is_whitespace) => "",
         _ => line.split_whitespace().next().unwrap_or_default(),
     };
     let shown = cut(&program.shown(argv0));
@@ -200,13 +233,11 @@ fn is_path(arg: &str) -> bool {
     plain(arg) && (arg.starts_with("./") || arg.starts_with("../") || top())
 }
 
-/// Whether two names are one program's: `-zsh` and `zsh`, `python3.14` and `Python`, or one cut
-/// by the kernel.
-fn same_program(a: &str, b: &str) -> bool {
-    let is_cut = |short: &str, long: &str| short.len() >= KERNEL_NAME_MIN_CUT && long.starts_with(short);
-    let stem = |s: &str| s.trim_start_matches('-').trim_end_matches(|c: char| c.is_ascii_digit() || c == '.').to_lowercase();
-    let (x, y) = (stem(a), stem(b));
-    is_cut(a, b) || is_cut(b, a) || (!x.is_empty() && x == y)
+/// Whether `name` says no more than `known`: a login shell's `-zsh`, `Zsh`, or `known` as a kernel
+/// cuts it. A longer name can hold anything in what it adds, in digits too.
+fn same_program(name: &str, known: &str) -> bool {
+    let cut = CUT_LENGTHS.contains(&name.len()) && known.starts_with(name);
+    cut || name.strip_prefix('-').unwrap_or(name).eq_ignore_ascii_case(known)
 }
 
 fn base(path: &str) -> &str {

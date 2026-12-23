@@ -16,7 +16,7 @@ use spectra_base::proc::CancelToken;
 use spectra_host::goerr::quote;
 use spectra_host::hostcpu::{self, Ticks};
 use spectra_host::outline::{Program, linux_argv, outline};
-use spectra_host::process::parse_proc_args2;
+use spectra_host::process::{after_exec_path, parse_proc_args2};
 use spectra_host::procstorm::{self, Details, Newest, Proc, Reading, Storm, Thresholds};
 
 use super::config::Config;
@@ -322,12 +322,7 @@ pub fn join_proc_args2(raw: &[u8]) -> Result<String, String> {
     if argc <= 0 {
         return Ok(String::new());
     }
-    let mut b = &raw[4..];
-    let end = b.iter().position(|&c| c == 0).ok_or_else(|| "missing executable terminator".to_string())?;
-    b = &b[end + 1..];
-    while b.first() == Some(&0) {
-        b = &b[1..];
-    }
+    let mut b = after_exec_path(&raw[4..]).ok_or("missing executable terminator")?;
     let mut out = String::new();
     let mut n = 0;
     while !b.is_empty() && n < argc {

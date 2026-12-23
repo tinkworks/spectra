@@ -589,6 +589,7 @@ fn root_is_repeatable_and_no_daemon_is_accepted() {
 fn storm_fs() -> Arc<MemFs> {
     let fs = linux_fs("1.00 1 1 1/1 1", MEM16);
     add_proc(&fs, &Proc { cmdline: "/r/wt1/flaky-test --token hunter2", ..proc(4242, "flaky-test", 1, 10, 90_000, Some("/r/wt1/sub")) });
+    fs.link("/proc/4242/exe", "/r/wt1/flaky-test");
     for i in 0..1_100 {
         add_proc(&fs, &proc(5000 + i, "sh", if i % 50 == 0 { 4242 } else { 1 }, 0, 99_980 + i / 10, Some("/r/wt1/sub")));
     }

@@ -653,11 +653,13 @@ schema.version number
 `spectra idle --json` emits one object: the criteria used (`roots`, `pids`,
 `min_age_seconds`, `max_cpu_pct`, `window_ms`) and in `result` the long-idle
 holders with their parent chain, descendants and what they wait on, plus
-counts of processes skipped and why. Exit 0 when no idle holder is found, 3
+counts of processes skipped and why. `arguments_left_out` is set only in the
+answer of a running daemon. Exit 0 when no idle holder is found, 3
 when one is.
 
 <!-- fields: spectra.idle v1 -->
 ```text
+arguments_left_out bool
 cpu_basis string
 hint string
 incomplete bool

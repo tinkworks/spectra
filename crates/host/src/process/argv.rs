@@ -68,6 +68,20 @@ pub fn split_cmdline(data: &[u8]) -> Vec<String> {
     args
 }
 
+/// What follows the exec path and its padding in `kern.procargs2`, given what follows argc; `None`
+/// without the path's NUL.
+///
+/// The kernel pads the path to a multiple of 8 bytes. A NUL after that is an empty `argv[0]`:
+/// skipping it too would take the first flag for the program and the first environment variable
+/// for the last argument. A buffer with less padding starts at its first other byte.
+pub fn after_exec_path(b: &[u8]) -> Option<&[u8]> {
+    let end = b.iter().position(|&c| c == 0)?;
+    let rest = &b[end..];
+    let padding = 8 - end % 8;
+    let start = rest.iter().take(padding).position(|&c| c != 0).unwrap_or(padding);
+    Some(rest.get(start..).unwrap_or_default())
+}
+
 /// Go's `parseProcArgs2`: a native-endian 32-bit argc, the exec path, NUL padding, then argc
 /// NUL-terminated arguments (the environment that follows is not read).
 pub fn parse_proc_args2(raw: &[u8]) -> Result<Vec<String>, String> {
@@ -82,14 +96,7 @@ pub fn parse_proc_args2(raw: &[u8]) -> Result<Vec<String>, String> {
         return Err(format!("procargs2: argc {n} exceeds bound"));
     }
     let argc = n as usize;
-    let mut b = &raw[4..];
-    let Some(end) = b.iter().position(|&c| c == 0) else {
-        return Err("procargs2: missing executable terminator".to_string());
-    };
-    b = &b[end + 1..];
-    while b.first() == Some(&0) {
-        b = &b[1..];
-    }
+    let mut b = after_exec_path(&raw[4..]).ok_or("procargs2: missing executable terminator")?;
     let mut args = Vec::with_capacity(argc);
     while args.len() < argc {
         let Some(end) = b.iter().position(|&c| c == 0) else {
