@@ -19,7 +19,7 @@ use spectra_host::hostload::FiringAlert;
 use spectra_host::process::{HostProcesses, ProcessSource};
 use spectra_host::procstorm::Storm;
 use spectra_host::spawnorigin;
-use spectra_store::store::{AlertMarkRow, AlertRow};
+use spectra_store::store::{AlertMarkRow, AlertRow, PROCESS_METRICS_KEEP_DAYS, RESOLVED_ALERTS_KEEP_DAYS, SAMPLES_KEEP_DAYS};
 
 use super::config::Config;
 use super::engine::Engine;
@@ -40,6 +40,11 @@ use crate::stop::{RealTimer, Stop, Timer};
 
 const FLUSH_EVERY: Duration = Duration::from_secs(60);
 const PRUNE_EVERY: Duration = Duration::from_secs(3600);
+/// The process rows one tick looks at while old ones are being deleted. Every database call waits
+/// for the step, and [`Service::update_self_guard`] slows sampling above 2% CPU, so it stays small.
+pub(super) const METRICS_PRUNE_BATCH: i64 = 10_000;
+/// A pass that deleted more than this had a backlog, and says so in the log.
+const METRICS_BACKLOG: i64 = 20 * METRICS_PRUNE_BATCH;
 const TWO_HOURS_NANOS: i64 = 2 * 3600 * 1_000_000_000;
 /// The most rows `watch.samples` and `process.history` return.
 pub(super) const MAX_ROWS: i64 = 2000;
@@ -153,10 +158,16 @@ pub(super) struct Core {
     cpu_history: Vec<f64>,
 }
 
+#[derive(Default)]
 struct Maint {
     last_flush: Option<GoTime>,
     last_prune: Option<GoTime>,
     metrics_save_failing: bool,
+    /// Where the pass that deletes old process rows goes on; `None` between passes.
+    metrics_prune: Option<i64>,
+    /// What the pass has deleted so far.
+    metrics_pruned: i64,
+    metrics_prune_failing: bool,
 }
 
 /// The host-watch service (Go's `Service`).
@@ -278,7 +289,7 @@ impl Service {
                 cpu_history: Vec::new(),
             }),
             sample_mu: Mutex::new(()),
-            maint: Mutex::new(Maint { last_flush: None, last_prune: None, metrics_save_failing: false }),
+            maint: Mutex::new(Maint::default()),
             sustained: Mutex::new(None),
             jvm: None,
             spawn: SpawnRuntime::default(),
@@ -425,12 +436,13 @@ impl Service {
         }
     }
 
-    /// Flushes process metrics every minute and prunes old rows every hour (Go's `maintenance`).
+    /// Flushes process metrics every minute and prunes old rows soon after the start and then every
+    /// hour (Go's `maintenance`, which waited an hour first). Old process rows go in one small batch
+    /// a tick, so a large backlog holds nothing up; after a stop the next daemon goes on with it.
     pub(super) fn maintenance(&self, at: &GoTime) {
         let mut m = lock(&self.maint);
-        let (Some(last_flush), Some(last_prune)) = (m.last_flush, m.last_prune) else {
+        let Some(last_flush) = m.last_flush else {
             m.last_flush = Some(*at);
-            m.last_prune = Some(*at);
             return;
         };
         let Some(store) = self.store.as_ref() else { return };
@@ -454,21 +466,53 @@ impl Service {
             }
             m.last_flush = Some(*at);
         }
-        if !due(at, &last_prune, PRUNE_EVERY) {
-            return;
+        if m.last_prune.is_none_or(|last| due(at, &last, PRUNE_EVERY)) {
+            self.prune_samples(store.as_ref());
+            m.last_prune = Some(*at);
+            m.metrics_prune.get_or_insert(0);
         }
+        self.prune_process_metrics(store.as_ref(), &mut m);
+    }
+
+    fn prune_samples(&self, store: &dyn SampleStore) {
         let prunes: [(&str, StoreResult<i64>); 4] = [
-            ("host samples", store.prune_host_samples(7)),
-            ("resolved alerts", store.prune_resolved_alerts(30)),
-            ("jvm samples", store.prune_jvm_samples(7)),
-            ("fd samples", store.prune_fd_samples(7)),
+            ("host samples", store.prune_host_samples(SAMPLES_KEEP_DAYS)),
+            ("resolved alerts", store.prune_resolved_alerts(RESOLVED_ALERTS_KEEP_DAYS)),
+            ("jvm samples", store.prune_jvm_samples(SAMPLES_KEEP_DAYS)),
+            ("fd samples", store.prune_fd_samples(SAMPLES_KEEP_DAYS)),
         ];
         for (_, res) in prunes {
             if let Err(e) = res {
                 self.logger.warn("watch prune failed", &[("error", Value::from(e.to_string()))]);
             }
         }
-        m.last_prune = Some(*at);
+    }
+
+    /// One batch of the pass in progress, if there is one.
+    fn prune_process_metrics(&self, store: &dyn SampleStore, m: &mut Maint) {
+        let Some(after) = m.metrics_prune else { return };
+        let step = match store.prune_process_metrics(PROCESS_METRICS_KEEP_DAYS, after, METRICS_PRUNE_BATCH) {
+            Ok(step) => step,
+            Err(e) => {
+                if !m.metrics_prune_failing {
+                    self.logger.warn("watch process metrics prune failed; retrying each tick", &[("error", Value::from(e.to_string()))]);
+                    m.metrics_prune_failing = true;
+                }
+                return;
+            }
+        };
+        m.metrics_prune_failing = false;
+        m.metrics_pruned = m.metrics_pruned.saturating_add(step.deleted);
+        m.metrics_prune = step.next;
+        if step.next.is_none() {
+            if m.metrics_pruned > METRICS_BACKLOG {
+                self.logger.info(
+                    "watch deleted a backlog of old process metrics; the database file keeps its size and reuses the space (to shrink it: docs/operations/daemon.md)",
+                    &[("rows", Value::from(m.metrics_pruned))],
+                );
+            }
+            m.metrics_pruned = 0;
+        }
     }
 
     /// Sends `n` to every subscriber that wants it. A subscriber whose queue is full loses its

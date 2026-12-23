@@ -4,6 +4,7 @@ use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 use spectra_base::gojson::GoTime;
 
+use super::hostwatch::PROCESS_METRICS_KEEP_DAYS;
 use super::{Db, Error, gotime};
 
 /// One 1-minute aggregate from process_metrics (Go's `ProcessMetricRow`, no JSON tags).
@@ -23,6 +24,18 @@ pub struct ProcessMetricRow {
     pub max_cpu_pct: f64,
     #[serde(rename = "SampleCount")]
     pub sample_count: i64,
+}
+
+/// Pages the write-ahead log may hold beyond what is in the database file before
+/// [`Db::prune_process_metrics`] waits: 64 MB. Only a reader that stays in one read holds it up.
+const WAL_BACKLOG_PAGES: i64 = 16_384;
+
+/// What one step of [`Db::prune_process_metrics`] did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PruneStep {
+    pub deleted: i64,
+    /// Where the next step goes on; `None` when the pass is done.
+    pub next: Option<i64>,
 }
 
 /// A 1-minute per-app process churn aggregate (Go's `AppChurnRow`).
@@ -138,6 +151,59 @@ impl Db {
             }
         }
         Ok(rows)
+    }
+
+    /// One step of deleting the rows older than `keep_days` (0 keeps [`PROCESS_METRICS_KEEP_DAYS`]):
+    /// looks at the `batch` rows after `after`, in the order they were written, and deletes the old
+    /// ones in one short transaction. Start at 0 and go on from [`PruneStep::next`]. A pass that is
+    /// given up loses nothing: the next one starts at 0 and finds the rest.
+    ///
+    /// Rowids follow the order of writing, so the oldest rows come first without an index on
+    /// `minute_at`. The pass ends at the first batch with nothing to delete and a row of the days
+    /// kept. Rows dated after now stay until the clock has passed them, as other samples do; the
+    /// pass goes on behind them.
+    pub fn prune_process_metrics(&self, keep_days: i64, after: i64, batch: i64) -> Result<PruneStep, Error> {
+        let wrap = |e: rusqlite::Error| Error::wrap("store: prune process metrics", super::sqlite_text(&e));
+        let keep_days = if keep_days <= 0 { PROCESS_METRICS_KEEP_DAYS } else { keep_days };
+        let now = self.now();
+        let cutoff = super::from_unix_nano(super::days_before_nano(now, keep_days));
+        let cutoff = gotime::rfc3339_utc(cutoff.instant);
+        let now = gotime::rfc3339_utc(super::now_or_a_step_ahead(now));
+        let mut conn = self.conn();
+        let wal_backlog =
+            conn.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |r| Ok(r.get::<_, i64>(1)? - r.get::<_, i64>(2)?)).map_err(wrap)?;
+        if wal_backlog > WAL_BACKLOG_PAGES {
+            return Ok(PruneStep { deleted: 0, next: Some(after) });
+        }
+        // Reading and deleting share the transaction, so a rowid still names the row that was read.
+        let tx = conn.transaction().map_err(wrap)?;
+        let (mut old, mut seen, mut last, mut kept) = (Vec::new(), 0, after, false);
+        {
+            let mut stmt = tx
+                .prepare("SELECT rowid, pid, minute_at<?3, minute_at<=?4 FROM process_metrics WHERE rowid>?1 ORDER BY rowid LIMIT ?2")
+                .map_err(wrap)?;
+            let mut rows = stmt.query(params![after, batch, cutoff, now]).map_err(wrap)?;
+            while let Some(r) = rows.next().map_err(wrap)? {
+                seen += 1;
+                last = r.get(0).map_err(wrap)?;
+                if r.get(2).map_err(wrap)? {
+                    old.push((r.get::<_, i64>(1).map_err(wrap)?, last));
+                } else {
+                    kept |= r.get::<_, bool>(3).map_err(wrap)?;
+                }
+            }
+        }
+        // Both indexes start with the pid: in its order each of their pages is read and written once.
+        old.sort_unstable();
+        {
+            let mut stmt = tx.prepare("DELETE FROM process_metrics WHERE rowid=?").map_err(wrap)?;
+            for (_, rowid) in &old {
+                stmt.execute([rowid]).map_err(wrap)?;
+            }
+        }
+        tx.commit().map_err(wrap)?;
+        let done = seen < batch || (old.is_empty() && kept);
+        Ok(PruneStep { deleted: i64::try_from(old.len()).unwrap_or(i64::MAX), next: (!done).then_some(last) })
     }
 
     /// Go's `SaveAppChurn`: upserts 1-minute app churn aggregates.

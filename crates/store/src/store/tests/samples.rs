@@ -14,7 +14,7 @@ use super::{TempDir, fake_clock, open_test_db, open_test_db_with, t};
 use crate::snapshot::history::{fd_samples_for, nmt_samples_for, samples_for};
 use crate::snapshot::{FdSample, JvmSample, Snapshot};
 use crate::store::samples::{AFTER_BEGIN_HOOK, proc_start_range};
-use crate::store::{Db, Options, ProcessMetricRow};
+use crate::store::{Db, Options, ProcessMetricRow, PruneStep};
 
 const BASE: &str = "2026-05-08T10:00:00Z";
 
@@ -627,4 +627,132 @@ fn a_trend_ends_at_the_snapshot() {
     assert_eq!(jvms.iter().map(|s| s.old_gen_pct).collect::<Vec<_>>(), [40.0, 50.0]);
     let fds = fd_samples_for(&snap.fd_history, 42).expect("fd");
     assert_eq!(fds.iter().map(|s| s.open_fds).collect::<Vec<_>>(), [100, 110]);
+}
+
+/// Saves a row of `pid` at each of these minutes after [`BASE`], in this order.
+fn save_minutes(db: &Db, pid: i64, minutes: impl IntoIterator<Item = i64>) {
+    let row = |m| ProcessMetricRow { pid, minute_at: plus(mins(m)), sample_count: 1, ..ProcessMetricRow::default() };
+    db.save_process_metrics(&minutes.into_iter().map(row).collect::<Vec<_>>()).expect("save");
+}
+
+/// The stored minutes after [`BASE`], in the order they were written.
+fn stored_minutes(db: &Db) -> Vec<i64> {
+    db.with_connection(|c| {
+        let mut st = c.prepare("SELECT CAST(minute_at AS TEXT) FROM process_metrics ORDER BY rowid").expect("prepare");
+        let rows = st.query_map([], |r| r.get::<_, String>(0)).expect("query");
+        rows.map(|r| t(&r.expect("row")).instant.duration_since(base().instant).as_mins()).collect()
+    })
+}
+
+/// One pass in batches of `batch`: what each step deleted.
+fn prune_pass(db: &Db, batch: i64) -> Vec<i64> {
+    let (mut after, mut deleted) = (0, Vec::new());
+    loop {
+        let step = db.prune_process_metrics(7, after, batch).expect("prune");
+        deleted.push(step.deleted);
+        assert!(deleted.len() < 1000, "the pass does not end");
+        match step.next {
+            Some(next) => after = next,
+            None => return deleted,
+        }
+    }
+}
+
+const WEEK: i64 = 7 * 24 * 60;
+
+#[test]
+fn process_rows_older_than_seven_days_go_and_the_others_stay() {
+    let clock = fake_clock(BASE);
+    let db = open_test_db_with(Options { clock: Some(clock.clone()), ids: None });
+    save_minutes(&db, 1, [-WEEK - 2, -WEEK - 1, -WEEK, -WEEK + 1, 0]);
+    assert_eq!(prune_pass(&db, 100), [2]);
+    assert_eq!(stored_minutes(&db), [-WEEK, -WEEK + 1, 0], "seven days exactly stays");
+    assert_eq!(prune_pass(&db, 100), [0]);
+    clock.advance(Duration::from_secs(60));
+    assert_eq!(db.prune_process_metrics(0, 0, 100).expect("prune"), PruneStep { deleted: 1, next: None }, "0 keeps 7 days");
+}
+
+#[test]
+fn a_backlog_goes_in_batches_and_the_pass_stops_at_the_rows_kept() {
+    let db = open_test_db_with(Options { clock: Some(fake_clock(BASE)), ids: None });
+    save_minutes(&db, 1, -WEEK - 25..-WEEK + 100);
+    assert_eq!(prune_pass(&db, 10), [10, 10, 5, 0], "it does not read the days kept to the end");
+    assert_eq!(stored_minutes(&db), (-WEEK..-WEEK + 100).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_pass_given_up_is_finished_by_the_next_daemon() {
+    let dir = TempDir::new();
+    let path = dir.path().join("spectra.db");
+    let open = || Db::open_with_options(&path, Options { clock: Some(fake_clock(BASE)), ids: None }).expect("open");
+    let db = open();
+    save_minutes(&db, 1, -WEEK - 25..-WEEK + 5);
+    assert_eq!(db.prune_process_metrics(7, 0, 10).expect("prune").deleted, 10);
+    drop(db);
+    let db = open();
+    assert_eq!(count(&db, "SELECT count(*) FROM process_metrics"), 20);
+    save_minutes(&db, 1, [0]);
+    assert_eq!(prune_pass(&db, 10), [10, 5, 0]);
+    assert_eq!(stored_minutes(&db), [-WEEK, -WEEK + 1, -WEEK + 2, -WEEK + 3, -WEEK + 4, 0]);
+}
+
+#[test]
+fn process_rows_dated_after_now_stay_and_hide_no_old_ones() {
+    let clock = fake_clock(BASE);
+    let db = open_test_db_with(Options { clock: Some(clock.clone()), ids: None });
+    // The clock was a year ahead for longer than a batch, then right, then ten days behind.
+    let ahead = 365 * 24 * 60;
+    save_minutes(&db, 1, ahead..ahead + 25);
+    save_minutes(&db, 1, -WEEK - 5..-WEEK + 2);
+    save_minutes(&db, 1, -WEEK - 4000..-WEEK - 3996);
+    assert_eq!(prune_pass(&db, 10).iter().sum::<i64>(), 9);
+    let mut want: Vec<i64> = (ahead..ahead + 25).collect();
+    want.extend([-WEEK, -WEEK + 1]);
+    assert_eq!(stored_minutes(&db), want);
+    clock.advance(Duration::from_secs(u64::try_from((ahead + WEEK + 25) * 60).expect("positive")));
+    prune_pass(&db, 10);
+    assert!(stored_minutes(&db).is_empty(), "seven days after the clock has passed them");
+}
+
+#[test]
+fn the_prune_waits_while_a_long_read_holds_the_write_ahead_log() {
+    let dir = TempDir::new();
+    let path = dir.path().join("spectra.db");
+    let db = Db::open_with_options(&path, Options { clock: Some(fake_clock(BASE)), ids: None }).expect("open");
+    save_minutes(&db, 1, [-WEEK - 2, -WEEK - 1]);
+    let reader = rusqlite::Connection::open(&path).expect("reader");
+    reader.execute_batch("BEGIN").expect("begin");
+    let _: i64 = reader.query_row("SELECT count(*) FROM process_metrics", [], |r| r.get(0)).expect("select");
+    assert_eq!(db.prune_process_metrics(7, 0, 1).expect("prune"), PruneStep { deleted: 1, next: Some(1) }, "a short log is no reason");
+    db.save_host_sample(base(), &vec![7; 80 << 20]).expect("80 MB in the log");
+    assert_eq!(db.prune_process_metrics(7, 1, 10).expect("prune"), PruneStep { deleted: 0, next: Some(1) });
+    reader.execute_batch("COMMIT").expect("commit");
+    assert_eq!(db.prune_process_metrics(7, 1, 10).expect("prune"), PruneStep { deleted: 1, next: None });
+}
+
+/// A build that knows nothing of the prune, or of these tables' later columns, reads and writes a
+/// pruned database: pruning adds nothing to the schema.
+#[test]
+fn pruning_leaves_the_schema_and_an_older_database_alike() {
+    let schema = |db: &Db| {
+        db.with_connection(|c| {
+            let mut st = c.prepare("SELECT name || ifnull(sql, '') FROM sqlite_schema ORDER BY name").expect("prepare");
+            st.query_map([], |r| r.get::<_, String>(0)).expect("query").map(|r| r.expect("row")).collect::<Vec<_>>()
+        })
+    };
+    let dir = TempDir::new();
+    let path = dir.path().join("spectra.db");
+    let old = rusqlite::Connection::open(&path).expect("old");
+    old.execute_batch(
+        "CREATE TABLE process_metrics (pid INTEGER NOT NULL, minute_at DATETIME NOT NULL, avg_rss_kib INTEGER NOT NULL DEFAULT 0,
+             max_rss_kib INTEGER NOT NULL DEFAULT 0, avg_cpu_pct REAL NOT NULL DEFAULT 0, max_cpu_pct REAL NOT NULL DEFAULT 0,
+             sample_count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (pid, minute_at));
+         INSERT INTO process_metrics(pid, minute_at) VALUES (1, '2026-01-01T00:00:00Z'), (1, '2026-05-08T09:00:00Z');",
+    )
+    .expect("old schema");
+    drop(old);
+    let db = Db::open_with_options(&path, Options { clock: Some(fake_clock(BASE)), ids: None }).expect("open");
+    let before = schema(&db);
+    assert_eq!(prune_pass(&db, 100), [1]);
+    assert_eq!((stored_minutes(&db), schema(&db)), (vec![-60], before));
 }

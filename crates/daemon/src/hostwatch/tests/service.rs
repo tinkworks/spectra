@@ -12,8 +12,11 @@ use spectra_base::hostos::Kind;
 use spectra_base::logger::{Capture, Level};
 use spectra_base::proc::{CancelToken, FakeRunner, Output, match_exact};
 
+use spectra_store::store::{ProcessMetricRow, PruneStep};
+
 use super::at;
 use super::common::{ConstCollector, RunningServer, SequenceCollector, SlowCollector, TestStore, base_sample, test_db, wait_for};
+use crate::hostwatch::service::METRICS_PRUNE_BATCH;
 use crate::hostwatch::{
     Collector, FixedSys, KindStat, LimitUsage, ProcessHistory, Sample, Sampler, Service, ServiceOptions, SpawnState, register_methods,
 };
@@ -333,6 +336,94 @@ fn a_failed_process_metrics_save_is_retried_by_the_next_flush() {
     svc.maintenance(&at(160)); // save succeeds
     let rows = db.get_process_metrics(42, 0).expect("rows");
     assert_eq!(rows.len(), 2, "after retry: {rows:?}; want minutes 0 and 1");
+}
+
+/// A daemon at `at(0)` over rows of `minutes` minutes that ended eight days before, `per` a minute.
+fn with_backlog(minutes: i64, per: i64) -> (Arc<Service>, Arc<TestStore>, Arc<Capture>, crate::testutil::ShortDir) {
+    let (db, dir) = test_db();
+    let row = |m: i64, pid| ProcessMetricRow { pid, minute_at: at(-8 * 86_400 - m * 60), sample_count: 4, ..Default::default() };
+    let rows: Vec<_> = (0..minutes).rev().flat_map(|m| (0..per).map(move |pid| row(m, pid))).collect();
+    db.save_process_metrics(&rows).expect("save");
+    db.save_process_metrics(&[ProcessMetricRow { pid: 1, minute_at: at(-60), ..Default::default() }]).expect("save");
+    let (store, log) = (TestStore::new(db), capture());
+    let svc = Service::new(ServiceOptions { logger: Some(log.clone()), ..opts(store.clone(), Arc::new(ConstCollector)) });
+    (svc, store, log, dir)
+}
+
+fn stored_rows(store: &TestStore) -> i64 {
+    store.db.with_connection(|c| c.query_row("SELECT count(*) FROM process_metrics", [], |r| r.get(0))).expect("count")
+}
+
+#[test]
+fn old_process_rows_go_one_batch_a_tick_from_the_start() {
+    let (svc, store, log, _dir) = with_backlog(50, 500);
+    let left: Vec<i64> = (0..6)
+        .map(|i| {
+            svc.maintenance(&at(i * 15));
+            stored_rows(&store)
+        })
+        .collect();
+    assert_eq!(left, [25_001, 15_001, 5_001, 1, 1, 1]);
+    // An hour later:
+    let old = ProcessMetricRow { pid: 1, minute_at: at(-9 * 86_400), ..Default::default() };
+    store.db.save_process_metrics(&[old]).expect("save");
+    svc.maintenance(&at(3600));
+    assert_eq!(stored_rows(&store), 2, "not before an hour has passed");
+    svc.maintenance(&at(3615));
+    assert_eq!(stored_rows(&store), 1);
+    assert!(!log.has_message("backlog"), "{:?}", log.records());
+}
+
+#[test]
+fn a_daemon_started_again_goes_on_with_the_backlog() {
+    let (svc, store, _, _dir) = with_backlog(50, 500);
+    svc.maintenance(&at(0));
+    svc.maintenance(&at(15));
+    assert_eq!(stored_rows(&store), 15_001);
+    let svc = Service::new(opts(store.clone(), Arc::new(ConstCollector)));
+    for i in 0..4 {
+        svc.maintenance(&at(30 + i * 15));
+    }
+    assert_eq!(stored_rows(&store), 1);
+}
+
+#[test]
+fn a_failed_prune_is_logged_once_and_goes_on_where_it_was() {
+    let (svc, store, log, _dir) = with_backlog(30, 500);
+    store.fail_prunes.store(3, Ordering::SeqCst);
+    for i in 0..4 {
+        svc.maintenance(&at(i * 15));
+    }
+    assert_eq!(stored_rows(&store), 15_001);
+    let failed = |r: &&spectra_base::logger::Record| r.msg.contains("process metrics prune failed");
+    assert_eq!(log.records().iter().filter(failed).count(), 1);
+    for i in 4..7 {
+        svc.maintenance(&at(i * 15));
+    }
+    assert_eq!(stored_rows(&store), 1);
+}
+
+#[test]
+fn a_large_backlog_is_logged_when_it_is_gone() {
+    let (svc, store, log, _dir) = with_backlog(1, 1);
+    let step = PruneStep { deleted: METRICS_PRUNE_BATCH, next: Some(1) };
+    *store.prune_steps.lock().expect("lock") = vec![step; 21];
+    for i in 0..22 {
+        assert!(!log.has_message("backlog"), "before it is gone");
+        svc.maintenance(&at(i * 15));
+    }
+    svc.maintenance(&at(22 * 15));
+    assert!(log.has_message("backlog of old process metrics"), "{:?}", log.records());
+}
+
+#[test]
+fn host_samples_are_pruned_soon_after_the_start() {
+    let (db, _dir) = test_db();
+    db.save_host_sample(at(-8 * 86_400), b"{}").expect("save");
+    let svc = Service::new(opts(TestStore::new(Arc::clone(&db)), Arc::new(ConstCollector)));
+    svc.maintenance(&at(0));
+    svc.maintenance(&at(15));
+    assert!(db.list_host_samples(spectra_base::gojson::GoTime::zero(), 0).expect("rows").is_empty());
 }
 
 // Go: TestWindowStaysBounded.

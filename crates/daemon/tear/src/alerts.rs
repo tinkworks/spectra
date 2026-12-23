@@ -29,7 +29,7 @@ use spectra_base::proc::CancelToken;
 use spectra_daemon::hostwatch::{
     Alert, Config, JvmHistoryStore, Notifier, Sample, SampleStore, Sampler, Service, ServiceOptions, StoreResult,
 };
-use spectra_store::store::{AlertMarkRow, AlertRow, HostSampleRow, ProcessMetricRow};
+use spectra_store::store::{AlertMarkRow, AlertRow, HostSampleRow, ProcessMetricRow, PruneStep};
 use tear_host::{Choice, Failure, Host, HostCtx, Hosts, Sent, Test, TestInfo, World};
 
 pub const BUG: &str = "no-debounce";
@@ -133,6 +133,9 @@ impl SampleStore for Recorder {
     }
     fn prune_fd_samples(&self, _keep_days: i64) -> StoreResult<i64> {
         Ok(0)
+    }
+    fn prune_process_metrics(&self, _keep_days: i64, _after: i64, _batch: i64) -> StoreResult<PruneStep> {
+        Ok(PruneStep::default())
     }
     fn list_host_samples(&self, _since: GoTime, _limit: i64) -> StoreResult<Vec<HostSampleRow>> {
         Ok(Vec::new())

@@ -49,6 +49,10 @@ fn tool(deps: &Deps, _: &CallCtx, raw: Option<&RawValue>) -> ToolResult {
         "process" | "" => {
             let rows = if a.int("pid") > 0 { db.get_process_metrics(a.int("pid"), limit) } else { db.get_all_process_metrics(limit) };
             match rows {
+                Ok(rows) if rows.is_empty() => {
+                    let kept = spectra_store::store::PROCESS_METRICS_KEEP_DAYS;
+                    deps.envelope(format!("found 0 stored process-metric row(s); the daemon keeps {kept} days"), Some(nil_if_empty(rows)))
+                }
                 Ok(rows) => found(deps, "process-metric", rows),
                 Err(e) => tool_error(e.to_string()),
             }

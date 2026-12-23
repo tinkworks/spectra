@@ -302,7 +302,8 @@ server makes, starts nothing over.
 The watch stores JSON samples for seven days and resolved alerts for 30 days
 in the Spectra SQLite database; a marked alert (useful or noise, below) is pruned like any
 other. `SPECTRA_WATCH_DB` overrides the database path
-for isolated runs. Process metrics are aggregated each minute. The RPC methods
+for isolated runs. Process metrics are aggregated each minute and kept for seven days; see
+[Database size](#database-size). The RPC methods
 are `watch.current`, `watch.samples` (`since`, `limit`), `alerts.list` (`state`,
 `limit`, `mark`), `alerts.ack` (`id`), `alerts.mark` (`id`, `mark`, `by`, `note`;
 an empty `mark` clears it), `alerts.export` (`mark`, `limit`), `alerts.subscribe` (`samples`), and
@@ -313,6 +314,38 @@ closes. Slow subscribers can miss events; clients can recover from the stored
 history. Desktop notifications are best effort, capped at six per hour and
 cooled down per alert key for 15 minutes. LaunchAgent sessions may lack desktop
 notification permission.
+
+### Database size
+
+The daemon deletes old rows soon after it starts and then every hour. Host, JVM and FD
+samples and the one-minute process rows go after seven days, resolved alerts after 30.
+Rows dated after now, from before the clock was set back, stay until the clock has passed
+them and their days are over.
+
+A day of process rows took 162 MB in a synthetic database with 870 processes a minute
+(Python's sqlite3, macOS, 2026-12-22). Versions that never deleted them left large
+files. The daemon works through such a backlog in batches of 10,000 rows, one at each
+sample (every 15 seconds by default), so it goes on sampling and answering meanwhile:
+about 41 hours for 100 million rows. A batch took about 0.1 s of CPU and 0.2 s in all
+(the median of 60, a synthetic 2.7 GB database of 14 days with 870 processes, an Apple
+silicon Mac busy with other work, 2026-12-22). A daemon that is stopped goes on at its
+next start. While another program's long read keeps SQLite's write-ahead log above 64
+MB, it waits.
+
+SQLite reuses the space of deleted rows but doesn't return it to the disk, so the file
+stops growing and keeps its size. `spectra storage db-check ~/.spectra/spectra.db` shows
+how much of it is free. To shrink it once, stop the daemon first, as nothing else can write
+to the database meanwhile:
+
+```bash
+spectra daemon stop
+sqlite3 ~/.spectra/spectra.db 'VACUUM; PRAGMA wal_checkpoint(TRUNCATE);'
+spectra daemon start
+```
+
+`VACUUM` writes the kept rows to a new copy before it replaces the old one, so the disk needs
+free space for that copy and for the write-ahead log it goes through: about twice what the
+database holds without its free pages. Stopped halfway, it leaves the database as it was.
 
 ## JVM methods
 
@@ -637,6 +670,9 @@ or `bucket_ms` is a range read, the `spectra timeline --from <t> --until <t>
  "series": [{"name": "load1", "points": [["...", 1.5]]}],
  "sources": [{"source": "log", "count": 5000, "truncated": true, "cap": 5000}]}
 ```
+
+A `metric` or `alert` source whose window starts before what the daemon keeps
+([Database size](#database-size)) also has a `note` that says so; the CLI prints it on stderr.
 
 `until` defaults to now and `from` to `since_ms` before it. The sources are
 `process`, `log`, `update`, `alert` (raised, acknowledged and cleared),

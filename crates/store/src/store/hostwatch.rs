@@ -60,6 +60,13 @@ pub const MARK_LABELS: [&str; 2] = ["useful", "noise"];
 /// The longest note a mark keeps, in characters.
 pub const MARK_NOTE_MAX: usize = 280;
 
+/// How many days of host, JVM and FD samples the daemon keeps.
+pub const SAMPLES_KEEP_DAYS: i64 = 7;
+/// How many days of one-minute process rows ([`super::ProcessMetricRow`]) it keeps.
+pub const PROCESS_METRICS_KEEP_DAYS: i64 = 7;
+/// How many days it keeps an alert after it was resolved.
+pub const RESOLVED_ALERTS_KEEP_DAYS: i64 = 30;
+
 /// How much of the host's history before an alert fired is its sample window.
 pub const ALERT_WINDOW_BEFORE_NANOS: i64 = 15 * 60 * 1_000_000_000;
 /// How much after it fired.
