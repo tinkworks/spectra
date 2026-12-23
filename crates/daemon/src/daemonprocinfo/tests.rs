@@ -6,6 +6,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::Value;
 
+use spectra_base::testpanic::raise;
+
 use super::*;
 use crate::client::{CallError, Client};
 use crate::protocol::{CODE_INTERNAL_ERROR, CODE_INVALID_PARAMS};
@@ -263,7 +265,7 @@ fn a_panic_becomes_an_error() {
         Collectors {
             lineage: Some(Arc::new(move |_, _| {
                 n.fetch_add(1, Ordering::SeqCst);
-                panic!("boom")
+                raise("boom")
             })),
             ..Collectors::default()
         },

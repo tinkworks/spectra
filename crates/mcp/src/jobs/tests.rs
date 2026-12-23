@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use spectra_base::clock::FakeClock;
+use spectra_base::testpanic::raise;
 
 use super::*;
 use crate::result::tool_text;
@@ -311,7 +312,7 @@ fn progress_is_recorded_on_the_job() {
 #[test]
 fn a_panicking_tool_fails_its_job() {
     let st = store(JobConfig::default());
-    let r = start(&st, Arc::new(|_: &CallCtx, _: Option<&RawValue>| panic!("kaboom")));
+    let r = start(&st, Arc::new(|_: &CallCtx, _: Option<&RawValue>| raise("kaboom")));
     wait_for("failure", || status(&st, &r.job_id).status == JobStatus::Failed);
     assert_eq!(st.result(1, &r.job_id).expect("result").text(), "spawns panicked: kaboom");
     st.close();
@@ -365,5 +366,31 @@ fn records_serialize_as_go() {
         "{\n  \"jobId\": \"job-1\",\n  \"tool\": \"snapshot\",\n  \"operation\": \"create\",\n  \"status\": \"working\",\n  \"statusMessage\": \"running\",\n  \"createdAt\": \"2026-11-20T12:00:00Z\",\n  \"lastUpdatedAt\": \"2026-11-20T12:00:00Z\",\n  \"ttl\": 900000,\n  \"pollInterval\": 1000,\n  \"resultAvailable\": false\n}"
     );
     b.release.cancel();
+    st.close();
+}
+
+#[test]
+fn finished_jobs_expire_and_are_listed_in_order_when_the_clock_is_set() {
+    let clk = Arc::new(FakeClock::new(now()));
+    let st = store(JobConfig { clock: clk.clone(), ttl: Duration::from_secs(60), max_finished: 2, ..JobConfig::default() });
+    let run = || {
+        let r = start(&st, quick("1"));
+        wait_for("completion", || st.status(1, &r.job_id).is_ok_and(|s| s.status == JobStatus::Completed));
+        r.job_id
+    };
+    let listed = || st.list(1).jobs.into_iter().map(|j| j.job_id).collect::<Vec<_>>();
+    let before = run();
+    clk.set(now() - jiff::SignedDuration::from_hours(1));
+    let after = run();
+    assert_eq!(listed(), [before.clone(), after.clone()], "in the order they were started");
+    let expires = status(&st, &before).expires_at.expect("finished").instant;
+    assert_eq!(expires, clk.now() + jiff::SignedDuration::from_secs(60), "the ttl starts again at the new time");
+    let newest = run();
+    assert_eq!(listed(), [after, newest], "the job that ended first goes first");
+    clk.advance(Duration::from_secs(60));
+    assert!(listed().is_empty(), "kept until the clock had caught up");
+    run();
+    clk.set(clk.now() + jiff::SignedDuration::from_hours(1));
+    assert!(listed().is_empty(), "an hour forward is past the ttl");
     st.close();
 }

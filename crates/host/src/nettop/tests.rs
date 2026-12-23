@@ -59,7 +59,16 @@ fn c(pid: i64, r#in: i64, out: i64) -> Counter {
 /// Runs `steps` as a polled source; `tweak` edits the config. Returns the result and how many
 /// polls ran.
 fn run_poll(steps: Vec<Step>, interval: i64, duration: i64, tweak: impl FnOnce(&mut Config<'_>)) -> (Result<Trace, Error>, usize) {
-    let clk = clock();
+    run_poll_on(clock(), steps, interval, duration, tweak)
+}
+
+fn run_poll_on(
+    clk: Arc<FakeClock>,
+    steps: Vec<Step>,
+    interval: i64,
+    duration: i64,
+    tweak: impl FnOnce(&mut Config<'_>),
+) -> (Result<Trace, Error>, usize) {
     let calls = Rc::new(Cell::new(0usize));
     let sleeper = AdvanceSleeper { clock: Arc::clone(&clk), hook: None };
     let never = || false;
@@ -429,7 +438,7 @@ fn next_deadline_clamps_to_duration() {
         emit: None,
         emit_include: None,
     };
-    let r = Run { began: clk.now(), cfg: &mut cfg, tr: Trace::default(), last: BTreeMap::new(), ok: 0, intervals: 0, last_err: None };
+    let r = Run { began: clk.steady(), cfg: &mut cfg, tr: Trace::default(), last: BTreeMap::new(), ok: 0, intervals: 0, last_err: None };
     let n = ceil_div(r.cfg.duration, r.cfg.interval);
     assert_eq!((n, r.deadline(3, n), r.deadline(2, n)), (3, 2500 * MS, 2 * S));
     for (now, want) in [(0, 1), (S, 1), (1500 * MS, 2), (2400 * MS, 3), (2500 * MS, 3), (2600 * MS, 4)] {
@@ -710,4 +719,15 @@ fn with_cancel_cancels_the_token_and_returns() {
         true
     }));
     assert!(!with_cancel(&|| false, |t| t.is_cancelled()));
+}
+
+#[test]
+fn setting_the_clock_does_not_change_the_window() {
+    let steps = || vec![at(vec![c(10, 0, 0)]), at(vec![c(10, 100, 1000)]), at(vec![c(10, 200, 2000)])];
+    for hours in [-1, 1] {
+        let clk = clock();
+        clk.step_in_next_advance(jiff::SignedDuration::from_hours(hours));
+        let (result, polls) = run_poll_on(Arc::clone(&clk), steps(), S, 2 * S, |_| {});
+        assert_eq!((result.expect("trace").skipped, polls, clk.steady()), (0, 3, ns(2 * S)), "{hours} h");
+    }
 }

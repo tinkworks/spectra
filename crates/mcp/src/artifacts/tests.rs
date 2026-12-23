@@ -153,6 +153,23 @@ fn retention_sweeps_old_then_oldest() {
 }
 
 #[test]
+fn artifacts_from_before_the_clock_was_set_back_go_first() {
+    let (a, fs) = store();
+    let a = a.with_dir("/art").with_limits(100, 0);
+    let now: Timestamp = NOW.parse().expect("t");
+    fs.dir(p("/art"), 0o700, UID);
+    fs.dir(p("/art/sample"), 0o700, UID);
+    // The clock is an hour behind what it was when `ahead.txt` was written.
+    for (name, minutes) in [("ahead.txt", 60), ("new.txt", -1), ("older.txt", -2)] {
+        fs.file_at(&Path::new("/art/sample").join(name), &[b'x'; 40], 0o600, UID, now + jiff::SignedDuration::from_mins(minutes));
+    }
+    let link = a.save(KIND_SAMPLE, "sample-20", ".txt", "", b"Call graph\nmain\n").expect("saved");
+    let mut left = fs.names(p("/art/sample"));
+    left.sort();
+    assert_eq!(left, ["new.txt".to_string(), "older.txt".to_string(), link.name.clone()]);
+}
+
+#[test]
 fn heap_links_serve_metadata_only() {
     let (a, fs) = store();
     let a = a.with_dir("/art");

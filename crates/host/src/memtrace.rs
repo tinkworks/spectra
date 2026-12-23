@@ -189,7 +189,7 @@ struct Growth {
 struct Tracer<'a, 'e> {
     cfg: &'a Config<'a>,
     target: Identity,
-    began: jiff::Timestamp,
+    began: std::time::Duration,
     res: TraceResult,
     desc: HashMap<Identity, Growth>,
     exited: bool,
@@ -207,7 +207,7 @@ pub fn run(cfg: &Config<'_>, emit: Option<&mut dyn FnMut(&Sample)>) -> Result<Tr
     let mut t = Tracer {
         cfg,
         target: Identity { pid: 0, start: 0 },
-        began: cfg.clock.now(),
+        began: cfg.clock.steady(),
         res: TraceResult { pid: cfg.pid, tree: cfg.tree, interval_ms: cfg.interval.0 / 1_000_000, ..TraceResult::default() },
         desc: HashMap::new(),
         exited: false,
@@ -223,7 +223,7 @@ pub fn run(cfg: &Config<'_>, emit: Option<&mut dyn FnMut(&Sample)>) -> Result<Tr
 
 impl Tracer<'_, '_> {
     fn elapsed(&self) -> i64 {
-        i64::try_from(self.cfg.clock.now().as_nanosecond() - self.began.as_nanosecond()).unwrap_or(i64::MAX)
+        i64::try_from(self.cfg.clock.steady().saturating_sub(self.began).as_nanos()).unwrap_or(i64::MAX)
     }
 
     /// Go's `loop`: polls at fixed deadlines (start + k×interval, the last clamped to the

@@ -29,9 +29,9 @@ pub struct Options {
     pub holders_timeout: GoDuration,
 }
 
-/// Names the processes holding a path, by a deadline: the holders and whether the answer may
-/// miss some (Go's `fswatchDeps.holders`).
-pub type HolderLookup<'a> = &'a dyn Fn(&str, jiff::Timestamp) -> Result<(Vec<Holder>, bool), String>;
+/// Names the processes holding a path, by a deadline on the clock's `steady` time: the holders and
+/// whether the answer may miss some (Go's `fswatchDeps.holders`).
+pub type HolderLookup<'a> = &'a dyn Fn(&str, Duration) -> Result<(Vec<Holder>, bool), String>;
 
 /// The seams a watch reads through (Go's `fswatchDeps`).
 pub struct Hooks<'a> {
@@ -41,7 +41,7 @@ pub struct Hooks<'a> {
 }
 
 /// Go's `fswatchHolders`: `owner`'s path lookup over `ctx`'s seams.
-pub fn find_holders(ctx: &Ctx, path: &str, end: jiff::Timestamp) -> Result<(Vec<Holder>, bool), String> {
+pub fn find_holders(ctx: &Ctx, path: &str, end: Duration) -> Result<(Vec<Holder>, bool), String> {
     let os = ctx.os.resolve();
     let seams = ctx.process_seams(os);
     let procs = || spectra_host::process::collect_all(&seams, &CollectOptions::default());
@@ -109,9 +109,9 @@ const MAX_HOLDER_FILES: usize = 5;
 /// one overall timeout. Anything short of a complete answer sets `holders_incomplete`, so a
 /// missing holder is never read as "nobody has it open".
 fn attribute_holders(ctx: &Ctx, res: &mut WatchResult, lookup: HolderLookup<'_>, timeout: GoDuration) {
-    let end = ctx.clock.now() + Duration::from_nanos(u64::try_from(timeout.0).unwrap_or(0));
+    let end = ctx.clock.steady().saturating_add(Duration::from_nanos(u64::try_from(timeout.0).unwrap_or(0)));
     let done = || {
-        if ctx.interrupt.raised() { Some("context canceled") } else { (ctx.clock.now() >= end).then_some("context deadline exceeded") }
+        if ctx.interrupt.raised() { Some("context canceled") } else { (ctx.clock.steady() >= end).then_some("context deadline exceeded") }
     };
     let summary = &mut res.summary;
     for (i, f) in summary.busiest_files.iter_mut().enumerate() {

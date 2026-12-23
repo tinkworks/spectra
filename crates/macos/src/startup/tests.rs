@@ -1677,6 +1677,7 @@ fn btm_decode_within_budget_still_succeeds() {
     let store = fixture_store();
     let slow = decode_btm_store_within(&store, 16, std::time::Duration::from_secs(10), &test_uid_for).expect("decode");
     assert_eq!(slow, decode_btm_store(&store, 16, &test_uid_for).expect("decode"));
-    let err = super::btmstore::unmarshal_with(b"x", std::time::Duration::from_secs(10), |_| panic!("boom")).expect_err("panic");
+    let err = super::btmstore::unmarshal_with(b"x", std::time::Duration::from_secs(10), |_| spectra_base::testpanic::raise("boom"))
+        .expect_err("panic");
     assert_eq!(err, "decode panicked");
 }

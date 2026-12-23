@@ -33,7 +33,7 @@ use std::sync::{Arc, Mutex};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
-use spectra_base::clock::Clock;
+use spectra_base::clock::{Clock, elapsed};
 use spectra_base::env::Env;
 use spectra_base::gojson::{self, GoTime};
 use spectra_base::idgen::IdGen;
@@ -900,7 +900,9 @@ impl Artifacts {
             total += i64::try_from(st.size).unwrap_or(i64::MAX);
         }
         let limit = if self.kind_bytes > 0 { self.kind_bytes } else { KIND_BYTES };
-        items.sort_by_key(|i| i.mtime);
+        // Those dated after now are from before the clock was set back, so older than the rest.
+        let now = self.clock.now();
+        items.sort_by_key(|i| (elapsed(now, i.mtime).is_some(), i.mtime));
         for it in items {
             if total <= limit {
                 break;

@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+use spectra_base::clock::{Clock, FakeClock};
 use spectra_base::env::MapEnv;
 use spectra_base::proc::CancelToken;
 use spectra_cli::api::Ctx;
@@ -327,6 +328,30 @@ fn one_tool_call_has_one_deadline_however_many_daemon_calls_it_makes() {
         Ok(())
     });
     assert!(matches!(both, Err(Failure::Timeout)), "{both:?}");
+    daemon.stop();
+}
+
+#[test]
+fn a_tool_calls_deadline_does_not_move_with_the_wall_clock() {
+    let dir = Dir::new();
+    let server = Server::new(Options { paths: Paths::in_dir(&dir.str()), version: "dev".into(), ..Options::default() });
+    server.register_blocking("watch.samples", |_| reply(&serde_json::json!([])).map_err(|e: HandlerError| e));
+    let daemon = Daemon::run(server.clone(), Service::new(ServiceOptions::default()), &dir);
+    let limit = Duration::from_secs(20);
+    for hours in [-1, 1] {
+        let clock = Arc::new(FakeClock::new("2026-11-20T12:00:00Z".parse().expect("time")));
+        let link = Link::new(Arc::new(Ctx { clock: clock.clone(), ..ctx(&dir, false) })).with_timeout(limit);
+        let answered = Mutex::new(0);
+        let out = link.with(|c| {
+            clock.set(clock.now() + jiff::SignedDuration::from_hours(hours));
+            c.samples(1)?;
+            *answered.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+            clock.advance(limit);
+            c.samples(1)
+        });
+        assert!(matches!(out, Err(Failure::Timeout)), "{hours} h: {out:?}");
+        assert_eq!(*answered.lock().unwrap_or_else(PoisonError::into_inner), 1, "{hours} h: timed out before the deadline");
+    }
     daemon.stop();
 }
 

@@ -1,6 +1,6 @@
 //! Wall-clock time and sleeping, behind traits so tests never read the real clock or wait.
 
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -8,6 +8,15 @@ use jiff::Timestamp;
 /// The current time. Collectors take `&dyn Clock` instead of calling `Timestamp::now()`.
 pub trait Clock: Send + Sync {
     fn now(&self) -> Timestamp;
+
+    /// Time since some fixed start that setting the clock does not move: for a time limit, an
+    /// interval or a wait within one process, where [`Clock::now`] would add an hour when the clock
+    /// is set back an hour. Unless a clock says otherwise it is `now` counted from the Unix epoch,
+    /// which is right only for a clock that is never set (a scripted test clock). The real one is
+    /// std's `Instant`, which on macOS and Linux leaves out the time the machine was asleep.
+    fn steady(&self) -> Duration {
+        Duration::try_from(self.now().as_duration()).unwrap_or_default()
+    }
 }
 
 /// The real clock.
@@ -18,6 +27,12 @@ impl Clock for SystemClock {
     #[allow(clippy::disallowed_methods)] // the one place the real clock is read
     fn now(&self) -> Timestamp {
         Timestamp::now()
+    }
+
+    /// One start for the whole process, so readings from different places compare.
+    fn steady(&self) -> Duration {
+        static START: OnceLock<SystemMonotonic> = OnceLock::new();
+        START.get_or_init(SystemMonotonic::new).since_start()
     }
 }
 
@@ -74,11 +89,12 @@ impl Monotonic for SystemMonotonic {
 pub struct FakeClock {
     now: Mutex<Timestamp>,
     advanced: Mutex<Duration>,
+    step: Mutex<jiff::SignedDuration>,
 }
 
 impl FakeClock {
     pub fn new(start: Timestamp) -> Self {
-        FakeClock { now: Mutex::new(start), advanced: Mutex::new(Duration::ZERO) }
+        FakeClock { now: Mutex::new(start), advanced: Mutex::default(), step: Mutex::default() }
     }
 
     /// Steps the wall clock to `t`, forward or back; the monotonic time does not move.
@@ -86,11 +102,18 @@ impl FakeClock {
         *lock(&self.now) = t;
     }
 
+    /// Steps the wall clock by `by` at the next [`FakeClock::advance`], as if someone set it during
+    /// that wait.
+    pub fn step_in_next_advance(&self, by: jiff::SignedDuration) {
+        *lock(&self.step) = by;
+    }
+
     /// Moves the clock forward by `d` (saturating at jiff's maximum timestamp), the monotonic
     /// time with it.
     pub fn advance(&self, d: Duration) {
         let mut now = lock(&self.now);
         let span = jiff::SignedDuration::try_from(d).unwrap_or(jiff::SignedDuration::MAX);
+        let span = span.saturating_add(std::mem::take(&mut *lock(&self.step)));
         *now = now.checked_add(span).unwrap_or(Timestamp::MAX);
         let mut advanced = lock(&self.advanced);
         *advanced = advanced.saturating_add(d);
@@ -106,6 +129,10 @@ impl Monotonic for FakeClock {
 impl Clock for FakeClock {
     fn now(&self) -> Timestamp {
         *lock(&self.now)
+    }
+
+    fn steady(&self) -> Duration {
+        self.since_start()
     }
 }
 
@@ -151,17 +178,16 @@ impl Sleeper for FakeSleeper {
 /// Sleeps `d` through `inner` in slices of at most `slice`, until `stop` says so, for a wait that
 /// must end promptly on a signal or a cancelled call. Each slice is cut to what `clock` says is
 /// left, so the timer slack of every short sleep does not add up: on macOS 25 sleeps of 20 ms took
-/// about 165 ms longer than one sleep of 500 ms (#1363). A clock that does not move (a test's)
-/// still ends after the slices `d` adds up to, and so does one stepped back: time before `start`
-/// counts as none gone, so the wait is never cut short by it.
+/// about 165 ms longer than one sleep of 500 ms (#1363). Setting the wall clock changes nothing
+/// ([`Clock::steady`]). A clock that does not move (a test's) still ends after the slices `d` adds
+/// up to.
 pub fn sleep_sliced(inner: &dyn Sleeper, clock: &dyn Clock, d: Duration, slice: Duration, stop: &dyn Fn() -> bool) {
-    let start = clock.now();
+    let start = clock.steady();
     let mut left = d;
     while !left.is_zero() && !stop() {
         let step = left.min(slice);
         inner.sleep(step);
-        let gone = Duration::try_from(clock.now().duration_since(start)).unwrap_or(Duration::ZERO);
-        left = (left - step).min(d.saturating_sub(gone));
+        left = (left - step).min(d.saturating_sub(clock.steady().saturating_sub(start)));
     }
 }
 
@@ -185,6 +211,12 @@ mod tests {
         c.set(start);
         assert_eq!(c.now(), start);
         assert_eq!(c.since_start(), Duration::from_millis(1500), "a wall-clock step leaves the monotonic time alone");
+        c.step_in_next_advance(jiff::SignedDuration::from_secs(-60));
+        c.advance(Duration::from_secs(1));
+        assert_eq!(c.now(), start - Duration::from_secs(59));
+        c.advance(Duration::from_secs(1));
+        assert_eq!(c.now(), start - Duration::from_secs(58), "one step only");
+        assert_eq!(c.steady(), Duration::from_millis(3500));
     }
 
     #[test]
@@ -222,30 +254,15 @@ mod tests {
         assert_eq!(clock.now(), Timestamp::UNIX_EPOCH + Duration::from_millis(100), "the wait ends on time");
     }
 
-    /// A sleeper that steps a fake clock back an hour on its first sleep, as a wall-clock change
-    /// does, and moves it as asked after that.
-    struct StepBack<'a> {
-        clock: &'a FakeClock,
-        slept: FakeSleeper,
-    }
-
-    impl Sleeper for StepBack<'_> {
-        fn sleep(&self, d: Duration) {
-            if self.slept.slept().is_empty() {
-                self.clock.set(self.clock.now() - Duration::from_secs(3600));
-            }
-            self.slept.sleep(d);
-            self.clock.advance(d);
-        }
-    }
-
     #[test]
-    fn a_clock_stepped_back_does_not_end_a_sliced_wait_early() {
-        let clock = FakeClock::new(Timestamp::UNIX_EPOCH + Duration::from_secs(7200));
-        let s = StepBack { clock: &clock, slept: FakeSleeper::new() };
-        sleep_sliced(&s, &clock, Duration::from_millis(100), Duration::from_millis(20), &|| false);
-        let slept: Duration = s.slept.slept().iter().sum();
-        assert_eq!(slept, Duration::from_millis(100), "the whole wait is slept: {:?}", s.slept.slept());
+    fn setting_the_clock_does_not_change_a_sliced_wait() {
+        for hours in [-1, 1] {
+            let clock = FakeClock::new(Timestamp::UNIX_EPOCH + Duration::from_secs(7200));
+            clock.step_in_next_advance(jiff::SignedDuration::from_hours(hours));
+            let s = Slack { clock: &clock, slept: FakeSleeper::new(), extra: Duration::ZERO };
+            sleep_sliced(&s, &clock, Duration::from_millis(100), Duration::from_millis(20), &|| false);
+            assert_eq!(s.slept.slept(), [Duration::from_millis(20); 5], "{hours} h");
+        }
     }
 
     #[test]

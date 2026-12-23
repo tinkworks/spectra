@@ -474,3 +474,13 @@ fn zones_and_cooling_are_reported_in_numeric_order() {
 fn verdict_exit_codes() {
     assert_eq!([Verdict::Nominal, Verdict::Warm, Verdict::Throttled].map(Verdict::exit_code), [0, 3, 4]);
 }
+
+#[test]
+fn setting_the_clock_does_not_change_the_watch() {
+    for hours in [-1, 1] {
+        let w = watch_with(&counter_files(3), |_, _| {});
+        w.clock.step_in_next_advance(jiff::SignedDuration::from_hours(hours));
+        let r = w.run(GoDuration(6 * SEC), GoDuration(2 * SEC), &|| false).expect("watch");
+        assert_eq!((r.samples, w.slept()), (4, Duration::from_secs(6)), "{hours} h");
+    }
+}

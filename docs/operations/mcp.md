@@ -77,7 +77,8 @@ Limits:
   returns its job id.
 - At most 32 jobs are working (queued or running) at once; `job_start` refuses
   a job beyond that.
-- A finished job and its result are kept for 15 minutes (`ttl`), and at most
+- A finished job and its result are kept for 15 minutes (`ttl`; when the clock is
+  set back by more than five seconds, for 15 minutes from the new time), and at most
   32 finished jobs and 32 MiB of results are kept; the oldest go first.
 - A result over 4 MiB of text fails the job; call the tool directly or narrow
   its arguments.

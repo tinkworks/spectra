@@ -114,7 +114,7 @@ pub fn resolve_for(ctx: &Ctx, timeout: Duration, query: &Query, exclude_pid: i64
     let seams = ctx.process_seams(os);
     let procs = || spectra_host::process::collect_all(&seams, &CollectOptions::default());
     let eval = |p: &str| resolve::eval_symlinks(ctx.fs.as_ref(), p);
-    let deadline = Deadline { clock: ctx.clock.as_ref(), end: ctx.clock.now() + timeout };
+    let deadline = Deadline { clock: ctx.clock.as_ref(), end: ctx.clock.steady().saturating_add(timeout) };
     let euid = ctx.system.euid();
     let finder = Finder {
         os,

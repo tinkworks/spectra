@@ -6,6 +6,7 @@ use std::sync::mpsc;
 
 use serde_json::Value;
 use spectra_base::clock::FakeClock;
+use spectra_base::testpanic::raise;
 
 use super::*;
 use crate::client::{CallError, Client};
@@ -234,7 +235,7 @@ fn the_explain_deadline_grows_with_its_trend_window() {
 // Go: TestReadPanicBecomesError.
 #[test]
 fn a_panic_becomes_an_error() {
-    let collectors = Collectors { gc_stats: Some(Arc::new(|_, _| panic!("boom"))), ..Collectors::default() };
+    let collectors = Collectors { gc_stats: Some(Arc::new(|_, _| raise("boom"))), ..Collectors::default() };
     let (_running, client, _, _) = serve(collectors, |_| {});
     let (code, message) = rpc_error(call(&client, METHOD_GC_STATS, Some(r#"{"pid":12}"#)).expect_err("panic"));
     assert_eq!((code, message.as_str()), (CODE_INTERNAL_ERROR, "jvm.gc_stats: panicked: boom"));
@@ -341,13 +342,13 @@ fn a_hung_list_collection_times_out_and_is_cancelled_and_the_next_call_collects_
     assert!(wait_until(T, || calls.load(Ordering::SeqCst) == 2), "the next call waited for the one that timed out");
 }
 
-// Go: the panic test. The default limit applies: printing a panic with a backtrace takes a while.
+// Go: the panic test.
 #[test]
 fn a_panicking_list_collection_is_an_error_and_the_next_call_collects_again() {
     let calls = Arc::new(AtomicU32::new(0));
     let n = Arc::clone(&calls);
     let (_running, c, _, _) = serve(
-        list_only(Arc::new(move |_| if n.fetch_add(1, Ordering::SeqCst) == 0 { panic!("boom") } else { Ok(raw("[{\"pid\":2}]")) })),
+        list_only(Arc::new(move |_| if n.fetch_add(1, Ordering::SeqCst) == 0 { raise("boom") } else { Ok(raw("[{\"pid\":2}]")) })),
         |_| {},
     );
     assert_eq!(rpc_error(call(&c, METHOD_LIST, None).expect_err("panic")).1, "jvm list: collector panicked: boom");
@@ -431,7 +432,7 @@ fn findings_timeout_cancel_and_panic_read_like_a_snapshot_failure() {
         rpc_error(call(&c, METHOD_FINDINGS, Some(r#"{"pid":12}"#)).expect_err("timeout")),
         (CODE_INTERNAL_ERROR, "jvm findings: snapshot: context deadline exceeded".to_string())
     );
-    let (_running, c, _, _) = serve(findings_only(Arc::new(|_, _| panic!("boom"))), |_| {});
+    let (_running, c, _, _) = serve(findings_only(Arc::new(|_, _| raise("boom"))), |_| {});
     assert_eq!(
         rpc_error(call(&c, METHOD_FINDINGS, Some(r#"{"pid":12}"#)).expect_err("panic")),
         (CODE_INTERNAL_ERROR, "jvm findings: snapshot panicked: boom".to_string())

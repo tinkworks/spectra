@@ -21,4 +21,5 @@ pub mod job;
 pub mod logger;
 pub mod plist;
 pub mod proc;
+pub mod testpanic;
 pub mod units;

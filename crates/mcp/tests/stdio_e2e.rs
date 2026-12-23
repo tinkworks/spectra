@@ -290,12 +290,12 @@ fn mcpcheck_error_rules_catch_what_they_should() {
     assert!(is_confirmation_name("Dry-Run") && is_confirmation_name("requiresConfirmation") && !is_confirmation_name("yes"));
     let gated = json!([{"name": "reset_baseline", "inputSchema": {"type": "object", "properties": {"confirm": {"type": "boolean"}}}}]);
     check_mcpcheck_error_rules(gated.as_array().expect("array"));
-    for bad in [
-        json!([{"name": "reset_baseline", "inputSchema": {"type": "object", "properties": {}}}]),
-        json!([{"name": "load"}, {"name": "load"}]),
+    for (bad, rule) in [
+        (json!([{"name": "reset_baseline", "inputSchema": {"type": "object", "properties": {}}}]), "destructive-tool-not-gated"),
+        (json!([{"name": "load"}, {"name": "load"}]), "tool-name-collision"),
     ] {
-        let tools = bad.as_array().expect("array").clone();
-        assert!(std::panic::catch_unwind(|| check_mcpcheck_error_rules(&tools)).is_err(), "{bad}");
+        let message = spectra_base::testpanic::caught(|| check_mcpcheck_error_rules(bad.as_array().expect("array")));
+        assert!(message.contains(rule), "{bad}: {message}");
     }
 }
 

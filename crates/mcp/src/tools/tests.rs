@@ -8,10 +8,11 @@ use std::time::Duration;
 use spectra_base::clock::{Clock, FakeClock, FakeSleeper, Sleeper};
 use spectra_base::hostos::Kind;
 use spectra_base::proc::{CancelToken, Cmd, FakeRunner, Output, RunError, Runner, match_prefix};
+use spectra_base::testpanic::raise;
 use spectra_cli::api::Ctx;
 
 use super::*;
-use crate::ctx::{CallCtx, Cancel, lock, with_deadline};
+use crate::ctx::{CallCtx, Cancel, PROGRESS_EVERY, PROGRESS_MIN_GAP, Progress, lock, with_deadline};
 use crate::result::ToolResult;
 
 /// Blocks every command until its cancel token fires (for at most ten seconds), then fails it as
@@ -114,6 +115,56 @@ fn a_heap_parse_has_no_deadline_but_other_heap_operations_do() {
 }
 
 #[test]
+fn a_calls_deadline_does_not_move_with_the_wall_clock() {
+    for hours in [-1, 1] {
+        let clock = fake_clock();
+        let dyn_clock: Arc<dyn Clock> = clock.clone();
+        let mut ended = Vec::new();
+        let out = with_deadline(&CallCtx::default(), &dyn_clock, Some(Duration::from_secs(60)), |child| {
+            clock.set(clock.now() + jiff::SignedDuration::from_hours(hours));
+            ended.push(child.cancel.wait_timeout(Duration::from_millis(100)));
+            clock.advance(Duration::from_secs(60));
+            ended.push(child.cancel.wait_timeout(Duration::from_secs(10)));
+        });
+        assert_eq!((out, ended), (None, vec![false, true]), "{hours} h: ended before its deadline, or not at it");
+    }
+}
+
+#[test]
+fn progress_goes_on_when_the_clock_is_set() {
+    let clock = fake_clock();
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&sent);
+    let p = Progress::new(Box::new(move |u| lock(&sink).push(u.progress)), clock.clone(), PROGRESS_EVERY);
+    let report = |n: f64| p.report(&Cancel::new(), n, 9.0, "");
+    report(1.0);
+    clock.set(clock.now() + jiff::SignedDuration::from_hours(1));
+    report(2.0); // too soon, whatever the clock says
+    clock.set(clock.now() - jiff::SignedDuration::from_hours(3));
+    clock.advance(PROGRESS_MIN_GAP);
+    report(3.0);
+    assert_eq!(*lock(&sent), [1.0, 3.0]);
+}
+
+#[test]
+fn elapsed_progress_does_not_move_with_the_wall_clock() {
+    for hours in [-1, 1] {
+        let clock = fake_clock();
+        let (tx, seen) = mpsc::channel();
+        let p = Progress::new(Box::new(move |u| _ = tx.send(u.progress)), clock.clone(), Duration::from_millis(1));
+        let running = Arc::new(p).elapsed(&Cancel::new(), Duration::from_secs(100), Box::new(|_, _| String::new()));
+        // Time that passed before the ticker read its start is not progress: go on until some is.
+        let first = (0..1000).find_map(|_| {
+            clock.set(clock.now() + jiff::SignedDuration::from_hours(hours));
+            clock.advance(Duration::from_secs(1));
+            seen.recv_timeout(Duration::from_millis(10)).ok()
+        });
+        assert!(first.is_some_and(|p| p < 100.0), "{hours} h: {first:?}");
+        drop(running);
+    }
+}
+
+#[test]
 fn explain_outlives_the_default_deadline_and_ends_at_its_own() {
     let (runner, started) = BlockingRunner::new();
     let clock = fake_clock();
@@ -155,7 +206,7 @@ fn a_panicking_handler_still_stops_and_joins_the_watcher() {
     let dyn_clock: Arc<dyn Clock> = clock.clone();
     let call = CallCtx::default();
     let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        with_deadline(&call, &dyn_clock, Some(Duration::from_secs(60)), |_| -> () { panic!("handler failed") })
+        with_deadline(&call, &dyn_clock, Some(Duration::from_secs(60)), |_| -> () { raise("handler failed") })
     }));
     assert!(out.is_err());
     drop(dyn_clock);

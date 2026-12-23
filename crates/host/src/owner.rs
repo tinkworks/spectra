@@ -183,18 +183,18 @@ pub fn abs_dirs(args: &[String], cwd: &str) -> Vec<String> {
 #[derive(Clone, Copy)]
 pub struct Deadline<'a> {
     pub clock: &'a dyn Clock,
-    pub end: jiff::Timestamp,
+    /// On [`Clock::steady`].
+    pub end: Duration,
 }
 
 impl Deadline<'_> {
     /// Go's `ctx.Err()` text once the deadline passed.
     pub fn err(&self) -> Option<&'static str> {
-        (self.clock.now() >= self.end).then_some("context deadline exceeded")
+        (self.clock.steady() >= self.end).then_some("context deadline exceeded")
     }
 
     fn remaining(&self) -> Duration {
-        let ns = self.end.as_nanosecond() - self.clock.now().as_nanosecond();
-        Duration::from_nanos(u64::try_from(ns.max(1)).unwrap_or(u64::MAX))
+        self.end.saturating_sub(self.clock.steady()).max(Duration::from_nanos(1))
     }
 }
 

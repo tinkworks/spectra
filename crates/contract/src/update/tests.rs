@@ -8,8 +8,8 @@ fn requested_reads_the_variable_and_refuses_ci() {
     assert!(!requested(&MapEnv::new([(VAR, "0")])));
     assert!(requested(&MapEnv::new([(VAR, "1")])));
     assert!(!requested(&MapEnv::new([("CI", "true")])));
-    let ci = std::panic::catch_unwind(|| requested(&MapEnv::new([(VAR, "1"), ("CI", "true")])));
-    assert!(ci.is_err(), "update mode must refuse CI");
+    let ci = spectra_base::testpanic::caught(|| requested(&MapEnv::new([(VAR, "1"), ("CI", "true")])));
+    assert!(ci.contains(VAR), "update mode must refuse CI: {ci}");
 }
 
 #[test]

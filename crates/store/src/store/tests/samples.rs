@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use jiff::SignedDuration;
 use spectra_base::gojson::GoTime;
+use spectra_base::testpanic::{caught, raise};
 use spectra_host::process::Info as ProcessInfo;
 use spectra_jvm::jvm::{GcStats, Info as JvmInfo};
 
@@ -551,10 +552,10 @@ fn load_nmt_only_samples_isolated_by_process_lifetime() {
 #[test]
 fn save_jvm_samples_panic_rolls_back_and_connection_stays_usable() {
     let db = open_test_db();
-    AFTER_BEGIN_HOOK.with(|h| *h.borrow_mut() = Some(Box::new(|| panic!("boom"))));
-    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| db.save_jvm_samples(&[jvm(1, t("1970-01-01T00:00:01Z"), 0.0)])));
+    AFTER_BEGIN_HOOK.with(|h| *h.borrow_mut() = Some(Box::new(|| raise("boom"))));
+    let message = caught(|| db.save_jvm_samples(&[jvm(1, t("1970-01-01T00:00:01Z"), 0.0)]));
     AFTER_BEGIN_HOOK.with(|h| *h.borrow_mut() = None);
-    assert!(caught.is_err());
+    assert_eq!(message, "boom");
     assert!(db.with_connection(|c| c.is_autocommit()), "connection left inside a transaction");
     db.save_jvm_samples(&[jvm(2, t("1970-01-01T00:00:02Z"), 1.0)]).expect("save after panic");
     // The one connection keeps its per-connection pragmas (Go re-checks them on a replacement).

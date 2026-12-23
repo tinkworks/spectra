@@ -200,14 +200,14 @@ pub(crate) fn ensure_running_with(
     }
     let wait = if wait.is_zero() { Duration::from_secs(5) } else { wait };
     spawn()?;
-    let deadline = clock.now() + jiff::SignedDuration::try_from(wait).unwrap_or(jiff::SignedDuration::MAX);
+    let deadline = clock.steady().saturating_add(wait);
     let mut slept = Duration::ZERO;
     loop {
         if let Some(c) = Client::discover(paths) {
             return Ok(c);
         }
-        // The sleeps bound the wait too, for a clock that is set back meanwhile.
-        if clock.now() >= deadline || slept >= wait {
+        // The sleeps bound the wait too, for a clock that does not move (a test's).
+        if clock.steady() >= deadline || slept >= wait {
             return Err(format!("daemon spawn: timed out waiting for {}", paths.socket));
         }
         sleeper.sleep(POLL);

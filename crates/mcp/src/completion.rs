@@ -13,6 +13,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::value::RawValue;
+use spectra_base::clock::elapsed;
 use spectra_base::fs::{FileType, Fs};
 use spectra_host::pressure::gopath;
 
@@ -89,12 +90,13 @@ impl<T: Send + Sync + 'static> Listing<T> {
         }
     }
 
-    /// Go's `get`: the cached listing, refreshed first when older than [`TTL`], waiting at most
+    /// Go's `get`: the cached listing, refreshed first when older than [`TTL`] or when the clock was
+    /// set back since it was taken (its age is then unknown), waiting at most
     /// `budget` (or until `cancel` fires) for the refresh.
     pub fn get(self: &Arc<Self>, now: Timestamp, budget: Duration, cancel: &Cancel, load: &Load<T>) -> Arc<Vec<T>> {
         let mut st = lock(&self.state);
         if let Some(at) = st.at
-            && now.duration_since(at) < jiff::SignedDuration::try_from(TTL).unwrap_or_default()
+            && elapsed(now, at).is_some_and(|age| age < TTL)
         {
             return Arc::clone(&st.entries);
         }

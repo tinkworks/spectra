@@ -206,6 +206,26 @@ fn watch_waits_out_the_rest_of_the_interval_between_ticks() {
     assert_eq!(sleeper.slept(), [Duration::from_secs(1)]);
 }
 
+#[test]
+fn setting_the_clock_does_not_change_the_ticks() {
+    /// Moves the clock by each sleep.
+    struct Advance(Arc<FakeClock>, FakeSleeper);
+    impl spectra_base::clock::Sleeper for Advance {
+        fn sleep(&self, d: Duration) {
+            self.1.sleep(d);
+            self.0.advance(d);
+        }
+    }
+    for hours in [-1, 1] {
+        let clock = Arc::new(FakeClock::new(Timestamp::new(1_700_000_000, 0).expect("ts")));
+        clock.step_in_next_advance(jiff::SignedDuration::from_hours(hours));
+        let sleeper = Arc::new(Advance(clock.clone(), FakeSleeper::new()));
+        let ctx = Ctx { clock, sleeper: sleeper.clone(), ..interrupted_after(7) };
+        assert_eq!(run_power(&ctx, &["--watch", "--json", "--interval", "1s"]).0, 0);
+        assert_eq!(sleeper.1.slept(), [Duration::from_secs(1); 3], "{hours} h");
+    }
+}
+
 // Go: TestPrintPowerStateNoBattery.
 #[test]
 fn no_battery_prints_ac_power_without_a_percentage() {

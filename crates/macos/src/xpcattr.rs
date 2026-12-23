@@ -300,7 +300,7 @@ pub fn capture_with_clock(
     procs: &dyn Fn() -> Vec<Info>,
     clock: &dyn Clock,
 ) -> Result<Attribution, String> {
-    let budget = Budget { total: o.timeout, start: clock.now(), clock };
+    let budget = Budget { total: o.timeout, start: clock.steady(), clock };
     let os = o.os.resolve();
     if os != Kind::Darwin {
         return Err(Unsupported::new("XPC client attribution (sample/lsmp)", os).to_string());
@@ -368,7 +368,7 @@ fn run_tool(o: &Options, runner: &dyn Runner, budget: &Budget<'_>, tool: &str, p
 /// The time a capture has left: Go's one context deadline, started when `capture` began.
 struct Budget<'a> {
     total: Option<Duration>,
-    start: jiff::Timestamp,
+    start: Duration,
     clock: &'a dyn Clock,
 }
 
@@ -376,9 +376,7 @@ impl Budget<'_> {
     /// `None` without a limit; else the rest of the budget (zero once spent).
     fn remaining(&self) -> Option<Duration> {
         let total = self.total?;
-        let spent = self.clock.now().duration_since(self.start);
-        let spent = Duration::try_from(spent).unwrap_or(Duration::ZERO);
-        Some(total.saturating_sub(spent))
+        Some(total.saturating_sub(self.clock.steady().saturating_sub(self.start)))
     }
 }
 

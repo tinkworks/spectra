@@ -189,13 +189,11 @@ fn dial_text(addr: &SocketAddr, e: &std::io::Error) -> String {
 
 /// Remaining time until `timeout` after `start` on `clock`, at least a millisecond so a socket
 /// timeout is never zero (which std rejects).
-fn remaining(clock: &dyn Clock, start: jiff::Timestamp, timeout: Duration) -> Option<Duration> {
-    let spent = clock.now().duration_since(start);
-    let spent = Duration::from_nanos(u64::try_from(spent.as_nanos()).unwrap_or(0));
-    timeout.checked_sub(spent).filter(|d| !d.is_zero())
+fn remaining(clock: &dyn Clock, start: Duration, timeout: Duration) -> Option<Duration> {
+    timeout.checked_sub(clock.steady().saturating_sub(start)).filter(|d| !d.is_zero())
 }
 
-fn connect(server: &Url, clock: &dyn Clock, start: jiff::Timestamp, timeout: Duration) -> Result<TcpStream, String> {
+fn connect(server: &Url, clock: &dyn Clock, start: Duration, timeout: Duration) -> Result<TcpStream, String> {
     let addrs: Vec<SocketAddr> = (server.host.as_str(), server.port)
         .to_socket_addrs()
         .map_err(|_| format!("dial tcp: lookup {}: no such host", server.host))?
@@ -302,7 +300,7 @@ impl Fetcher for HttpFetcher {
     fn fetch(&self, url: &str, timeout: Duration, clock: &dyn Clock) -> Result<Response, String> {
         let get = |e: String| format!("Get {}: {e}", crate::goerr::quote(url));
         let target = parse_url(url).map_err(get)?;
-        let start = clock.now();
+        let start = clock.steady();
         let proxy = self.proxy_for(&target).map_err(get)?;
         let server = proxy.as_ref().unwrap_or(&target);
         let mut stream = connect(server, clock, start, timeout).map_err(get)?;
@@ -313,7 +311,7 @@ impl Fetcher for HttpFetcher {
         let mut reader = BufReader::new(stream);
         let head = read_head(&mut reader).map_err(get)?;
         let body = read_body(&mut reader, &head)?;
-        let elapsed = clock.now().duration_since(start);
+        let elapsed = clock.steady().saturating_sub(start);
         Ok(Response {
             status_code: head.status,
             location: head.get("Location"),
@@ -335,6 +333,19 @@ mod tests {
 
     fn fetcher(env: &[(&str, &str)]) -> HttpFetcher {
         HttpFetcher { env: Arc::new(MapEnv::new(env.iter().copied())) }
+    }
+
+    #[test]
+    fn the_time_left_does_not_move_with_the_wall_clock() {
+        let clock = spectra_base::clock::FakeClock::new(jiff::Timestamp::UNIX_EPOCH);
+        let (start, timeout) = (clock.steady(), Duration::from_secs(5));
+        clock.advance(Duration::from_secs(2));
+        for hours in [-1, 1] {
+            clock.set(jiff::Timestamp::UNIX_EPOCH + jiff::SignedDuration::from_hours(hours));
+            assert_eq!(remaining(&clock, start, timeout), Some(Duration::from_secs(3)), "{hours} h");
+        }
+        clock.advance(Duration::from_secs(3));
+        assert_eq!(remaining(&clock, start, timeout), None);
     }
 
     #[test]

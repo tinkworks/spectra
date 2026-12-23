@@ -351,10 +351,11 @@ struct Runner<'a, 'b> {
     cfg: &'b mut Config<'a>,
     tracker: Tracker,
     sum: Summary,
-    first: Option<GoTime>,
-    last: GoTime,
+    /// When the first and the latest poll began, and the trace: on [`Clock::steady`].
+    first: Option<Duration>,
+    last: Duration,
     root_checked: bool,
-    began: GoTime,
+    began: Duration,
 }
 
 fn ns(d: Duration) -> i64 {
@@ -374,21 +375,19 @@ pub fn run(cfg: &mut Config<'_>) -> Summary {
     sum.duration = ns(cfg.duration);
     sum.interval = ns(cfg.interval);
     sum.note = POLLING_NOTE.to_string();
-    let began = in_zone(cfg.tz, cfg.clock.now());
-    let end = began.instant.as_nanosecond() + i128::from(ns(cfg.duration));
+    let began = cfg.clock.steady();
+    let end = began.saturating_add(cfg.duration);
     let mut r = Runner { cfg, tracker, sum, first: None, last: began, root_checked: false, began };
-    let interval = i128::from(ns(r.cfg.interval).max(1));
+    let interval = r.cfg.interval.as_nanos().max(1);
     let mut now_after = r.poll();
-    while !r.sum.root_not_found && in_zone(r.cfg.tz, r.cfg.clock.now()).instant.as_nanosecond() < end {
+    while !r.sum.root_not_found && r.cfg.clock.steady() < end {
         if (r.cfg.interrupted)() {
             return r.finish();
         }
         // The next tick boundary after the last poll, or the end of the trace.
-        let origin = began.instant.as_nanosecond();
-        let k = (now_after.instant.as_nanosecond() - origin).div_euclid(interval) + 1;
-        let wake = (origin + k * interval).min(end);
-        let wait = (wake - now_after.instant.as_nanosecond()).max(0);
-        r.cfg.sleeper.sleep(Duration::from_nanos(u64::try_from(wait).unwrap_or(0)));
+        let to_tick = interval - now_after.saturating_sub(began).as_nanos() % interval;
+        let to_tick = Duration::from_nanos(u64::try_from(to_tick).unwrap_or(u64::MAX));
+        r.cfg.sleeper.sleep(to_tick.min(end.saturating_sub(now_after)));
         if (r.cfg.interrupted)() {
             return r.finish();
         }
@@ -398,29 +397,29 @@ pub fn run(cfg: &mut Config<'_>) -> Summary {
 }
 
 impl Runner<'_, '_> {
-    /// One collection; returns the time it finished.
-    fn poll(&mut self) -> GoTime {
-        let began = in_zone(self.cfg.tz, self.cfg.clock.now());
+    /// One collection; returns the time it finished on [`Clock::steady`].
+    fn poll(&mut self) -> Duration {
+        let began = self.cfg.clock.steady();
         if self.first.is_none() {
             self.first = Some(began);
         }
         self.last = began;
         self.sum.polls += 1;
         let procs = (self.cfg.collect)();
-        let now = in_zone(self.cfg.tz, self.cfg.clock.now());
-        for ev in self.tracker.observe(&procs, now) {
+        let now = self.cfg.clock.steady();
+        for ev in self.tracker.observe(&procs, in_zone(self.cfg.tz, self.cfg.clock.now())) {
             self.sum.add(&ev);
             (self.cfg.emit)(ev.clone());
             self.note_root_exit(&ev);
         }
         if let Some(p) = self.cfg.progress.as_mut() {
-            p(Duration::from_nanos(u64::try_from(sub(&now, &self.began)).unwrap_or(0)), self.sum.starts + self.sum.exits);
+            p(now.saturating_sub(self.began), self.sum.starts + self.sum.exits);
         }
         if !self.root_checked && self.tracker.has_baseline() {
             self.root_checked = true;
             self.sum.root_not_found = self.cfg.root > 0 && !self.tracker.tracking(self.cfg.root);
         }
-        self.drop_overrun_ticks(sub(&now, &began));
+        self.drop_overrun_ticks(ns(now.saturating_sub(began)));
         now
     }
 
@@ -447,14 +446,13 @@ impl Runner<'_, '_> {
 
     fn finish(self) -> Summary {
         let Runner { cfg, mut sum, first, last, began, .. } = self;
-        let now = in_zone(cfg.tz, cfg.clock.now());
-        sum.duration = summary::round_ms(sub(&now, &began));
+        sum.duration = summary::round_ms(ns(cfg.clock.steady().saturating_sub(began)));
         let interval = ns(cfg.interval);
         sum.effective_interval = interval;
         if sum.polls > 1
             && let Some(first) = first
         {
-            sum.effective_interval = sub(&last, &first) / (sum.polls - 1);
+            sum.effective_interval = ns(last.saturating_sub(first)) / (sum.polls - 1);
         }
         if sum.effective_interval > interval + interval / 10 {
             sum.note = format!(

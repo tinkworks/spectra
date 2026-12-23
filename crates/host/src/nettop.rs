@@ -184,7 +184,7 @@ pub struct Trace {
 
 struct Run<'a, 'c> {
     cfg: &'c mut Config<'a>,
-    began: jiff::Timestamp,
+    began: std::time::Duration,
     tr: Trace,
     last: BTreeMap<SockKey, Counter>,
     ok: i64,
@@ -199,7 +199,7 @@ pub fn run(mut cfg: Config<'_>) -> Result<Trace, Error> {
     if cfg.interval <= 0 || cfg.duration <= 0 {
         return Err(Error::BadConfig);
     }
-    let began = cfg.clock.now();
+    let began = cfg.clock.steady();
     let interval = cfg.interval;
     let mut r = Run {
         cfg: &mut cfg,
@@ -250,8 +250,7 @@ impl Run<'_, '_> {
     }
 
     fn elapsed(&self) -> i64 {
-        let d = self.cfg.clock.now().as_nanosecond() - self.began.as_nanosecond();
-        i64::try_from(d).unwrap_or(if d < 0 { i64::MIN } else { i64::MAX })
+        i64::try_from(self.cfg.clock.steady().saturating_sub(self.began).as_nanos()).unwrap_or(i64::MAX)
     }
 
     /// Sleeps `d` and reports whether the window goes on.

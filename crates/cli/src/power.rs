@@ -437,7 +437,8 @@ fn run_watch(cli: &mut Cli<'_>, opts: &Options, as_json: bool) -> i32 {
     let (clock, sleeper, interrupt) = (cli.ctx.clock.clone(), cli.ctx.sleeper.clone(), cli.ctx.interrupt.clone());
     interrupt.catch();
     let period = i128::from(opts.interval.0);
-    let mut next = clock.now().as_nanosecond() + period;
+    let steady = || i128::try_from(clock.steady().as_nanos()).unwrap_or(i128::MAX);
+    let mut next = steady() + period;
     loop {
         let rc = emit(cli, opts, as_json);
         if rc != 0 {
@@ -446,7 +447,7 @@ fn run_watch(cli: &mut Cli<'_>, opts: &Options, as_json: bool) -> i32 {
         if interrupt.raised() {
             break;
         }
-        let now = clock.now().as_nanosecond();
+        let now = steady();
         if now < next {
             sleeper.sleep(Duration::from_nanos(u64::try_from(next - now).unwrap_or(u64::MAX)));
             next += period;

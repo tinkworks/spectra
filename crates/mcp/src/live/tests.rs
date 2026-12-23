@@ -218,6 +218,45 @@ fn health_level_thresholds() {
 }
 
 #[test]
+fn health_updates_go_on_when_the_clock_is_set() {
+    let clock = clock();
+    let (h, sent) = bare(clock.clone());
+    lock(&h.state).counts.insert(HOST_HEALTH_URI.into(), 1);
+    let (admit, hold) = (sample(2.0), sample(7.0));
+    let set = |hours| clock.set(clock.now() + jiff::SignedDuration::from_hours(hours));
+    h.observe(1, &admit, true); // baseline
+    h.observe(1, &hold, true);
+    assert_eq!(count(&sent), 1);
+    set(-1);
+    h.observe(1, &admit, true);
+    assert_eq!(count(&sent), 2, "held back until the clock had caught up");
+    clock.advance(Duration::from_secs(9));
+    h.observe(1, &hold, true);
+    assert_eq!(count(&sent), 2, "the interval counts from the new time");
+    clock.advance(Duration::from_secs(1));
+    h.observe(1, &hold, true);
+    assert_eq!(count(&sent), 3);
+    set(1);
+    h.observe(1, &admit, true);
+    assert_eq!(count(&sent), 4, "an hour forward is past the interval");
+}
+
+#[test]
+fn a_local_sample_is_not_reused_when_the_clock_is_set() {
+    let clock = clock();
+    let (h, _) = bare(clock.clone());
+    lock(&h.state).counts.insert(HOST_HEALTH_URI.into(), 1);
+    let kept = || h.cached_local_sample().is_some();
+    for hours in [-1, 1] {
+        h.observe(1, &sample(2.0), false);
+        clock.advance(Duration::from_secs(1));
+        assert!(kept(), "younger than the poll interval");
+        clock.set(clock.now() + jiff::SignedDuration::from_hours(hours));
+        assert!(!kept(), "{hours} h");
+    }
+}
+
+#[test]
 fn hysteresis_advances_while_a_notification_is_held_back() {
     let clock = clock();
     let (h, sent) = bare(clock.clone());

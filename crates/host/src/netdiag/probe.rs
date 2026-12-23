@@ -81,9 +81,9 @@ impl Probes for HostProbes {
     }
 
     fn handshake(&self, host: &str, port: i64, timeout: Duration, clock: &dyn Clock) -> Handshake {
-        let start = clock.now();
+        let start = clock.steady();
         let conn = connect(host, port, timeout, clock);
-        let duration_ms = clock.now().duration_since(start).as_millis() as i64;
+        let duration_ms = clock.steady().saturating_sub(start).as_millis() as i64;
         match conn {
             Ok(sock) => Handshake { duration_ms, ..tls_handshake(sock, host, timeout) },
             Err(error) => Handshake { duration_ms, error, ..Handshake::default() },
@@ -140,8 +140,8 @@ fn connect(host: &str, port: i64, timeout: Duration, clock: &dyn Clock) -> Resul
     let Ok(port16) = u16::try_from(port) else {
         return Err(format!("dial tcp: address {port}: invalid port"));
     };
-    let deadline = clock.now() + timeout;
-    let remaining = || deadline.duration_since(clock.now()).try_into().unwrap_or(Duration::ZERO);
+    let deadline = clock.steady().saturating_add(timeout);
+    let remaining = || deadline.saturating_sub(clock.steady());
     let addrs = resolve(host, port16, timeout)?;
     let mut last = format!("dial tcp: lookup {host}: no such host");
     for (i, addr) in addrs.iter().enumerate() {

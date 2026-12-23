@@ -465,7 +465,7 @@ fn terminate(o: &Resolved<'_>, bundle: &str, p: &Process) -> std::result::Result
 }
 
 fn wait_gone(o: &Resolved<'_>, procs: &[Process]) -> std::result::Result<(), Error> {
-    let deadline = o.clock.now() + QUIT_WAIT;
+    let deadline = o.clock.steady().saturating_add(QUIT_WAIT);
     loop {
         let left = (o.procs)()
             .iter()
@@ -475,7 +475,7 @@ fn wait_gone(o: &Resolved<'_>, procs: &[Process]) -> std::result::Result<(), Err
         if left == 0 {
             return Ok(());
         }
-        if o.clock.now() >= deadline {
+        if o.clock.steady() >= deadline {
             return Err(Error::new(
                 ErrorKind::QuitTimeout,
                 format!("{ERR_QUIT_TIMEOUT}: {left} left after 10s; no launch agent was booted out and nothing was moved"),

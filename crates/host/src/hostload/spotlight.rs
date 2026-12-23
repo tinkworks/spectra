@@ -127,8 +127,8 @@ impl<'a> SpotlightProbe<'a> {
 
     /// [`SpotlightProbe::inspect`] where an unknown `os` falls back to `host_os`.
     pub fn inspect_for(&self, roots: &[Root], host_os: Kind) -> Vec<RootSpotlight> {
-        let deadline = self.clock.now().as_nanosecond() + i128::from(self.timeout.unwrap_or(DEFAULT_SPOTLIGHT_TIMEOUT).as_nanos() as u64);
-        let expired = || self.clock.now().as_nanosecond() >= deadline;
+        let deadline = self.clock.steady().saturating_add(self.timeout.unwrap_or(DEFAULT_SPOTLIGHT_TIMEOUT));
+        let expired = || self.clock.steady() >= deadline;
         let mut cache: HashMap<String, Result<SpotlightVolume, String>> = HashMap::new();
         let os = if self.os == Kind::Unknown { host_os } else { self.os }.resolve();
         roots

@@ -79,7 +79,13 @@ impl Sleeper for Advancing {
 }
 
 fn watch(args: &[&str], fail_after: u64) -> (i32, String, String, Vec<Duration>) {
+    watch_with_clock_set(args, fail_after, 0)
+}
+
+/// [`watch`] with the wall clock set by `hours` during the first wait.
+fn watch_with_clock_set(args: &[&str], fail_after: u64, hours: i64) -> (i32, String, String, Vec<Duration>) {
     let clock = Arc::new(FakeClock::new("2026-11-23T10:00:00Z".parse().expect("time")));
+    clock.step_in_next_advance(jiff::SignedDuration::from_hours(hours));
     let sleeper = Arc::new(Advancing { clock: Arc::clone(&clock), slept: Mutex::new(Vec::new()) });
     let ctx = Ctx {
         os: Kind::Darwin,
@@ -105,6 +111,14 @@ fn watch_text_prints_rates_after_the_first_sample() {
     assert!(lines[0].ends_with("free=50%  pages_free=0%"), "the first line has no rates: {}", lines[0]);
     assert!(lines[1].ends_with("free=50%  pages_free=0%  compressions/s=50  swapouts/s=5"), "{}", lines[1]);
     assert_eq!(slept, vec![Duration::from_secs(2); 3], "one tick per interval");
+}
+
+#[test]
+fn setting_the_clock_does_not_change_the_ticks() {
+    for hours in [-1, 1] {
+        let (_, _, _, slept) = watch_with_clock_set(&["memory", "--watch", "2"], 3, hours);
+        assert_eq!(slept, vec![Duration::from_secs(2); 3], "{hours} h");
+    }
 }
 
 #[test]

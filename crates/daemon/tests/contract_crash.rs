@@ -14,6 +14,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use spectra_base::proc::CancelToken;
+use spectra_base::testpanic::raise;
 use spectra_contract::Case;
 use spectra_daemon::Paths;
 use spectra_daemon::daemoncrash::{Collectors, Options, Service};
@@ -48,7 +49,7 @@ fn work(mode: &str, token: &CancelToken) -> Result<(), String> {
             }
             Err("context canceled".into())
         }
-        "panic" => panic!("boom"),
+        "panic" => raise("boom"),
         "error" => Err("scripted failure".into()),
         _ => Ok(()),
     }

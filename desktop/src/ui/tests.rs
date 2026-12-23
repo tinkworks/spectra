@@ -1397,7 +1397,7 @@ struct Panics;
 
 impl crate::signal::Signals for Panics {
     fn identify(&self, _: u32) -> Result<Option<crate::signal::Identity>, String> {
-        panic!("a bug in the check");
+        spectra_base::testpanic::raise("a bug in the check");
     }
 
     fn send(&self, _: u32, _: Signal) -> Result<(), SendError> {

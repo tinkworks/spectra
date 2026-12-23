@@ -299,6 +299,11 @@ holds come in the order they were taken, the latest first; when it reads the
 database instead, samples dated after now come last. A smaller step, as a time
 server makes, starts nothing over.
 
+`alerts.list` orders alerts by the time they fired, latest first, as the clock
+read then. After the clock was set back, alerts that fired before that stay above
+newer ones until the clock has caught up, and a `limit` can leave the newer ones
+out: ask for `state` `firing`, or for more rows.
+
 The watch stores JSON samples for seven days and resolved alerts for 30 days
 in the Spectra SQLite database; a marked alert (useful or noise, below) is pruned like any
 other. `SPECTRA_WATCH_DB` overrides the database path

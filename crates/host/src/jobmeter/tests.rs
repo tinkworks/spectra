@@ -27,6 +27,10 @@ impl Clock for Sim {
     fn now(&self) -> Timestamp {
         self.0.now()
     }
+
+    fn steady(&self) -> Duration {
+        self.0.steady()
+    }
 }
 
 impl Sleeper for Sim {
@@ -1103,4 +1107,23 @@ fn a_fork_inside_the_job_and_a_followed_fork_count_with_the_memory_they_hold() {
     let src = super::LinuxSource { fs: &fs, page_size: 4096 };
     let rec = run_pid(10, Some(Duration::from_millis(10)), &params(&src, &sim, &never)).expect("record");
     assert_eq!(peaks(&rec), (Some(5100), Some(5100)), "{rec:?}");
+}
+
+#[test]
+fn setting_the_clock_changes_neither_the_samples_nor_the_time() {
+    let table = || Frames::new(vec![vec![row(10, 1, 100, 10, (0, 0, 0, 0))]]);
+    let measure = |hours: i64| {
+        let sims = [Sim::new(), Sim::new()];
+        for sim in &sims {
+            sim.0.step_in_next_advance(jiff::SignedDuration::from_hours(hours));
+        }
+        let (a, b) = (table(), table());
+        let followed = run_pid(10, Some(Duration::from_millis(50)), &params(&a, &sims[0], &never)).expect("record");
+        let run = run_command(&job(10, 12, None), &cmd(), mark(), &params(&b, &sims[1], &never)).expect("record");
+        [&followed, &run].map(|r| (r.end.clone(), r.samples, r.wall_ms))
+    };
+    let undisturbed = measure(0);
+    assert!(undisturbed.iter().all(|(_, samples, _)| *samples > 3), "{undisturbed:?}");
+    assert_eq!(measure(-1), undisturbed);
+    assert_eq!(measure(1), undisturbed);
 }

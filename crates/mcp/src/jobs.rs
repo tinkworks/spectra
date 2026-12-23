@@ -11,7 +11,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::value::RawValue;
-use spectra_base::clock::{Clock, SystemClock};
+use spectra_base::clock::{Clock, SystemClock, elapsed};
 use spectra_base::gojson::{self, GoTime};
 use spectra_base::idgen::{IdGen, OsRandom, UuidGen};
 
@@ -161,8 +161,10 @@ struct Job {
     progress: Option<JobProgress>,
     result: Option<ToolResult>,
     size: usize,
-    /// Start order, which breaks ties between equal timestamps.
+    /// Start order; a clock that is set back does not change it.
     seq: u64,
+    /// The order in which jobs ended, for the same reason.
+    ended: u64,
 }
 
 #[derive(Default)]
@@ -252,6 +254,7 @@ impl JobStore {
             result: None,
             size: 0,
             seq: st.seq,
+            ended: 0,
         };
         st.jobs.insert(id.clone(), job);
         if st.running < self.cfg.max_concurrent {
@@ -339,8 +342,8 @@ impl JobStore {
         if j.status != JobStatus::Working {
             return;
         }
-        j.updated = now;
-        j.finished = now;
+        st.seq += 1;
+        (j.updated, j.finished, j.ended) = (now, now, st.seq);
         let size = res.text_len();
         if cancel.is_cancelled() {
             (j.status, j.msg) = (JobStatus::Cancelled, "cancelled: the server shut down".to_string());
@@ -358,16 +361,22 @@ impl JobStore {
     }
 
     /// Drops finished jobs past their ttl, then the oldest finished jobs while too many are kept
-    /// or their results hold too many bytes.
+    /// or their results hold too many bytes. The ttl of a job that finished before the clock was
+    /// set back starts again, or it would last until the clock had caught up.
     fn sweep(&self, st: &mut State, now: Timestamp) {
         let ttl = self.cfg.ttl;
+        for j in st.jobs.values_mut().filter(|j| j.status != JobStatus::Working) {
+            if elapsed(now, j.finished).is_none() {
+                j.finished = now;
+            }
+        }
         st.jobs.retain(|_, j| j.status == JobStatus::Working || add(j.finished, ttl) > now);
-        let mut finished: Vec<(Timestamp, u64, String, usize)> =
-            st.jobs.values().filter(|j| j.status != JobStatus::Working).map(|j| (j.finished, j.seq, j.id.clone(), j.size)).collect();
+        let mut finished: Vec<(u64, String, usize)> =
+            st.jobs.values().filter(|j| j.status != JobStatus::Working).map(|j| (j.ended, j.id.clone(), j.size)).collect();
         finished.sort();
-        let mut bytes: usize = finished.iter().map(|f| f.3).sum();
+        let mut bytes: usize = finished.iter().map(|f| f.2).sum();
         let mut count = finished.len();
-        for (_, _, id, size) in finished {
+        for (_, id, size) in finished {
             if count <= self.cfg.max_finished && bytes <= self.cfg.max_retained_bytes {
                 break;
             }
@@ -433,11 +442,14 @@ impl JobStore {
     pub fn cancel(&self, owner: Owner, id: &str) -> Result<JobRecord, String> {
         let now = self.now();
         let mut st = lock(&self.state);
+        st.seq += 1;
+        let ended = st.seq;
         let j = self.lookup(&mut st, owner, id)?;
         if j.status != JobStatus::Working {
             return Err(format!("job {id} is already {}", j.status.as_str()));
         }
         (j.status, j.msg, j.updated, j.finished) = (JobStatus::Cancelled, "cancelled by the client".to_string(), now, now);
+        j.ended = ended;
         j.cancel.cancel();
         j.args = None;
         j.run = None;
@@ -451,7 +463,7 @@ impl JobStore {
         let mut st = lock(&self.state);
         self.sweep(&mut st, self.now());
         let mut jobs: Vec<(&Job, JobRecord)> = st.jobs.values().filter(|j| j.owner == owner).map(|j| (j, self.record(j))).collect();
-        jobs.sort_by(|a, b| a.0.created.cmp(&b.0.created).then_with(|| a.0.id.cmp(&b.0.id)));
+        jobs.sort_by_key(|(j, _)| j.seq);
         JobList { jobs: jobs.into_iter().map(|(_, r)| r).collect() }
     }
 
@@ -462,9 +474,12 @@ impl JobStore {
         st.closed = true;
         let queued: Vec<String> = st.queue.drain(..).collect();
         for id in queued {
+            st.seq += 1;
+            let ended = st.seq;
             if let Some(j) = st.jobs.get_mut(&id)
                 && j.status == JobStatus::Working
             {
+                j.ended = ended;
                 (j.status, j.msg, j.updated, j.finished) = (JobStatus::Cancelled, "cancelled: the server shut down".to_string(), now, now);
                 j.args = None;
                 j.run = None;
