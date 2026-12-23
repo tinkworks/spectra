@@ -85,8 +85,10 @@ fn show_command_lines(groups: &mut [Group], procs: &[Info], opts: &ReportOptions
     for row in groups.iter_mut().flat_map(|g| &mut g.processes) {
         // A line read as empty keeps the name `find` gave it.
         if let Some(p) = procs.iter().find(|p| p.pid == row.pid && !p.full_command_line.is_empty()) {
-            (row.command, row.command_line) =
-                if opts.full_command_lines { (p.command.clone(), p.full_command_line.clone()) } else { (deps.shown)(p) };
+            (row.command, row.command_line) = (deps.shown)(p);
+            if opts.full_command_lines {
+                row.command_line.clone_from(&p.full_command_line);
+            }
         }
         if opts.full_command_lines {
             continue;

@@ -35,6 +35,16 @@
       "thread_count": 21,
       "bsd_name": "WindowServer",
       "executable_path": "/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/Resources/WindowServer"
+    },
+    "20": {
+      "thread_count": 0,
+      "bsd_name": "slot",
+      "executable_path": "/usr/local/bin/slot"
+    },
+    "21": {
+      "thread_count": 0,
+      "bsd_name": "slot",
+      "executable_path": "/usr/local/bin/slot"
     }
   },
   "euid": 501,

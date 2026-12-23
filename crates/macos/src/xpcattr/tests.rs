@@ -21,14 +21,19 @@ fn info(pid: i64, ppid: i64, command: &str, exe: &str, cmdline: &str) -> Info {
     Info { pid, ppid, command: command.into(), executable_path: exe.into(), full_command_line: cmdline.into(), ..Info::default() }
 }
 
+/// One that the kernel named, but gave no path for.
+fn named(pid: i64, ppid: i64, name: &str) -> Info {
+    Info { bsd_name: name.into(), ..info(pid, ppid, name, "", name) }
+}
+
 /// Go's `testProcs`.
 fn test_procs() -> Vec<Info> {
     vec![
-        info(1, 0, "launchd", "", ""),
+        named(1, 0, "launchd"),
         info(17491, 1, "xcodebuil", "/usr/bin/xcodebuild", "xcodebuild test"),
-        info(17500, 17491, "xctest-helper", "", ""),
+        named(17500, 17491, "xctest-helper"),
         info(93404, 17500, "CtrlProxyUITests-Ru", "/x/CtrlProxyUITests-Runner", "/x/CtrlProxyUITests-Runner"),
-        info(93403, 1, "Terminal", "", ""),
+        named(93403, 1, "Terminal"),
     ]
 }
 
@@ -87,6 +92,23 @@ fn resolve_chain_and_launcher() {
     assert_eq!((cs[1].pid, cs[1].launcher.as_ref()), (93403, None));
     let cs = resolve(&BTreeMap::from([(999, 1)]), &[]);
     assert_eq!((cs[0].pid, cs[0].name.as_str()), (999, ""));
+}
+
+#[test]
+fn a_client_or_parent_without_a_kernel_name_shows_no_argument() {
+    let procs = [
+        info(10, 11, "FAKESECRET", "", "FAKESECRET"),
+        info(11, 12, "FAKESECRET", "", "FAKESECRET --x"),
+        info(12, 13, "make", "", "make"),
+        info(13, 14, "<defunct>", "", "<defunct>"),
+        Info { bsd_name: "sh".into(), ..info(14, 1, "FAKESECRET", "", "FAKESECRET") },
+    ];
+    let c = resolve(&BTreeMap::from([(10, 1)]), &procs).remove(0);
+    let chain: Vec<&str> = c.chain.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!((c.name.as_str(), c.command_line.as_str()), ("unknown", "unknown"));
+    assert_eq!(chain, ["unknown", "unknown", "<defunct>", "sh"]);
+    // A process that only calls itself `make` isn't the launcher.
+    assert_eq!(c.launcher, None);
 }
 
 // Go: TestResolveCycle.
@@ -160,7 +182,7 @@ fn parse_lsmp_holders_row_shapes() {
 #[test]
 fn from_sample_lsmp_fallback() {
     let procs = [
-        info(1, 0, "launchd", "", ""),
+        named(1, 0, "launchd"),
         info(4694, 1, "xpcattr-test-cli", "/x/xpcattr-test-client-with-a-long-name", ""),
         info(4695, 1, "client-b", "", ""),
     ];
@@ -215,10 +237,25 @@ fn capture_unsupported_off_darwin() {
 #[test]
 fn capture_darwin_falls_back_to_lsmp() {
     let r = runner(|c| if c.name == "/usr/bin/sample" { out(SAMPLE_NO_PID) } else { out(LSMP.as_bytes()) });
-    let a = capture(&darwin(17874), &r, &test_procs).expect("capture");
+    let procs = || [test_procs(), vec![named(17874, 1, "cfprefsd")]].concat();
+    let a = capture(&darwin(17874), &r, &procs).expect("capture");
     assert_eq!((a.source.as_str(), a.name.as_str()), (SOURCE_LSMP, "cfprefsd"));
     let names: Vec<String> = r.1.lock().expect("lock").iter().map(|c| c.name.clone()).collect();
     assert_eq!(names, ["/usr/bin/sample", "/usr/bin/lsmp"]);
+}
+
+#[test]
+fn the_service_has_the_kernels_name_not_the_one_in_the_sample() {
+    let r = runner(|_| {
+        out(b"Process:         FAKESECRET [7]\n    9 Thread_1   DispatchQueue_3: com.apple.NSXPCConnection.user.anonymous.42\n")
+    });
+    let service = Info { bsd_name: "srv".into(), ..info(7, 1, "FAKESECRET", "", "FAKESECRET") };
+    // Without a row in the table nothing backs the sample's name.
+    for (procs, want) in [(vec![service], "srv"), (vec![], "unknown")] {
+        let a = capture(&darwin(7), &r, &|| procs.clone()).expect("capture");
+        assert_eq!(a.name, want);
+        assert!(a.summary().starts_with(&format!("{want} (7) busy")), "{}", a.summary());
+    }
 }
 
 // Go: TestCaptureToolOverrides. Sudo never takes the overrides, so the environment cannot choose

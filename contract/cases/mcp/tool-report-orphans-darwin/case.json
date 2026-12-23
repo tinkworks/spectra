@@ -171,6 +171,53 @@
         ]
       },
       "unavailable": ""
+    },
+    "details": {
+      "100": {
+        "thread_count": 0,
+        "bsd_name": "claude",
+        "executable_path": ""
+      },
+      "810": {
+        "thread_count": 0,
+        "bsd_name": "node",
+        "executable_path": "/opt/homebrew/bin/node"
+      },
+      "820": {
+        "thread_count": 0,
+        "bsd_name": "go",
+        "executable_path": "/usr/local/go/bin/go"
+      },
+      "830": {
+        "thread_count": 0,
+        "bsd_name": "tmux",
+        "executable_path": "/opt/homebrew/bin/tmux"
+      },
+      "831": {
+        "thread_count": 0,
+        "bsd_name": "java",
+        "executable_path": "/usr/bin/java"
+      },
+      "840": {
+        "thread_count": 0,
+        "bsd_name": "sleep",
+        "executable_path": "/usr/bin/sleep"
+      },
+      "860": {
+        "thread_count": 0,
+        "bsd_name": "sleep",
+        "executable_path": "/bin/sleep"
+      },
+      "870": {
+        "thread_count": 0,
+        "bsd_name": "ruby",
+        "executable_path": "/usr/bin/ruby"
+      },
+      "890": {
+        "thread_count": 0,
+        "bsd_name": "long-running",
+        "executable_path": "/usr/local/bin/long-running"
+      }
     }
   }
 }

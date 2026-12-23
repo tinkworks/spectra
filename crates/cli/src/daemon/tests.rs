@@ -512,7 +512,7 @@ fn the_daemon_marks_its_idle_answer() {
     let opts = crate::idle::Options { pids: vec![1], window: Duration::from_millis(100), ..crate::idle::Options::default() };
     let mut err = Vec::new();
     let report = crate::reports::idle_via_daemon(&live.ctx("dev"), &opts, &mut err);
-    assert!(report.is_some_and(|r| r.arguments_left_out), "{}", String::from_utf8_lossy(&err));
+    assert!(report.is_some_and(|r| r.names_from_kernel), "{}", String::from_utf8_lossy(&err));
 }
 
 /// Counts the `ps` and `lsof` runs made outside the daemon's background threads, that is by a call.

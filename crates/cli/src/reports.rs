@@ -238,10 +238,10 @@ pub fn idle_via_daemon(ctx: &Ctx, opts: &idle::ReportOptions, stderr: &mut dyn W
     };
     let reply = ctx.reports.call(ctx, METHOD_IDLE, &encode(&params)?, opts.timeout + std::time::Duration::from_secs(5));
     let report: idle::Report = decode(reply, "idle", stderr)?;
-    if !report.arguments_left_out {
+    if !report.names_from_kernel {
         let _ = writeln!(
             stderr,
-            "spectra idle: daemon: it is older than this spectra and may send whole command lines, so restart it; measuring locally"
+            "spectra idle: daemon: it is older than this spectra and may send process arguments, so restart it; measuring locally"
         );
         return None;
     }

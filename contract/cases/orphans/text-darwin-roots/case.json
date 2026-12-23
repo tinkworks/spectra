@@ -38,6 +38,31 @@
       "thread_count": 21,
       "bsd_name": "WindowServer",
       "executable_path": "/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/Resources/WindowServer"
+    },
+    "810": {
+      "thread_count": 0,
+      "bsd_name": "node",
+      "executable_path": "/opt/homebrew/bin/node"
+    },
+    "820": {
+      "thread_count": 0,
+      "bsd_name": "go",
+      "executable_path": "/usr/local/go/bin/go"
+    },
+    "830": {
+      "thread_count": 0,
+      "bsd_name": "tmux",
+      "executable_path": "/opt/homebrew/bin/tmux"
+    },
+    "840": {
+      "thread_count": 0,
+      "bsd_name": "sleep",
+      "executable_path": "/usr/bin/sleep"
+    },
+    "890": {
+      "thread_count": 0,
+      "bsd_name": "long-running",
+      "executable_path": "/usr/local/bin/long-running"
     }
   },
   "exists": [

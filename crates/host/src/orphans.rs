@@ -130,7 +130,7 @@ pub fn find(procs: &[Info], cwds: &BTreeMap<i64, String>, opts: &Options<'_>) ->
             worktree_removed: removed,
             ..Group::default()
         });
-        let mut row = new_process(p, cwd, cwd_state(cwd, deleted, stat), &opts.now);
+        let mut row = new_process(p, cwd, cwd_state(cwd, deleted, stat), opts);
         (row.descendants, row.subtree_rss_kib) = subtree(procs, p.pid);
         let daemon = row.daemon_by_design;
         let subtree_rss = row.subtree_rss_kib;
@@ -250,18 +250,18 @@ fn too_young(p: &Info, opts: &Options<'_>) -> bool {
 }
 
 /// What the listing alone lets a candidate show; [`build_report`] asks the kernel for more.
-fn shown(p: &Info) -> (String, String) {
-    let (command, line) = outline::of_unread(p);
+fn shown(os: Kind, p: &Info) -> (String, String) {
+    let (command, line) = outline::of_unread(os, p);
     if p.full_command_line.is_empty() { (command.clone(), command) } else { (command, line) }
 }
 
-fn new_process(p: &Info, cwd: &str, st: CwdStatus, now: &GoTime) -> Process {
+fn new_process(p: &Info, cwd: &str, st: CwdStatus, opts: &Options<'_>) -> Process {
     let cpu = if p.cpu_pct == 0.0 { p.cpu_percent } else { p.cpu_pct };
-    let (command, command_line) = shown(p);
+    let (command, command_line) = shown(opts.os, p);
     Process {
         pid: p.pid,
         user: p.user.clone(),
-        age_seconds: age(p, now) / GoDuration::from_std(Duration::from_secs(1)).0,
+        age_seconds: age(p, &opts.now) / GoDuration::from_std(Duration::from_secs(1)).0,
         rss_kib: p.rss_kib,
         cpu_pct: cpu,
         cwd: cwd.to_string(),

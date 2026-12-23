@@ -188,6 +188,8 @@ impl ProcessSource for HostProcesses {
                     d.thread_count = i64::from(info.thread_count);
                 }
                 d.bsd_name = info.bsd_name;
+            } else if let Ok(comm) = sys::proc_comm(p) {
+                d.bsd_name = comm;
             }
             if let Ok(path) = sys::proc_pidpath(p) {
                 d.executable_path = path;

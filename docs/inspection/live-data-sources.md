@@ -15,6 +15,7 @@ fork cost twice.
 | `ps -axwwo pid,ppid,pcpu,rss,vsz,uid,user,lstart,command` | full process table | user | ~30ms / call | `process.CollectAll`, snapshots |
 | `log stream --predicate 'eventMessage CONTAINS "posix_spawn" AND eventMessage CONTAINS "failed"' --info --style ndjson` | failed `posix_spawn` proxy events | user | streaming, opt-in | `process.churn` failed-spawn counts |
 | `proc_pidinfo(PROC_PIDTASKALLINFO)` + `proc_pidpath` | per-process thread count, BSD name, executable path | user | microseconds / process | `process.CollectAll`, snapshots |
+| `proc_pidinfo(PROC_PIDT_SHORTBSDINFO)` | BSD name of the processes that `PROC_PIDTASKALLINFO` refuses: other users' and zombies | user | microseconds / process | `process.CollectAll`, snapshots |
 | `libproc` (cgo) | richer per-process: fd count, region info | user | ~per-process | future expansion |
 | `top -l 1 -n 10 -o power -stats pid,power,command` | flat per-process energy attribution | user | ~200ms | `power.energy_top_users` |
 | `sample <pid> 1` | one-second user-space sample, kernel sample optional | user (own procs); root (others) | ~1s + binding cost | `spectra sample` |

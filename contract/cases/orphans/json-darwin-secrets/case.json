@@ -41,6 +41,16 @@
       "thread_count": 1,
       "bsd_name": "git",
       "executable_path": "/usr/bin/git"
+    },
+    "1": {
+      "thread_count": 0,
+      "bsd_name": "launchd",
+      "executable_path": "/sbin/launchd"
+    },
+    "817": {
+      "thread_count": 0,
+      "bsd_name": "login",
+      "executable_path": ""
     }
   },
   "exists": [
