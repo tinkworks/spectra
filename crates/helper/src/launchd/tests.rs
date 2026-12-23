@@ -165,12 +165,17 @@ fn accepted_params_are_always_valid() {
     assert_eq!(trailing.code, Some(CODE_INVALID_PARAMS));
 }
 
+/// A moment `wall` and `steady` seconds after a fixed start.
+fn at(wall: i64, steady: u64) -> Moment {
+    Moment { wall: Timestamp::from_second(1_800_000_000 + wall).expect("time"), steady: Duration::from_secs(steady) }
+}
+
 #[test]
 fn tokens_bind_to_the_caller_action_and_expiry() {
-    let now = Timestamp::from_second(1_800_000_000).expect("time");
+    let now = at(0, 0);
     let v = checks::Verified { action: "disable".into(), label: "com.example.d".into(), ..checks::Verified::default() };
     let b = v.binding(501, "disable", now);
-    assert_eq!(b.expires.as_second() - now.as_second(), 60);
+    assert_eq!((b.expires.wall, b.expires.steady), (at(60, 60).wall, at(60, 60).steady));
     let reason_of = |r: Check<()>| match r {
         Err(Fail::Refused { reason, .. }) => reason,
         other => panic!("{other:?}"),
@@ -178,8 +183,13 @@ fn tokens_bind_to_the_caller_action_and_expiry() {
     assert_eq!(reason_of(token::check_binding(None, 501, "disable", now)), reason::TOKEN_INVALID);
     assert_eq!(reason_of(token::check_binding(Some(&b), 502, "disable", now)), reason::TOKEN_INVALID);
     assert_eq!(reason_of(token::check_binding(Some(&b), 501, "enable", now)), reason::TOKEN_INVALID);
-    assert_eq!(reason_of(token::check_binding(Some(&b), 501, "disable", b.expires)), reason::TOKEN_EXPIRED);
-    assert!(token::check_binding(Some(&b), 501, "disable", now).is_ok());
+    // Seconds on the wall and the steady clock since prepare: awake, asleep, and set back.
+    for t in [at(60, 60), at(60, 0), at(-3600, 60)] {
+        assert_eq!(reason_of(token::check_binding(Some(&b), 501, "disable", t)), reason::TOKEN_EXPIRED, "{t:?}");
+    }
+    for t in [now, at(59, 59), at(59, 0), at(-3600, 59)] {
+        assert!(token::check_binding(Some(&b), 501, "disable", t).is_ok(), "{t:?}");
+    }
     assert_eq!(token::encode_token(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]), "AQIDBAUGBwgJCgsMDQ4PEA");
     assert_eq!(token_hash_prefix("AQIDBAUGBwgJCgsMDQ4PEA"), "9c6c8a0e");
 }
@@ -187,10 +197,11 @@ fn tokens_bind_to_the_caller_action_and_expiry() {
 #[test]
 fn the_token_store_evicts_a_callers_oldest_at_five() {
     let store = TokenStore::default();
-    let t0 = Timestamp::from_second(1_800_000_000).expect("time");
+    let t0 = at(0, 0);
     let v = checks::Verified::default();
     for i in 0..5 {
-        let now = t0.checked_add(jiff::SignedDuration::from_secs(i)).expect("time");
+        // The clock runs backwards: the oldest is still the first one stored.
+        let now = at(-(i as i64), i);
         store.put(format!("k{i}"), v.binding(501, "disable", now), now);
     }
     store.put("other".into(), v.binding(502, "disable", t0), t0);
@@ -198,9 +209,33 @@ fn the_token_store_evicts_a_callers_oldest_at_five() {
     assert!(store.take("k0").is_none(), "the oldest was evicted");
     assert!(store.take("k4").is_some());
     assert!(store.take("k4").is_none(), "taken once");
-    let later = t0.checked_add(jiff::SignedDuration::from_secs(120)).expect("time");
+    let later = at(-3600, 120);
     store.put("fresh".into(), v.binding(503, "enable", later), later);
-    assert_eq!(store.len(), 1, "expired tokens are dropped");
+    assert_eq!(store.len(), 1, "expired tokens are dropped, also after the clock was set back");
+    let woken = at(-3540, 120);
+    store.put("woken".into(), v.binding(504, "enable", woken), woken);
+    assert_eq!(store.len(), 1, "a minute asleep expires a token too");
+}
+
+/// Set back an hour, a token still expires after 60 seconds; a minute asleep expires it as well.
+#[test]
+fn a_token_expires_by_whichever_clock_is_first() {
+    let case = spectra_contract::cases("helper").into_iter().find(|c| c.name == "launchd-disable").expect("case");
+    let input: crate::contract_tests::Input = case.input();
+    let start: Timestamp = input.steps[0].now.parse().expect("now");
+    let hour = Duration::from_secs(3600);
+    // Where the clock is set after prepare, the seconds that then pass, and whether the token is expired.
+    let cases = [(start - hour, 59, false), (start - hour, 60, true), (start + Duration::from_secs(60), 0, true)];
+    for (set, pass, expired) in cases {
+        let w = crate::contract_tests::build(&case, &input);
+        w.clock.set(start);
+        let p = w.svc.prepare(501, "com.example.agentd", "disable").expect("prepare");
+        assert!(!p.refused, "{p:?}");
+        w.clock.set(set);
+        w.clock.advance(Duration::from_secs(pass));
+        let r = w.svc.execute(501, "disable", &p.token).expect("execute");
+        assert_eq!(r.reason == reason::TOKEN_EXPIRED, expired, "set to {set}, {pass} s later: {r:?}");
+    }
 }
 
 #[test]

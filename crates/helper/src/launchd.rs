@@ -34,7 +34,7 @@ pub use checks::{plan, plist_path_for, valid_label};
 pub use denylist::DEFAULT_DENYLIST_PLIST;
 pub use fs::{FileMeta, FsError, LaunchdFs, OsLaunchdFs};
 pub use launchctl::parse_launchctl_print;
-use token::{SlidingLimiter, TokenStore, token_hash_prefix, token_key};
+use token::{Moment, SlidingLimiter, TokenStore, token_hash_prefix, token_key};
 
 /// The helper's own launchd label; it is never changed through the helper.
 pub const HELPER_LABEL: &str = "dev.spectra.helper";
@@ -390,10 +390,10 @@ impl Service {
                 return Err(e);
             }
         };
-        let now = self.now();
+        let now = Moment::now(self.clock.as_ref());
         let b = v.binding(uid, action, now);
         res.token.clone_from(&token);
-        res.expires_at = rfc3339(b.expires);
+        res.expires_at = rfc3339(b.expires.wall);
         self.tokens.put(token_key(&token), b, now);
         res.target = Some(v.target.clone());
         res.before = Some(v.state.clone());
@@ -438,7 +438,7 @@ impl Service {
             action: action.into(),
             ..AuditLine::default()
         };
-        let now = self.now();
+        let now = Moment::now(self.clock.as_ref());
         if !self.change_limit.allow(uid, self.clock.steady()) {
             (line.outcome, line.message) = (outcome::ERROR.into(), "rate limit exceeded".into());
             self.write_audit(line);

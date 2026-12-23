@@ -36,8 +36,8 @@ use spectra_macos::services::systemd::{Properties, parse_show, record_field};
 use crate::dispatcher::{AuditLog, CODE_INVALID_PARAMS, CODE_RATE_LIMITED, Dispatcher, HandlerError, HandlerResult, encode, rfc3339_nano};
 use crate::jsonin::{self, Spec};
 use crate::launchd::fs::{FileMeta, LaunchdFs, OsLaunchdFs, perm_string, read_no_follow, root_dir, writable_by_others};
-use crate::launchd::token::{Bound, SlidingLimiter, TokenStore, encode_token, token_hash_prefix, token_key};
-use crate::launchd::{COMMAND_TIMEOUT, TOKEN_BYTES, TOKEN_TTL, join_output, outcome};
+use crate::launchd::token::{Bound, Moment, SlidingLimiter, TokenStore, encode_token, token_hash_prefix, token_key};
+use crate::launchd::{COMMAND_TIMEOUT, TOKEN_BYTES, join_output, outcome};
 use crate::random::{OsRandom, Random};
 
 /// The helper's own unit; it is never changed through the helper.
@@ -169,8 +169,7 @@ pub struct Facts {
 pub struct Binding {
     pub uid: u32,
     pub facts: Facts,
-    pub created: Timestamp,
-    pub expires: Timestamp,
+    pub expires: Moment,
 }
 
 impl Bound for Binding {
@@ -178,11 +177,7 @@ impl Bound for Binding {
         self.uid
     }
 
-    fn created(&self) -> Timestamp {
-        self.created
-    }
-
-    fn expires(&self) -> Timestamp {
+    fn expires(&self) -> Moment {
         self.expires
     }
 }
@@ -645,12 +640,11 @@ impl Service {
             return Err(e);
         }
         let token = encode_token(&buf);
-        let now = self.now();
-        let ttl = jiff::SignedDuration::try_from(TOKEN_TTL).unwrap_or(jiff::SignedDuration::ZERO);
-        let expires = now.checked_add(ttl).unwrap_or(now);
+        let now = Moment::now(self.clock.as_ref());
+        let expires = now.token_expiry();
         res.token.clone_from(&token);
-        res.expires_at = crate::dispatcher::rfc3339_nano(Timestamp::from_second(expires.as_second()).unwrap_or(expires));
-        self.tokens.put(token_key(&token), Binding { uid, facts: v.facts.clone(), created: now, expires }, now);
+        res.expires_at = crate::dispatcher::rfc3339_nano(Timestamp::from_second(expires.wall.as_second()).unwrap_or(expires.wall));
+        self.tokens.put(token_key(&token), Binding { uid, facts: v.facts.clone(), expires }, now);
         res.target = Some(v.target.clone());
         res.before = Some(v.state.clone());
         res.planned.clone_from(&v.facts.planned);
@@ -688,7 +682,7 @@ impl Service {
             action: action.into(),
             ..AuditLine::default()
         };
-        let now = self.now();
+        let now = Moment::now(self.clock.as_ref());
         if !self.change_limit.allow(uid, self.clock.steady()) {
             (line.outcome, line.message) = (outcome::ERROR.into(), "rate limit exceeded".into());
             self.write_audit(line);
@@ -806,7 +800,7 @@ pub fn mismatch(action: &str, after: Option<&LaunchdState>) -> String {
 }
 
 /// A looked-up token against the caller and method.
-fn check_binding(b: Option<&Binding>, uid: u32, action: &str, now: Timestamp) -> Check<()> {
+fn check_binding(b: Option<&Binding>, uid: u32, action: &str, now: Moment) -> Check<()> {
     let Some(b) = b else {
         return Err(refuse(reason::TOKEN_INVALID, "the confirmation token is unknown or was already used; run the command again"));
     };
@@ -819,7 +813,7 @@ fn check_binding(b: Option<&Binding>, uid: u32, action: &str, now: Timestamp) ->
             format!("the confirmation token was prepared for {}, not {action}; run the command again", b.facts.action),
         ));
     }
-    if now >= b.expires {
+    if now.reached(b.expires) {
         return Err(refuse(reason::TOKEN_EXPIRED, "the confirmation token expired; run the command again"));
     }
     Ok(())

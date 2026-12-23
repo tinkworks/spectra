@@ -414,8 +414,12 @@ security tooling through this method.
   the user to run the command again, which makes a new `prepare` and shows
   the new plan. The helper never runs an argv that was not in the plan
   the user confirmed.
-- A token expires 60 seconds after `prepare`. Each uid may hold at most four
-  live tokens; a fifth `prepare` evicts the oldest.
+- A token expires 60 seconds after `prepare`, by the wall clock or by
+  elapsed time, whichever comes first. Setting the clock back does not
+  extend it, and time asleep counts through the wall clock, because elapsed
+  time stops during sleep. Time asleep is missed only if the clock is also
+  set back. Setting the clock forward can end a token early. Each uid may
+  hold at most four live tokens; a fifth `prepare` evicts the oldest.
 - `disable`/`enable` look the token up and **delete it before doing
   anything else**, so it is single use whatever the outcome. Then they
   require the same caller uid and the same action as the method name, re-run

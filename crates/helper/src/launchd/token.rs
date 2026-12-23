@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use jiff::Timestamp;
+use spectra_base::clock::Clock;
 
 use super::checks::Verified;
 use super::{Check, MAX_LIVE_TOKENS, TOKEN_TTL, reason, refuse};
@@ -41,13 +42,37 @@ pub struct Facts {
     pub planned: Vec<Vec<String>>,
 }
 
+/// A moment on both clocks. A token expires when either one reaches its end: the wall clock can be
+/// set back, and the steady clock stops while the machine is asleep.
+#[derive(Clone, Copy, Debug)]
+pub struct Moment {
+    pub wall: Timestamp,
+    pub steady: Duration,
+}
+
+impl Moment {
+    pub fn now(clock: &dyn Clock) -> Moment {
+        Moment { wall: clock.now(), steady: clock.steady() }
+    }
+
+    /// When a token made at this moment expires.
+    pub fn token_expiry(self) -> Moment {
+        let ttl = jiff::SignedDuration::try_from(TOKEN_TTL).unwrap_or(jiff::SignedDuration::ZERO);
+        Moment { wall: self.wall.checked_add(ttl).unwrap_or(self.wall), steady: self.steady.saturating_add(TOKEN_TTL) }
+    }
+
+    /// Whether either clock has reached `end`.
+    pub fn reached(self, end: Moment) -> bool {
+        self.wall >= end.wall || self.steady >= end.steady
+    }
+}
+
 /// A live token's binding.
 #[derive(Clone, Debug)]
 pub struct Binding {
     pub uid: u32,
     pub facts: Facts,
-    pub created: Timestamp,
-    pub expires: Timestamp,
+    pub expires: Moment,
 }
 
 impl Verified {
@@ -77,11 +102,10 @@ impl Verified {
         }
     }
 
-    pub fn binding(&self, uid: u32, action: &str, now: Timestamp) -> Binding {
+    pub fn binding(&self, uid: u32, action: &str, now: Moment) -> Binding {
         let mut facts = self.facts();
         facts.action = action.into();
-        let ttl = jiff::SignedDuration::try_from(TOKEN_TTL).unwrap_or(jiff::SignedDuration::ZERO);
-        Binding { uid, facts, created: now, expires: now.checked_add(ttl).unwrap_or(now) }
+        Binding { uid, facts, expires: now.token_expiry() }
     }
 }
 
@@ -101,7 +125,7 @@ pub fn token_hash_prefix(token: &str) -> String {
 }
 
 /// Go's `checkBinding`: a looked-up token against the caller and method.
-pub fn check_binding(b: Option<&Binding>, uid: u32, action: &str, now: Timestamp) -> Check<()> {
+pub fn check_binding(b: Option<&Binding>, uid: u32, action: &str, now: Moment) -> Check<()> {
     let Some(b) = b else {
         return Err(refuse(reason::TOKEN_INVALID, "the confirmation token is unknown or was already used; run the command again"));
     };
@@ -114,17 +138,16 @@ pub fn check_binding(b: Option<&Binding>, uid: u32, action: &str, now: Timestamp
             format!("the confirmation token was prepared for {}, not {action}; run the command again", b.facts.action),
         ));
     }
-    if now >= b.expires {
+    if now.reached(b.expires) {
         return Err(refuse(reason::TOKEN_EXPIRED, "the confirmation token expired; run the command again"));
     }
     Ok(())
 }
 
-/// What a token store needs from a binding: whose it is and when it was made and expires.
+/// What a token store needs from a binding: whose it is and when it expires.
 pub trait Bound {
     fn uid(&self) -> u32;
-    fn created(&self) -> Timestamp;
-    fn expires(&self) -> Timestamp;
+    fn expires(&self) -> Moment;
 }
 
 impl Bound for Binding {
@@ -132,11 +155,7 @@ impl Bound for Binding {
         self.uid
     }
 
-    fn created(&self) -> Timestamp {
-        self.created
-    }
-
-    fn expires(&self) -> Timestamp {
+    fn expires(&self) -> Moment {
         self.expires
     }
 }
@@ -153,12 +172,12 @@ impl<B> Default for TokenStore<B> {
 
 impl<B: Bound> TokenStore<B> {
     /// Stores `b` under `key`, dropping expired tokens and, when the caller already holds
-    /// [`MAX_LIVE_TOKENS`], evicting its oldest.
-    pub fn put(&self, key: String, b: B, now: Timestamp) {
+    /// [`MAX_LIVE_TOKENS`], evicting its oldest by the steady clock (every token lives as long).
+    pub fn put(&self, key: String, b: B, now: Moment) {
         let mut entries = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        entries.retain(|_, e| now < e.expires());
+        entries.retain(|_, e| !now.reached(e.expires()));
         while entries.values().filter(|e| e.uid() == b.uid()).count() >= MAX_LIVE_TOKENS {
-            let oldest = entries.iter().filter(|(_, e)| e.uid() == b.uid()).min_by_key(|(_, e)| e.created()).map(|(k, _)| k.clone());
+            let oldest = entries.iter().filter(|(_, e)| e.uid() == b.uid()).min_by_key(|(_, e)| e.expires().steady).map(|(k, _)| k.clone());
             match oldest {
                 Some(k) => entries.remove(&k),
                 None => break,
