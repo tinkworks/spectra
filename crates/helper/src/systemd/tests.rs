@@ -377,6 +377,28 @@ fn tokens_are_bound_to_the_caller_the_action_and_a_minute() {
     assert_eq!(r.svc.execute(1000, "disable", &p.token).expect("execute").reason, reason::TOKEN_EXPIRED);
 }
 
+/// Set back an hour, a token still expires after 60 seconds; a minute asleep expires it as well.
+#[test]
+fn a_token_expires_by_whichever_clock_is_first() {
+    let hour = Duration::from_secs(3600);
+    let r = rig();
+    let start = r.clock.now();
+    // Where the clock is set after prepare, the seconds that then pass, and the outcome.
+    let cases = [
+        (start - hour, 60, reason::TOKEN_EXPIRED, outcome::REFUSED),
+        (start + Duration::from_secs(60), 0, reason::TOKEN_EXPIRED, outcome::REFUSED),
+        (start - hour, 59, "", outcome::OK),
+    ];
+    for (set, pass, reason, outcome) in cases {
+        r.clock.set(start);
+        let p = r.svc.prepare(1000, UNIT, "disable").expect("prepare");
+        r.clock.set(set);
+        r.clock.advance(Duration::from_secs(pass));
+        let res = r.svc.execute(1000, "disable", &p.token).expect("execute");
+        assert_eq!((res.reason.as_str(), res.outcome.as_str()), (reason, outcome), "set to {set}, {pass} s later");
+    }
+}
+
 #[test]
 fn a_failed_command_is_an_error_outcome() {
     let systemd = Arc::new(Systemd {
