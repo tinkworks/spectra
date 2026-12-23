@@ -69,6 +69,7 @@ impl Ancestor {
         if os.resolve() == Kind::Darwin {
             program.kernel = std::mem::take(&mut program.given);
             program.given.clone_from(&program.kernel);
+            program.given_is_argument = true;
         }
         if !self.outline.is_empty() {
             self.command_line.clone_from(&self.outline);

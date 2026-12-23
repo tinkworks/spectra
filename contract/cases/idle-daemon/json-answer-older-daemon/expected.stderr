@@ -1,1 +1,1 @@
-spectra idle: daemon: it is older than this spectra and may send whole command lines, so restart it; measuring locally
+spectra idle: daemon: it is older than this spectra and may send process arguments, so restart it; measuring locally

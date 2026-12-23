@@ -38,6 +38,11 @@
       "thread_count": 21,
       "bsd_name": "WindowServer",
       "executable_path": "/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/Resources/WindowServer"
+    },
+    "860": {
+      "thread_count": 0,
+      "bsd_name": "sleep",
+      "executable_path": "/bin/sleep"
     }
   },
   "exists": [

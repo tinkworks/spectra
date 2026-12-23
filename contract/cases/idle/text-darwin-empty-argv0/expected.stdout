@@ -5,3 +5,6 @@ Idle holders under pids 61 (alive >= 600s, tree CPU < 1.00% over 5000ms):
       child 62  cat  cpu 0.00%
         lock file: /Users/user/wts/lane1/slot.lock
       child 63  unknown  cpu 0.00%
+      child 64  unknown  cpu 0.00%
+      child 65  <defunct>  cpu 0.00%
+      child 66  unknown  cpu 0.00%

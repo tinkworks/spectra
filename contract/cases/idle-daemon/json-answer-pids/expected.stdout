@@ -82,5 +82,5 @@
     "A process whose CPU could not be measured, or whose working directory could not be read, is never reported.",
     "Spectra, its ancestors and its descendants are excluded."
   ],
-  "arguments_left_out": true
+  "names_from_kernel": true
 }

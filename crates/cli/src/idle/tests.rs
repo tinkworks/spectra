@@ -65,7 +65,7 @@ impl Fake {
         let ident = |p: &str| Some(p.to_string());
         let no_timeout = || None;
         let deps = ReportDeps {
-            shown: &spectra_host::outline::of_unread,
+            shown: &|p| spectra_host::outline::of_unread(spectra_base::hostos::Kind::Linux, p),
             sample: &sample,
             cwds: &cwds,
             waits: &waits,

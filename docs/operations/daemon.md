@@ -610,8 +610,8 @@ that runs alongside it.
 call them when a daemon is running (unless `--no-daemon` or
 `SPECTRA_NO_DAEMON=1`), and fall back to measuring locally when no daemon
 answers or it predates these methods. Only a daemon's answer has `storm_checked`
-(load) and `arguments_left_out` (idle): `spectra idle` also measures locally when the
-latter is missing, as that daemon may send whole command lines.
+(load) and `names_from_kernel` (idle): `spectra idle` also measures locally when the
+latter is missing, as that daemon may send names and command lines as the process wrote them.
 
 They are not cached. On Linux both share one CPU tracker: from the first call
 it reads every process's `/proc/<pid>/stat` once a second, keeps 12 seconds of

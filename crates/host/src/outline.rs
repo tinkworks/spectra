@@ -19,6 +19,8 @@ const MAX_CHARS: usize = 200;
 const CUT_LENGTHS: &[usize] = &[15, 16, 31];
 /// The name of a program that has none to show.
 const UNKNOWN: &str = "unknown";
+/// What macOS's `ps` gives as the name and the line of a process that ended and wasn't waited for.
+const DEFUNCT: &str = "<defunct>";
 
 /// Programs whose first argument is a subcommand when it is a plain word.
 const WITH_SUBCOMMAND: &[&str] = &[
@@ -72,6 +74,9 @@ pub struct Program {
     pub kernel: String,
     /// The path of the executable, from the kernel; empty when unknown.
     pub exe: String,
+    /// Whether `given` comes from the process's arguments, as in macOS's `ps`. Then it can be any
+    /// argument or environment variable, and without a name from the kernel it isn't shown.
+    pub given_is_argument: bool,
 }
 
 impl Program {
@@ -83,27 +88,34 @@ impl Program {
     /// A Linux process: it can change its `comm`, but not `/proc/<pid>/exe`.
     pub fn from_linux(fs: &dyn Fs, pid: i64, comm: &str) -> Program {
         let (exe, _) = process::linux_exe(fs, &format!("/proc/{pid}"));
-        Program { given: comm.to_string(), kernel: String::new(), exe }
+        Program { given: comm.to_string(), exe, ..Program::default() }
     }
 
-    pub fn from_info(p: &Info) -> Program {
-        let given = if is_from_assignment(&p.command, &p.full_command_line) { String::new() } else { p.command.clone() };
-        Program { given, kernel: p.bsd_name.clone(), exe: p.executable_path.clone() }
+    /// A process that was listed on `os`.
+    pub fn from_info(os: Kind, p: &Info) -> Program {
+        Program {
+            given: p.command.clone(),
+            kernel: p.bsd_name.clone(),
+            exe: p.executable_path.clone(),
+            given_is_argument: os.resolve() != Kind::Linux,
+        }
     }
 
     fn exe_name(&self) -> &str {
         base(&self.exe)
     }
 
-    /// Whether `name` is this program's. With neither name from the kernel, a plain one passes
-    /// that can't be a flag.
+    /// Whether `name` is this program's. With neither name from the kernel, none is on macOS;
+    /// on Linux a plain one passes that can't be a flag.
     fn is_named(&self, name: &str) -> bool {
         let known = [self.exe_name(), self.kernel.as_str()];
         if known.iter().all(|k| k.is_empty()) {
-            return plain(name) && !name.starts_with('-');
+            return !self.given_is_argument && plain(name) && !name.starts_with('-');
         }
-        // The path of the executable is never cut, so with one a longer name has nothing to back it.
-        let longer = self.exe.is_empty() && CUT_LENGTHS.contains(&self.kernel.len()) && name.starts_with(&self.kernel);
+        // The path of the executable is never cut, so with one a longer name has nothing to back it. Nor
+        // has one that can be any argument.
+        let longer =
+            !self.given_is_argument && self.exe.is_empty() && CUT_LENGTHS.contains(&self.kernel.len()) && name.starts_with(&self.kernel);
         known.iter().any(|k| !k.is_empty() && (name == *k || (plain(name) && same_program(name, k)))) || (longer && plain(name))
     }
 
@@ -197,7 +209,7 @@ pub fn unread(program: &Program, line: &str) -> String {
 /// The name and the outline of a listed process. It asks the kernel for what the listing left
 /// out, so only the few processes a report names should come here.
 pub fn of_listed(s: &Seams<'_>, p: &Info) -> (String, String) {
-    let mut program = Program::from_info(p);
+    let mut program = Program::from_info(s.os, p);
     if s.os.resolve() == Kind::Darwin
         && let Some(d) = s.source.details(&[p.pid]).remove(&p.pid)
     {
@@ -205,13 +217,20 @@ pub fn of_listed(s: &Seams<'_>, p: &Info) -> (String, String) {
         program.exe = d.executable_path;
     }
     let argv = process::host_argv_for(s, p.pid, &p.full_command_line);
+    // A zombie has no arguments; a process that lives can have this text as one.
+    if argv.is_empty() && program.exe.is_empty() && is_defunct(p) {
+        return (DEFUNCT.to_string(), DEFUNCT.to_string());
+    }
     let line = if argv.is_empty() { unread(&program, &p.full_command_line) } else { outline(&program, &argv) };
     (program.name_beside(&line), line)
 }
 
-/// [`of_listed`] from the listing alone.
-pub fn of_unread(p: &Info) -> (String, String) {
-    let program = Program::from_info(p);
+/// [`of_listed`] from the listing alone, which was made on `os`.
+pub fn of_unread(os: Kind, p: &Info) -> (String, String) {
+    let program = Program::from_info(os, p);
+    if program.exe.is_empty() && is_defunct(p) {
+        return (DEFUNCT.to_string(), DEFUNCT.to_string());
+    }
     let line = unread(&program, &p.full_command_line);
     (program.name_beside(&line), line)
 }
@@ -221,13 +240,18 @@ pub fn linux_argv(fs: &dyn Fs, pid: i64) -> Vec<String> {
     fs.read(Path::new(&format!("/proc/{pid}/cmdline"))).map(|b| process::split_cmdline(&b)).unwrap_or_default()
 }
 
-/// Whether a listed name is the end of a `KEY=/some/value` in its line. For an empty `argv[0]`
-/// macOS's `ps` gives the next string as the program, without arguments an environment variable.
-fn is_from_assignment(name: &str, line: &str) -> bool {
-    let Some((before, value)) = line.split_once('=') else { return false };
-    let before = before.rsplit_once(char::is_whitespace).map_or("", |(b, _)| b);
-    let has = |s: &str| s.split(|c: char| c == '/' || c.is_whitespace()).any(|part| part == name);
-    has(value) && !has(before)
+/// The kernel's name of a process listed on macOS: the file name of its executable, else the name
+/// that the kernel took from it. `<defunct>` for a zombie, `unknown` without either.
+pub fn kernel_name(p: &Info) -> String {
+    match [base(&p.executable_path), p.bsd_name.as_str()] {
+        ["", _] if is_defunct(p) => DEFUNCT.to_string(),
+        ["", ""] => UNKNOWN.to_string(),
+        ["", name] | [name, _] => printable(name),
+    }
+}
+
+fn is_defunct(p: &Info) -> bool {
+    p.command == DEFUNCT && p.full_command_line == DEFUNCT
 }
 
 fn plain(s: &str) -> bool {

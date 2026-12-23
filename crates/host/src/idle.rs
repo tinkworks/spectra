@@ -17,6 +17,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use spectra_base::gojson::{self, GoTime};
+use spectra_base::hostos::Kind;
 
 use crate::outline;
 use crate::process::{Info, sub_nanos};
@@ -363,7 +364,8 @@ fn new_holder(t: &Table<'_>, p: &Info, s: &Sample, cwd: &str, matched: &str, tre
         ppid: p.ppid,
         user: p.user.clone(),
         command: p.command.clone(),
-        command_line: outline::of_unread(p).1,
+        // As strict as on macOS; [`build_report`] replaces it.
+        command_line: outline::of_unread(Kind::Darwin, p).1,
         cwd: cwd.to_string(),
         matched: matched.to_string(),
         started: p.start_time,

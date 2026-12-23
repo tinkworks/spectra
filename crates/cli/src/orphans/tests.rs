@@ -22,7 +22,7 @@ fn ago(secs: i64) -> GoTime {
 }
 
 fn info(pid: i64, ppid: i64, command: &str, rss: i64, start: GoTime) -> Info {
-    Info { pid, ppid, uid: 501, command: command.into(), rss_kib: rss, start_time: start, ..Info::default() }
+    Info { pid, ppid, uid: 501, command: command.into(), bsd_name: command.into(), rss_kib: rss, start_time: start, ..Info::default() }
 }
 
 fn table() -> Vec<Info> {
@@ -104,7 +104,7 @@ impl Fake<'_> {
             eval_symlinks: Some(&eval),
             origins: self.origins.as_deref(),
             roles: if self.roles { Some(&roles) } else { None },
-            shown: &spectra_host::outline::of_unread,
+            shown: &|p| spectra_host::outline::of_unread(spectra_base::hostos::Kind::Darwin, p),
         };
         orphans::build_report(opts, &deps)
     }
@@ -159,6 +159,17 @@ fn text_default_root_and_pids() {
     for want in ["[cwd missing]", "1 skipped", "PPID 1 is a heuristic", "evidence, not a kill list", "nohup/disown", "incl. descendants"] {
         assert!(r.out.contains(want), "output missing {want:?}:\n{}", r.out);
     }
+}
+
+#[test]
+fn full_command_lines_keep_the_kernels_name() {
+    let mut fake = Fake::new();
+    let line = "FAKEARG --x".to_string();
+    fake.procs.push(Info { full_command_line: line, bsd_name: "srv".into(), ..info(16, 1, "FAKEARG", 9, ago(3600)) });
+    fake.cwds.insert(16, "/private/tmp/work/wt1".into());
+    let r = run_fake(&fake, &["--full-command-lines", "--json"]);
+    assert!(r.out.contains(r#""command": "srv""#) && r.out.contains(r#""command_line": "FAKEARG --x""#), "{}", r.out);
+    assert!(!r.out.contains(r#""command": "FAKEARG""#), "{}", r.out);
 }
 
 // Go: TestRunOrphansPidsFlagAndDaemons.

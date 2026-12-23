@@ -9,7 +9,7 @@ fn argv(line: &str) -> Vec<String> {
 }
 
 fn program(given: &str, kernel: &str, exe: &str) -> Program {
-    Program { given: given.into(), kernel: kernel.into(), exe: exe.into() }
+    Program { given: given.into(), kernel: kernel.into(), exe: exe.into(), given_is_argument: false }
 }
 
 #[test]
@@ -130,21 +130,42 @@ fn an_empty_first_argument_is_not_the_flag_after_it() {
 }
 
 #[test]
-fn an_environment_variable_is_not_a_name() {
-    // What `ps` gives for an empty `argv[0]` without arguments, when the kernel has no name either.
-    for (command, line, want) in [
-        ("TOKEN=hunter2", "TOKEN=hunter2", UNKNOWN),
-        ("hunter2", "TOKEN=x/hunter2", UNKNOWN),
-        ("hunter2", "MY TOKEN=x y/hunter2", UNKNOWN),
-        ("srv", "/opt/x/srv --dir=/opt/x/srv", "srv"),
-        ("srv", "/opt/My App/srv --key=x", "srv"),
-        // A Linux process can have a name that isn't in its line.
-        ("MainThread", "node --x=y", "MainThread"),
+fn an_argument_is_not_a_name_on_macos() {
+    // What `ps` gives for an empty `argv[0]`: the next argument, or without any an environment
+    // variable. The last field is the kernel's name.
+    for (command, line, kernel, want) in [
+        ("TOKEN=hunter2", "TOKEN=hunter2", "", UNKNOWN),
+        ("hunter2", "TOKEN=x/hunter2", "", UNKNOWN),
+        ("hunter2", "hunter2", "", UNKNOWN),
+        ("hunter2", "hunter2 --x A=1", "", UNKNOWN),
+        ("hunter2", "/tmp/hunter2", "", UNKNOWN),
+        ("hunter2", "hunter2", "srv", "srv"),
+        ("srv", "/opt/x/srv --dir=/opt/x/srv", "srv", "srv"),
+        // The kernel cut this one, so what follows has nothing to back it.
+        ("a-long-server-xhunter2", "a-long-server-xhunter2", "a-long-server-x", "a-long-server-x"),
     ] {
-        let p = Info { command: command.into(), full_command_line: line.into(), ..Info::default() };
-        assert_eq!(Program::from_info(&p).name(), want, "{line}");
-        assert!(!of_unread(&p).0.contains("hunter2") && !of_unread(&p).1.contains("hunter2"), "{line}");
+        let p = Info { command: command.into(), full_command_line: line.into(), bsd_name: kernel.into(), ..Info::default() };
+        let (name, shown) = of_unread(Kind::Darwin, &p);
+        assert_eq!((name.as_str(), kernel_name(&p).as_str()), (want, want), "{line}");
+        assert!(!shown.contains("hunter2"), "{line}: {shown}");
     }
+    // A Linux process can have a name that isn't in its line; it is the kernel's.
+    let p = Info { command: "MainThread".into(), full_command_line: "node --x=y".into(), ..Info::default() };
+    assert_eq!(of_unread(Kind::Linux, &p).0, "MainThread");
+}
+
+#[test]
+fn a_zombie_shows_as_defunct() {
+    let zombie = Info { command: DEFUNCT.into(), full_command_line: DEFUNCT.into(), ..Info::default() };
+    // The kernel still has the name of a zombie, but no path.
+    for kernel in ["", "srv"] {
+        let p = Info { bsd_name: kernel.into(), ..zombie.clone() };
+        assert_eq!(of_unread(Kind::Darwin, &p), (DEFUNCT.into(), DEFUNCT.into()));
+        assert_eq!(kernel_name(&p), DEFUNCT);
+    }
+    // A process that lives and calls itself that.
+    let p = Info { executable_path: "/opt/srv".into(), ..zombie };
+    assert_eq!((of_unread(Kind::Darwin, &p).0, kernel_name(&p)), ("srv".into(), "srv".into()));
 }
 
 #[test]
@@ -186,6 +207,23 @@ fn a_listed_process_is_read_from_the_kernel() {
         assert_eq!(of_listed(&s, &listed("srv --key hunter2", exe)), ("srv".into(), "srv (2 more arguments)".into()));
         // Another process has the pid by now.
         assert_eq!(of_listed(&s, &listed("srv /tmp/hunter2", exe)).1, "srv (arguments not shown)");
+    }
+    // The kernel has the arguments of a macOS process, but no name: the first can be anything.
+    let text = |s: &str| Info { pid: 8, command: s.into(), full_command_line: s.into(), ..Info::default() };
+    let argv =
+        |argv: &[&str]| process::FixedProcesses { argv: [(8, argv.iter().map(|a| a.to_string()).collect())].into(), ..Default::default() };
+    let cases = [
+        (argv(&["hunter2"]), "hunter2", (UNKNOWN, UNKNOWN)),
+        (argv(&["", "hunter2"]), "hunter2", (UNKNOWN, "unknown (1 more argument)")),
+        (argv(&[""]), "hunter2", (UNKNOWN, UNKNOWN)),
+        (argv(&[]), "hunter2", (UNKNOWN, UNKNOWN)),
+        (argv(&[]), DEFUNCT, (DEFUNCT, DEFUNCT)),
+        // This one lives: a zombie has no arguments.
+        (argv(&[DEFUNCT]), DEFUNCT, (UNKNOWN, UNKNOWN)),
+    ];
+    for (source, line, want) in &cases {
+        let (name, shown) = of_listed(&seams(Kind::Darwin, source), &text(line));
+        assert_eq!((name.as_str(), shown.as_str()), *want, "{line} {source:?}");
     }
 }
 

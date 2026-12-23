@@ -26,7 +26,7 @@ For each match Spectra captures:
 - **Command** — bundle-relative path (so `Contents/MacOS/Slack Helper`
   rather than the full `/Applications/Slack.app/...`)
 - **Executable path** — direct `proc_pidpath` value when visible
-- **BSD name** — direct `p_comm` value when visible
+- **BSD name** — the kernel's name for the executable; 15 bytes at most for other users' processes
 
 For app-level inspection, Spectra also computes `AppStartedAt` from the
 oldest matching process and `AppUptimeSeconds` from that timestamp to the

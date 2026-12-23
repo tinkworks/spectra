@@ -15,6 +15,48 @@
     "page_size": 4096,
     "memory_bytes": 17179869184,
     "euid": 501,
-    "self_pid": 4242
+    "self_pid": 4242,
+    "details": {
+      "1": {
+        "thread_count": 0,
+        "bsd_name": "launchd",
+        "executable_path": "/sbin/launchd"
+      },
+      "20": {
+        "thread_count": 0,
+        "bsd_name": "slot",
+        "executable_path": "/usr/local/bin/slot"
+      },
+      "21": {
+        "thread_count": 0,
+        "bsd_name": "slot",
+        "executable_path": "/usr/local/bin/slot"
+      },
+      "30": {
+        "thread_count": 0,
+        "bsd_name": "wrapper",
+        "executable_path": "/usr/bin/wrapper"
+      },
+      "31": {
+        "thread_count": 0,
+        "bsd_name": "javac",
+        "executable_path": "/usr/bin/javac"
+      },
+      "70": {
+        "thread_count": 0,
+        "bsd_name": "spawner",
+        "executable_path": "/usr/bin/spawner"
+      },
+      "71": {
+        "thread_count": 0,
+        "bsd_name": "sh",
+        "executable_path": "/bin/sh"
+      },
+      "90": {
+        "thread_count": 0,
+        "bsd_name": "holder",
+        "executable_path": "/usr/local/bin/holder"
+      }
+    }
   }
 }

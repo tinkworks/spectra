@@ -144,7 +144,7 @@ fn idle(ctx: &Ctx, tracker: &Arc<Tracker>) -> IdleFn {
         let pid = (req.exclude_pid > 0).then_some(req.exclude_pid);
         let extras = crate::idle::Extras { baseline: Some(&baseline), pid };
         let mut report = crate::idle::collect_with(&c, &req.options, &extras)?;
-        report.arguments_left_out = true;
+        report.names_from_kernel = true;
         encode(&report)
     })
 }

@@ -738,3 +738,11 @@ fn json_matches_go_field_order_and_omitempty() {
     );
     let _ = RunError::Unmatched { cmd: String::new() };
 }
+
+/// `PROC_PIDTASKALLINFO` refuses another user's process.
+#[cfg(target_os = "macos")]
+#[test]
+fn another_users_process_has_the_kernels_name() {
+    let d = HostProcesses.details(&[1]).remove(&1).expect("launchd");
+    assert_eq!((d.bsd_name.as_str(), d.executable_path.as_str()), ("launchd", "/sbin/launchd"));
+}

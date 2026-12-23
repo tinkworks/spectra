@@ -326,7 +326,7 @@ fn cwd_path_string(raw: &[u8]) -> String {
 pub struct TaskAllInfo {
     /// `ptinfo.pti_threadnum`.
     pub thread_count: i32,
-    /// `pbsd.pbi_name` up to its NUL.
+    /// The name of the executable, see [`exec_name`].
     pub bsd_name: String,
 }
 
@@ -342,9 +342,39 @@ pub fn proc_task_all_info(pid: i32) -> io::Result<TaskAllInfo> {
     }
     // SAFETY: the call filled the whole struct (n == size), which holds only integers and arrays.
     let info = unsafe { info.assume_init() };
-    let name: Vec<u8> = info.pbsd.pbi_name.iter().map(|&c| c as u8).collect();
-    let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
-    Ok(TaskAllInfo { thread_count: info.ptinfo.pti_threadnum, bsd_name: String::from_utf8_lossy(&name[..end]).into_owned() })
+    let bsd_name = exec_name(&c_chars(&info.pbsd.pbi_name), &c_chars(&info.pbsd.pbi_comm));
+    Ok(TaskAllInfo { thread_count: info.ptinfo.pti_threadnum, bsd_name })
+}
+
+/// The executable's name from `pbi_name` (up to 31 bytes) and `pbi_comm` (up to 15). A process can
+/// write the first (`sysctl kern.procname`), so it only adds to a `comm` that the kernel cut.
+fn exec_name(name: &[u8], comm: &[u8]) -> String {
+    let longer = comm.len() + 1 == libc::MAXCOMLEN && name.starts_with(comm);
+    String::from_utf8_lossy(if longer { name } else { comm }).into_owned()
+}
+
+/// The bytes before the first NUL.
+fn c_chars(field: &[libc::c_char]) -> Vec<u8> {
+    field.iter().map(|&c| c as u8).take_while(|&b| b != 0).collect()
+}
+
+/// The kernel's `p_comm` of `pid`: the first 15 bytes of its executable's name. Unlike
+/// [`proc_task_all_info`] it also answers for other users' processes and for zombies.
+pub fn proc_comm(pid: i32) -> io::Result<String> {
+    let mut info = MaybeUninit::<libc::proc_bsdshortinfo>::zeroed();
+    let size = size_of::<libc::proc_bsdshortinfo>() as c_int;
+    // Argument 1 also finds a zombie, argument 0 only the living.
+    let filled = [0, 1].into_iter().any(|zombies| {
+        // SAFETY: `info` is a zeroed `proc_bsdshortinfo` of `size` bytes, the struct this flavor fills.
+        let n = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDT_SHORTBSDINFO, zombies, info.as_mut_ptr().cast::<c_void>(), size) };
+        n == size
+    });
+    if !filled {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: a call filled the whole struct (n == size), which holds only integers and arrays.
+    let info = unsafe { info.assume_init() };
+    Ok(String::from_utf8_lossy(&c_chars(&info.pbsi_comm)).into_owned())
 }
 
 /// The raw `kern.procargs2` buffer of `pid` (`sysctl({CTL_KERN, KERN_PROCARGS2, pid})`): argc,
@@ -508,10 +538,28 @@ mod tests {
         // SAFETY: `info` is a writable siginfo_t; WNOWAIT leaves the child a zombie.
         let rc = unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, info.as_mut_ptr(), libc::WEXITED | libc::WNOWAIT) };
         let row = list_processes().expect("list").into_iter().find(|r| r.pid == pid);
+        let comm = proc_comm(pid);
         child.wait().expect("wait");
         assert_eq!(rc, 0);
         let row = row.expect("the zombie is listed");
         assert!(row.known && row.ppid == own_pid() && row.pgid == own.pgid, "{row:?}");
+        assert_eq!(comm.expect("the zombie's name"), "true");
+        // Another user's process.
+        assert_eq!(proc_comm(1).expect("pid 1"), "launchd");
+    }
+
+    #[test]
+    fn a_name_that_the_process_wrote_is_not_the_executables() {
+        for (name, comm, want) in [
+            ("srv", "srv", "srv"),
+            ("FAKESECRET", "srv", "srv"),
+            ("srv FAKESECRET", "srv", "srv"),
+            ("", "srv", "srv"),
+            ("a-server-with-a-long-name", "a-server-with-a", "a-server-with-a-long-name"),
+            ("FAKESECRET", "a-server-with-a", "a-server-with-a"),
+        ] {
+            assert_eq!(exec_name(name.as_bytes(), comm.as_bytes()), want, "{name} {comm}");
+        }
     }
 
     #[test]

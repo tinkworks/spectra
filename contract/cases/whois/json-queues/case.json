@@ -19,6 +19,21 @@
       "thread_count": 7,
       "bsd_name": "DemoUITests-Run",
       "executable_path": "/Users/user/Library/Developer/Xcode/DerivedData/Demo/Build/Products/DemoUITests-Runner.app/Contents/MacOS/DemoUITests-Runner"
+    },
+    "410": {
+      "thread_count": 0,
+      "bsd_name": "zsh",
+      "executable_path": "/bin/zsh"
+    },
+    "440": {
+      "thread_count": 0,
+      "bsd_name": "democli",
+      "executable_path": "/usr/local/bin/democli"
+    },
+    "450": {
+      "thread_count": 0,
+      "bsd_name": "selfparent",
+      "executable_path": "/usr/local/bin/selfparent"
     }
   },
   "memory_bytes": 17179869184,

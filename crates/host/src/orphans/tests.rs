@@ -140,8 +140,8 @@ fn daemon_by_design_excluded() {
 // Go: TestCommandLineFallsBackToCommand.
 #[test]
 fn command_line_falls_back_to_command() {
-    let a = proc(10, 1, 1, HOUR);
-    let b = Info { full_command_line: "cmd --flag".into(), ..proc(11, 1, 1, HOUR) };
+    let a = Info { bsd_name: "cmd".into(), ..proc(10, 1, 1, HOUR) };
+    let b = Info { bsd_name: "cmd".into(), full_command_line: "cmd --flag".into(), ..proc(11, 1, 1, HOUR) };
     let res = find(&[a, b], &cwds([(10, "/r"), (11, "/r")]), &opts(&["/r"], None));
     let got: BTreeMap<i64, String> = res.groups[0].processes.iter().map(|p| (p.pid, p.command_line.clone())).collect();
     assert_eq!(got, BTreeMap::from([(10, "cmd".to_string()), (11, "cmd (arguments not shown)".to_string())]));
@@ -391,6 +391,17 @@ fn attach_origins_no_parent_and_unrecorded_parent() {
     assert!(o.known && parent.command == "sshd" && !parent.alive && o.session.is_none(), "unrecorded parent origin = {o:?}");
 }
 
+#[test]
+fn a_recorded_ancestor_without_a_name_shows_no_argument() {
+    for (os, command, line, want) in
+        [(Kind::Darwin, "", "FAKESECRET --x", "unknown"), (Kind::Darwin, "sh", "FAKESECRET --x", "sh"), (Kind::Linux, "sh", "sh --x", "sh")]
+    {
+        let mut a = Ancestor { command: command.into(), command_line: line.into(), ..Ancestor::default() };
+        a.hide_arguments(os);
+        assert_eq!((a.command, a.command_line), (want.to_string(), format!("{want} (arguments not shown)")));
+    }
+}
+
 // Go: TestAttachOriginsUnavailable.
 #[test]
 fn attach_origins_unavailable() {
@@ -443,7 +454,7 @@ fn build_report_defaults_and_no_daemon() {
         eval_symlinks: None,
         origins: Some(&spy),
         roles: None,
-        shown: &crate::outline::of_unread,
+        shown: &|p| crate::outline::of_unread(Kind::Linux, p),
     };
     let opts = ReportOptions { roots: vec![], min_age: Duration::from_secs(60), no_daemon: true, ..ReportOptions::default() };
     let rep = build_report(&opts, &deps).expect("report");

@@ -190,8 +190,8 @@ pub fn resolve(weights: &BTreeMap<i64, i64>, procs: &[Info]) -> Vec<Client> {
                 c.share = w as f64 / total as f64;
             }
             if let Some(p) = by_pid.get(&pid) {
-                c.name = proc_name(p);
-                c.command_line = outline::of_unread(p).1;
+                c.name = outline::kernel_name(p);
+                c.command_line = outline::of_unread(Kind::Darwin, p).1;
                 c.chain = parent_chain(p, &by_pid);
                 c.launcher = launcher_of(&c.chain);
             }
@@ -202,9 +202,9 @@ pub fn resolve(weights: &BTreeMap<i64, i64>, procs: &[Info]) -> Vec<Client> {
     clients
 }
 
-/// Go's `procName`: the executable's base name (the kernel cuts `comm` at 16 characters). Without
-/// a path from the kernel it is the name that the process gave itself.
-pub fn proc_name(p: &Info) -> String {
+/// Go's `procName`: the executable's base name, and without a path from the kernel the name that the
+/// process gave itself. That one can be anything, so this is only to compare with, not to show.
+fn proc_name(p: &Info) -> String {
     if !p.executable_path.is_empty() {
         return gopath::base(&p.executable_path);
     }
@@ -220,7 +220,7 @@ fn parent_chain(p: &Info, by_pid: &BTreeMap<i64, &Info>) -> Vec<ProcRef> {
     while cur.ppid > 1 && !seen.contains(&cur.ppid) {
         let Some(parent) = by_pid.get(&cur.ppid) else { break };
         seen.insert(parent.pid);
-        chain.push(ProcRef { pid: parent.pid, name: proc_name(parent) });
+        chain.push(ProcRef { pid: parent.pid, name: outline::kernel_name(parent) });
         cur = parent;
     }
     chain
