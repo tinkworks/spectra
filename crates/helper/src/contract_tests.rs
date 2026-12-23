@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Deserialize;
-use spectra_base::clock::FakeClock;
+use spectra_base::clock::{Clock, FakeClock, elapsed};
 use spectra_base::hostos::Kind;
 use spectra_contract::Case;
 
@@ -73,7 +73,7 @@ pub fn build(case: &Case, input: &Input) -> Built {
     let clock = Arc::new(FakeClock::new(jiff::Timestamp::UNIX_EPOCH));
     let d = Arc::new(Dispatcher::new());
     d.set_audit_writer(Box::new(audit.clone()));
-    d.set_clock(Arc::clone(&clock) as Arc<dyn spectra_base::clock::Clock>);
+    d.set_clock(Arc::clone(&clock) as Arc<dyn Clock>);
     if input.rate_limit > 0 {
         d.set_rate_limit(input.rate_limit, Duration::from_secs(60));
     }
@@ -100,7 +100,7 @@ pub fn build(case: &Case, input: &Input) -> Built {
             host: kind(&input.host),
             runner: Some(Arc::clone(&replay) as Arc<dyn spectra_base::proc::Runner>),
             fs: Some(Arc::clone(&fs) as Arc<dyn launchd::LaunchdFs>),
-            clock: Some(Arc::clone(&clock) as Arc<dyn spectra_base::clock::Clock>),
+            clock: Some(Arc::clone(&clock) as Arc<dyn Clock>),
             random: Some(Arc::new(CountingRandom::default())),
             is_admin: Some(admin_answers(input.admin.clone().unwrap_or_default())),
             ..launchd::Options::default()
@@ -147,7 +147,10 @@ pub fn run_case(case: &Case) -> String {
     let mut done = Vec::new();
     let mut seen = 0;
     for step in &input.steps {
-        w.clock.set(step.now.parse().unwrap_or_else(|e| panic!("{}: now: {e}", case.name)));
+        let now: jiff::Timestamp = step.now.parse().unwrap_or_else(|e| panic!("{}: now: {e}", case.name));
+        // Time passes between steps: the elapsed time moves with the clock.
+        w.clock.advance(elapsed(now, w.clock.now()).unwrap_or_default());
+        w.clock.set(now);
         if let Some(nodes) = &step.fs {
             w.fs.replace(nodes);
         }

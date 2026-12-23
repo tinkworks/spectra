@@ -264,7 +264,10 @@ streams: framing makes recovery from partial reads trivial.
   capability negotiation.
 - **Rate limiting** is enforced per caller UID in the helper dispatcher.
   The installed helper allows 120 requests per minute per UID before
-  returning a JSON-RPC rate-limit error.
+  returning a JSON-RPC rate-limit error. This limit and those of the
+  launchd and systemd methods count elapsed time, so setting the clock
+  does not end or extend a window. Time the machine is asleep does not
+  count, so a window lasts longer across a sleep.
 
 ## What the local CLI does without the helper
 

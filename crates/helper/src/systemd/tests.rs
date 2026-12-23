@@ -403,6 +403,33 @@ fn changes_are_rate_limited() {
     assert_eq!(e.code, Some(CODE_RATE_LIMITED));
 }
 
+/// Fills each limit and sets the clock forward and back an hour: only elapsed time opens the next
+/// window.
+#[test]
+fn setting_the_clock_does_not_move_the_limits() {
+    type Call<'a> = &'a dyn Fn() -> Option<HandlerError>;
+    let r = rig();
+    let start = r.clock.now();
+    let hour = Duration::from_secs(3600);
+    let prepare = || r.svc.handle_prepare(1000, Some(br#"{"unit":"foo.service","action":"disable"}"#)).err();
+    let execute = || r.svc.execute(1000, "disable", "nope").err();
+    let calls: [(Call, u32, u64); 2] = [(&prepare, 30, 60), (&execute, 10, 600)];
+    for (call, max, window) in calls {
+        let limited = || call().is_some_and(|e| e.code == Some(CODE_RATE_LIMITED));
+        r.clock.set(start);
+        for i in 0..max {
+            assert!(call().is_none(), "request {i} of {max}");
+        }
+        r.clock.set(start + hour);
+        assert!(limited(), "{max}: a step forward does not end the window");
+        r.clock.set(start - hour);
+        r.clock.advance(Duration::from_secs(window - 1));
+        assert!(limited(), "{max}: a second is left");
+        r.clock.advance(Duration::from_secs(1));
+        assert!(!limited(), "{max}: the next window opens on time after a step back");
+    }
+}
+
 #[test]
 fn the_methods_are_unsupported_off_linux() {
     let d = Dispatcher::new();

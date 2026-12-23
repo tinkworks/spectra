@@ -352,7 +352,7 @@ impl Service {
     fn handle_prepare(&self, uid: u32, params: Option<&[u8]>) -> HandlerResult {
         self.unsupported()?;
         let (label, action) = decode_prepare_params(params.unwrap_or_default())?;
-        if !self.prepare_limit.allow(uid, self.now()) {
+        if !self.prepare_limit.allow(uid, self.clock.steady()) {
             return Err(HandlerError::rpc(CODE_RATE_LIMITED, "too many prepare requests; try again in a minute"));
         }
         let res = self.prepare(uid, &label, &action).map_err(HandlerError::internal)?;
@@ -439,7 +439,7 @@ impl Service {
             ..AuditLine::default()
         };
         let now = self.now();
-        if !self.change_limit.allow(uid, now) {
+        if !self.change_limit.allow(uid, self.clock.steady()) {
             (line.outcome, line.message) = (outcome::ERROR.into(), "rate limit exceeded".into());
             self.write_audit(line);
             return Err(HandlerError::rpc(CODE_RATE_LIMITED, "too many changes; try again in 10 minutes"));
