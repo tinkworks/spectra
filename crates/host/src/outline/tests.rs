@@ -118,12 +118,33 @@ fn an_empty_first_argument_is_not_the_flag_after_it() {
         (program("srv", "srv", exe), "--key|/tmp/hunter2", "/opt/srv (1 more argument)"),
         (program("srv", "", ""), "--key|/tmp/hunter2", "srv (1 more argument)"),
         (program("zsh", "zsh", "/bin/zsh"), "-zsh|/tmp/a", "-zsh /tmp/a"),
+        // The value of a flag isn't a subcommand either.
+        (program("git", "git", "/usr/bin/git"), "--token|hunter", "/usr/bin/git (1 more argument)"),
+        (program("git", "git", "/usr/bin/git"), "|push", "/usr/bin/git push"),
     ] {
         assert_eq!(outline(&program, &argv(line)), want, "{line}");
     }
     let unknown = program("srv", "", "");
     assert_eq!(unread(&unknown, " hunter2 /tmp/x"), "srv (arguments not shown)");
     assert_eq!(unread(&unknown, "--hunter2 /tmp/x"), "srv (arguments not shown)");
+}
+
+#[test]
+fn an_environment_variable_is_not_a_name() {
+    // What `ps` gives for an empty `argv[0]` without arguments, when the kernel has no name either.
+    for (command, line, want) in [
+        ("TOKEN=hunter2", "TOKEN=hunter2", UNKNOWN),
+        ("hunter2", "TOKEN=x/hunter2", UNKNOWN),
+        ("hunter2", "MY TOKEN=x y/hunter2", UNKNOWN),
+        ("srv", "/opt/x/srv --dir=/opt/x/srv", "srv"),
+        ("srv", "/opt/My App/srv --key=x", "srv"),
+        // A Linux process can have a name that isn't in its line.
+        ("MainThread", "node --x=y", "MainThread"),
+    ] {
+        let p = Info { command: command.into(), full_command_line: line.into(), ..Info::default() };
+        assert_eq!(Program::from_info(&p).name(), want, "{line}");
+        assert!(!of_unread(&p).0.contains("hunter2") && !of_unread(&p).1.contains("hunter2"), "{line}");
+    }
 }
 
 #[test]

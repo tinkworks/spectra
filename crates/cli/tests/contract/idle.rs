@@ -81,5 +81,5 @@ fn idle_asks_the_daemon_first_like_go() {
 /// the root checks, and its flag errors.
 #[test]
 fn idle_matches_go_through_dispatch() {
-    replay_cases("idle", 27, &idle_ctx);
+    replay_cases("idle", 28, &idle_ctx);
 }

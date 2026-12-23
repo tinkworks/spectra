@@ -37,7 +37,7 @@ path. The names must be the same, except for upper and lower case, a login shell
 dash in front, and a name that the kernel cut short. A folder in `argv[0]` must be the
 executable's too; when the kernel gives no path, it is shown only if it would be as
 an argument. When the kernel gives neither a name nor a path, the name that the
-process gave itself is shown if it is plain. Where the arguments can't be read (another user's process on macOS, an
+process gave itself is shown if it is plain and not from the value of a `KEY=value`. Where the arguments can't be read (another user's process on macOS, an
 older daemon's record), only the program is shown, with `(arguments not shown)`.
 A file or folder name that is itself a secret still shows, as it does in `cwd`.
 `--full-command-lines` shows every argument, for a person at their own terminal.
