@@ -296,6 +296,7 @@ filled! {
 filled! {
     idle::Report {
         roots, pids, min_age_seconds, max_cpu_pct, window_ms, cpu_basis, incomplete, hint, result, limitations,
+        arguments_left_out,
     }
     idle::FindResult { holders, checked, young, busy, unmeasured, nested, missing_pids }
     idle::Holder {

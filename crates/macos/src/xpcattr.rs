@@ -202,7 +202,8 @@ pub fn resolve(weights: &BTreeMap<i64, i64>, procs: &[Info]) -> Vec<Client> {
     clients
 }
 
-/// Go's `procName`: the executable's base name (the kernel cuts `comm` at 16 characters).
+/// Go's `procName`: the executable's base name (the kernel cuts `comm` at 16 characters). Without
+/// a path from the kernel it is the name that the process gave itself.
 pub fn proc_name(p: &Info) -> String {
     if !p.executable_path.is_empty() {
         return gopath::base(&p.executable_path);

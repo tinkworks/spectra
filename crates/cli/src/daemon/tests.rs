@@ -495,6 +495,26 @@ fn on_background_thread() -> bool {
     name.is_some_and(|n| n == spectra_host::hostload::tracker::TRACKER_THREAD || n == super::loadtable::REFRESH_THREAD)
 }
 
+/// `spectra idle` takes this daemon's answer, as it says that command lines leave arguments out.
+#[test]
+fn the_daemon_marks_its_idle_answer() {
+    let host = Ctx { os: Kind::current(), ..Ctx::system("dev") };
+    let live = LiveDaemon::start_with("idle", "dev", |server| {
+        let opts = spectra_daemon::daemonhost::Options {
+            collectors: collectors::host_collectors(&host),
+            clock: Arc::clone(&host.clock),
+            timeout: Duration::ZERO,
+            answer_within: Duration::ZERO,
+            alerts: None,
+        };
+        Arc::new(spectra_daemon::daemonhost::Service::new(opts)).register(server);
+    });
+    let opts = crate::idle::Options { pids: vec![1], window: Duration::from_millis(100), ..crate::idle::Options::default() };
+    let mut err = Vec::new();
+    let report = crate::reports::idle_via_daemon(&live.ctx("dev"), &opts, &mut err);
+    assert!(report.is_some_and(|r| r.arguments_left_out), "{}", String::from_utf8_lossy(&err));
+}
+
 /// Counts the `ps` and `lsof` runs made outside the daemon's background threads, that is by a call.
 struct CallSpawns {
     inner: Arc<dyn spectra_base::proc::Runner>,

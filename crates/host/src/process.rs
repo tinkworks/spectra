@@ -29,7 +29,9 @@ use spectra_base::proc::{CancelToken, Cmd, Runner};
 use crate::classify::{self, App, Cancelled, Classifier, Role, Runtime, Signing};
 use crate::goerr;
 
-pub use argv::{MAX_ARGV_BYTES, MAX_ARGV_COUNT, argv as host_argv_for, argv_matches, host_argv, parse_proc_args2, split_cmdline};
+pub use argv::{
+    MAX_ARGV_BYTES, MAX_ARGV_COUNT, after_exec_path, argv as host_argv_for, argv_matches, host_argv, parse_proc_args2, split_cmdline,
+};
 pub use deep::{is_log_shaped_path, parse_lsof_deep};
 pub use family::{
     FAMILY_BROWSER, FAMILY_BUILD, FAMILY_EMULATOR, FAMILY_OTHER, FAMILY_SIMULATOR, FAMILY_XCODE, Family, Member, group_families,

@@ -35,6 +35,10 @@ pub struct Report {
     pub result: FindResult,
     #[serde(deserialize_with = "gojson::null_as_zero")]
     pub limitations: Vec<String>,
+    /// Set in a daemon's answer: `command_line` leaves arguments out, see [`crate::outline`]. A
+    /// daemon from before this field may send them whole, so the caller measures itself.
+    #[serde(skip_serializing_if = "gojson::is_empty")]
+    pub arguments_left_out: bool,
 }
 
 /// The caveat list every report carries.

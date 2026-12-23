@@ -61,11 +61,42 @@ fn a_program_cannot_name_itself() {
         ("srv\u{1b}[2J", program("srv\u{1b}[2J", "sr\u{1b}v", ""), "sr?v"),
         // Its own name in another form.
         ("-zsh", program("-zsh", "zsh", "/bin/zsh"), "-zsh"),
-        ("python3", program("python3", "Python", "/opt/P/Python"), "python3"),
+        ("python3", program("python3", "python3", "/opt/P/Python"), "python3"),
+        ("python", program("python", "", "/opt/P/Python"), "python"),
+        // This one could hold more than the kernel has.
+        ("python3", program("python3", "Python", "/opt/P/Python"), "/opt/P/Python"),
         ("/opt/a-program-with-a-long-name", program("", "a-program-with-a", ""), "/opt/a-program-with-a-long-name"),
         ("/Apps/My App", program("My App", "My App", "/Apps/My App"), "/Apps/My App"),
         // Neither name from the kernel: a plain one is taken.
         ("/opt/x/srv", program("srv", "", ""), "/opt/x/srv"),
+        ("hunter2/srv", program("srv", "", ""), "srv"),
+        ("--key=hunter2", program("srv", "", ""), "srv"),
+        ("-phunter2", program("-phunter2", "", ""), "unknown"),
+        // The executable's name in a folder of the process's choice.
+        ("/tmp/hunter2/srv", program("srv", "srv", exe), exe),
+        ("hunter2/srv", program("srv", "srv", exe), exe),
+        ("./hunter2/../srv", program("srv", "srv", exe), exe),
+        ("hunter2/srv", program("srv", "srv", ""), "srv"),
+        ("/hunter2/srv", program("srv", "srv", ""), "srv"),
+        ("/tmp/srv", program("srv", "srv", ""), "/tmp/srv"),
+        ("./srv", program("srv", "", exe), "./srv"),
+        ("../bin/srv", program("srv", "", exe), "../bin/srv"),
+        ("opt/x/bin/srv", program("srv", "", exe), "opt/x/bin/srv"),
+        ("a/opt/x/bin/srv", program("srv", "", exe), exe),
+        ("/opt/x/bin/srv2", program("srv2", "srv2", exe), "/opt/x/bin/srv2"),
+        ("/srv", program("srv", "", "/srv"), "/srv"),
+        // Digits at the end, and more than a dash before.
+        ("srv31337", program("srv31337", "srv", exe), exe),
+        ("srv31337", program("srv31337", "srv", ""), "srv"),
+        ("srv.4.2", program("srv.4.2", "", exe), exe),
+        ("--srv", program("--srv", "srv", exe), exe),
+        // Longer than a name that the kernel didn't cut, or than one that the path has whole.
+        ("a-long-server-hunter2", program("", "a-long-server-", ""), "a-long-server-"),
+        ("a-program-of-17-bhunter2", program("", "a-program-of-17-b", ""), "a-program-of-17-b"),
+        ("a-long-server-xhunter2", program("", "a-long-server-x", "/opt/a-long-server-x"), "/opt/a-long-server-x"),
+        ("a-long-server-x-and-more", program("", "a-long-server-x", "/opt/a-long-server-x-and-more"), "a-long-server-x-and-more"),
+        ("a-long-server-x", program("a-long-server-x", "", "/opt/a-long-server-x-and-more"), "a-long-server-x"),
+        ("a-long-server-", program("a-long-server-", "", "/opt/a-long-server-x"), "/opt/a-long-server-x"),
     ] {
         assert_eq!(outline(&program, &[argv0.to_string()]), want, "{argv0} {program:?}");
         assert!(!program.name().contains("hunter2") || program.kernel.is_empty() && program.exe.is_empty(), "{program:?}");
@@ -75,6 +106,24 @@ fn a_program_cannot_name_itself() {
     assert_eq!(program("srv: hunter2", "", "").name_beside(""), UNKNOWN);
     assert_eq!(program("My App", "My App", "").name(), "My App");
     assert_eq!(program("srv --password hunter2", "", "").name(), UNKNOWN);
+}
+
+#[test]
+fn an_empty_first_argument_is_not_the_flag_after_it() {
+    let exe = "/opt/srv";
+    for (program, line, want) in [
+        (program("srv", "", exe), "|--key|/tmp/hunter2", "/opt/srv (2 more arguments)"),
+        (program("srv", "srv", ""), "|/tmp/a", "srv /tmp/a"),
+        // A line that lost the empty argument.
+        (program("srv", "srv", exe), "--key|/tmp/hunter2", "/opt/srv (1 more argument)"),
+        (program("srv", "", ""), "--key|/tmp/hunter2", "srv (1 more argument)"),
+        (program("zsh", "zsh", "/bin/zsh"), "-zsh|/tmp/a", "-zsh /tmp/a"),
+    ] {
+        assert_eq!(outline(&program, &argv(line)), want, "{line}");
+    }
+    let unknown = program("srv", "", "");
+    assert_eq!(unread(&unknown, " hunter2 /tmp/x"), "srv (arguments not shown)");
+    assert_eq!(unread(&unknown, "--hunter2 /tmp/x"), "srv (arguments not shown)");
 }
 
 #[test]

@@ -60,7 +60,7 @@ fn load_asks_the_daemon_first_like_go() {
 #[test]
 fn idle_asks_the_daemon_first_like_go() {
     let cases = spectra_contract::cases("idle-daemon");
-    assert_eq!(cases.len(), 9, "idle-daemon: a case was added or removed");
+    assert_eq!(cases.len(), 10, "idle-daemon: a case was added or removed");
     let failed: Vec<String> = cases
         .iter()
         .filter_map(|case| {
