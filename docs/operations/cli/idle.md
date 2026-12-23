@@ -6,7 +6,9 @@ under a root or named by pid that are older than `--min-age` and that, with
 all their descendants, used under `--max-cpu` percent of one CPU (summed) over
 the `--window` sample. Each has its parent chain, descendants and cheap wait
 evidence (Linux `wchan`; open files named like locks). Of its command line only
-what [`spectra orphans`](orphans.md) shows by default is shown. A daemon started
+what [`spectra orphans`](orphans.md) shows by default is shown. The names of a holder,
+its parents and its descendants follow the same rule, so a script shows as its
+interpreter, and a process without a name to show as `unknown`. A daemon started
 before an upgrade may still send whole command lines, secrets included. Its answer
 lacks `arguments_left_out`, so `spectra idle` drops it, says on stderr that the daemon
 needs a restart, and measures by itself, which takes a second window. Nothing is killed.

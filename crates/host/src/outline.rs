@@ -87,7 +87,8 @@ impl Program {
     }
 
     pub fn from_info(p: &Info) -> Program {
-        Program { given: p.command.clone(), kernel: p.bsd_name.clone(), exe: p.executable_path.clone() }
+        let given = if is_from_assignment(&p.command, &p.full_command_line) { String::new() } else { p.command.clone() };
+        Program { given, kernel: p.bsd_name.clone(), exe: p.executable_path.clone() }
     }
 
     fn exe_name(&self) -> &str {
@@ -168,7 +169,7 @@ pub fn outline(program: &Program, argv: &[String]) -> String {
         let (before, arg) = (&pair[0], pair[1].as_str());
         // What follows a flag can be its value.
         let after_flag = before.starts_with('-') && !(i == 0 && is_program);
-        if (i == 0 && subcommands && is_subcommand(arg)) || (is_path(arg) && !after_flag) {
+        if !after_flag && ((i == 0 && subcommands && is_subcommand(arg)) || is_path(arg)) {
             shown.push(arg.to_string());
         }
     }
@@ -218,6 +219,15 @@ pub fn of_unread(p: &Info) -> (String, String) {
 /// The argv of a Linux process, from `/proc/<pid>/cmdline`.
 pub fn linux_argv(fs: &dyn Fs, pid: i64) -> Vec<String> {
     fs.read(Path::new(&format!("/proc/{pid}/cmdline"))).map(|b| process::split_cmdline(&b)).unwrap_or_default()
+}
+
+/// Whether a listed name is the end of a `KEY=/some/value` in its line. For an empty `argv[0]`
+/// macOS's `ps` gives the next string as the program, without arguments an environment variable.
+fn is_from_assignment(name: &str, line: &str) -> bool {
+    let Some((before, value)) = line.split_once('=') else { return false };
+    let before = before.rsplit_once(char::is_whitespace).map_or("", |(b, _)| b);
+    let has = |s: &str| s.split(|c: char| c == '/' || c.is_whitespace()).any(|part| part == name);
+    has(value) && !has(before)
 }
 
 fn plain(s: &str) -> bool {

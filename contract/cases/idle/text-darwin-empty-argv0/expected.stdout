@@ -1,0 +1,7 @@
+Idle holders under pids 61 (alive >= 600s, tree CPU < 1.00% over 5000ms):
+  61  user  slot  age 43m25s  cpu 0.00% (tree 0.00%)
+      cmd: /usr/local/bin/slot (arguments not shown)
+      parents: sh (60) <- launchd (1)
+      child 62  cat  cpu 0.00%
+        lock file: /Users/user/wts/lane1/slot.lock
+      child 63  unknown  cpu 0.00%

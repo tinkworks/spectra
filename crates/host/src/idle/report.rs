@@ -1,6 +1,6 @@
 //! The document `spectra idle --json` prints (Go's `report.go`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::time::Duration;
 
@@ -101,10 +101,13 @@ pub type CwdResult = Result<(BTreeMap<i64, String>, bool), String>;
 /// What stating a root answers.
 pub type StatFn<'a> = &'a dyn Fn(&str) -> io::Result<FileInfo>;
 
+/// The name and the outline that may be shown of a process.
+pub type ShownFn<'a> = &'a dyn Fn(&Info) -> (String, String);
+
 /// The seams [`build_report`] uses so tests need no real host.
 pub struct ReportDeps<'a> {
-    /// The name and the outline of a holder's command line, see [`crate::outline`].
-    pub shown: &'a dyn Fn(&Info) -> (String, String),
+    /// The name and the outline of a process's command line, see [`crate::outline`].
+    pub shown: ShownFn<'a>,
     pub sample: &'a dyn Fn(Duration) -> Result<Sample, String>,
     /// Working directories and whether some could not be read.
     pub cwds: &'a dyn Fn(&[Info]) -> CwdResult,
@@ -186,11 +189,7 @@ fn collect(opts: &ReportOptions, deps: &ReportDeps<'_>) -> Result<Report, String
             under: deps.under,
         },
     );
-    for h in &mut rep.result.holders {
-        if let Some(p) = s.procs.iter().find(|p| p.pid == h.pid) {
-            (h.command, h.command_line) = (deps.shown)(p);
-        }
-    }
+    show_names(&mut rep.result, &s.procs, deps.shown);
     if !rep.result.holders.is_empty() {
         let waits = (deps.waits)(&rep.result.pids());
         rep.result.attach_waits(&waits);
@@ -199,6 +198,23 @@ fn collect(opts: &ReportOptions, deps: &ReportDeps<'_>) -> Result<Report, String
         return Err(e);
     }
     Ok(rep)
+}
+
+/// Replaces every name from the listing, which can be an argument or an environment variable, with
+/// one that may be shown. Holders share ancestors, so each process is asked for once.
+fn show_names(res: &mut FindResult, procs: &[Info], shown: ShownFn<'_>) {
+    let by_pid: HashMap<i64, &Info> = procs.iter().map(|p| (p.pid, p)).collect();
+    let mut seen = HashMap::new();
+    let mut of = |pid: i64| seen.entry(pid).or_insert_with(|| by_pid.get(&pid).map(|p| shown(p)).unwrap_or_default()).clone();
+    for h in &mut res.holders {
+        (h.command, h.command_line) = of(h.pid);
+        for l in &mut h.chain {
+            l.command = of(l.pid).0;
+        }
+        for d in &mut h.descendants {
+            d.command = of(d.pid).0;
+        }
+    }
 }
 
 fn resolve_roots(roots: &[String], deps: &ReportDeps<'_>) -> Vec<Root> {
