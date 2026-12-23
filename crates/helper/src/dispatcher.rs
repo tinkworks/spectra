@@ -17,6 +17,7 @@ use spectra_base::gojson::{self, GoTime};
 use spectra_host::helperclient::{read_message, write_message};
 
 use crate::jsonin;
+use crate::launchd::token::SlidingLimiter;
 use crate::session::SessionCtx;
 
 /// JSON-RPC: the request was not JSON.
@@ -107,19 +108,13 @@ impl AuditLog {
     }
 }
 
-struct RateLimiter {
-    max: usize,
-    window: Duration,
-    seen: HashMap<u32, Vec<Timestamp>>,
-}
-
 /// Routes length-framed JSON-RPC 2.0 requests to registered methods.
 pub struct Dispatcher {
     handlers: RwLock<HashMap<String, Entry>>,
     running: Running,
     audit: Arc<AuditLog>,
     clock: RwLock<Arc<dyn Clock>>,
-    limit: Mutex<Option<RateLimiter>>,
+    limit: Mutex<Option<SlidingLimiter>>,
 }
 
 impl Default for Dispatcher {
@@ -243,21 +238,12 @@ impl Dispatcher {
     /// A per-uid sliding-window limit; `max` of 0 or a zero `window` turns it off.
     pub fn set_rate_limit(&self, max: usize, window: Duration) {
         let mut l = self.limit.lock().unwrap_or_else(PoisonError::into_inner);
-        *l = (max > 0 && !window.is_zero()).then(|| RateLimiter { max, window, seen: HashMap::new() });
+        *l = (max > 0 && !window.is_zero()).then(|| SlidingLimiter::new(max, window));
     }
 
-    fn allow(&self, uid: u32, now: Timestamp) -> bool {
-        let mut l = self.limit.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(l) = l.as_mut() else { return true };
-        let window = i128::try_from(l.window.as_nanos()).unwrap_or(i128::MAX);
-        let cutoff = now.as_nanosecond().saturating_sub(window);
-        let hits = l.seen.entry(uid).or_default();
-        hits.retain(|t| t.as_nanosecond() > cutoff);
-        if hits.len() >= l.max {
-            return false;
-        }
-        hits.push(now);
-        true
+    fn allow(&self, uid: u32) -> bool {
+        let l = self.limit.lock().unwrap_or_else(PoisonError::into_inner);
+        l.as_ref().is_none_or(|l| l.allow(uid, self.clock().steady()))
     }
 
     fn audit_request(&self, start: Timestamp, uid: u32, method: &str, ok: bool, msg: &str) {
@@ -284,7 +270,7 @@ impl Dispatcher {
             self.audit_request(start, uid, &req.method, false, "invalid request");
             return error_response(req.id, CODE_INVALID_REQUEST, "invalid request");
         }
-        if !self.allow(uid, start) {
+        if !self.allow(uid) {
             self.audit_request(start, uid, &req.method, false, "rate limit exceeded");
             return error_response(req.id, CODE_RATE_LIMITED, "rate limit exceeded");
         }

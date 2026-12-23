@@ -177,11 +177,12 @@ impl<B: Bound> TokenStore<B> {
     }
 }
 
-/// A per-uid sliding-window rate limit (Go's `slidingLimiter`).
+/// A per-uid sliding-window rate limit (Go's `slidingLimiter`). It counts elapsed time
+/// ([`spectra_base::clock::Clock::steady`]), so setting the clock neither ends nor extends a window.
 pub struct SlidingLimiter {
     max: usize,
     window: Duration,
-    seen: Mutex<HashMap<u32, Vec<Timestamp>>>,
+    seen: Mutex<HashMap<u32, Vec<Duration>>>,
 }
 
 impl SlidingLimiter {
@@ -189,12 +190,12 @@ impl SlidingLimiter {
         SlidingLimiter { max, window, seen: Mutex::new(HashMap::new()) }
     }
 
-    pub fn allow(&self, uid: u32, now: Timestamp) -> bool {
+    /// Whether `uid` may make one more request at `now`, a reading of the steady clock; counts it
+    /// if so.
+    pub fn allow(&self, uid: u32, now: Duration) -> bool {
         let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
-        let window = i128::try_from(self.window.as_nanos()).unwrap_or(i128::MAX);
-        let cutoff = now.as_nanosecond().saturating_sub(window);
         let hits = seen.entry(uid).or_default();
-        hits.retain(|t| t.as_nanosecond() > cutoff);
+        hits.retain(|t| now.saturating_sub(*t) < self.window);
         if hits.len() >= self.max {
             return false;
         }

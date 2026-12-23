@@ -142,6 +142,25 @@ fn rate_limits_per_uid() {
 }
 
 #[test]
+fn setting_the_clock_does_not_move_the_rate_limit() {
+    let d = Dispatcher::new();
+    let start = Timestamp::from_second(1_777_982_400).expect("time");
+    let clock = Arc::new(spectra_base::clock::FakeClock::new(start));
+    d.set_clock(Arc::clone(&clock) as Arc<dyn Clock>);
+    d.set_rate_limit(1, Duration::from_secs(60));
+    d.register("helper.ok", |_, _| encode(&true));
+    let limited = || String::from_utf8_lossy(&d.handle(501, br#"{"jsonrpc":"2.0","id":1,"method":"helper.ok"}"#)).contains("-32001");
+    assert!(!limited());
+    clock.set(start + Duration::from_secs(3600));
+    assert!(limited(), "a step forward does not end the window");
+    clock.set(start - Duration::from_secs(3600));
+    clock.advance(Duration::from_millis(59_999));
+    assert!(limited(), "a millisecond is left");
+    clock.advance(Duration::from_millis(1));
+    assert!(!limited(), "the next window opens on time after a step back");
+}
+
+#[test]
 fn registering_a_method_twice_panics() {
     let d = Dispatcher::new();
     d.register("helper.ok", |_, _| encode(&true));

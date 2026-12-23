@@ -206,11 +206,47 @@ fn the_token_store_evicts_a_callers_oldest_at_five() {
 #[test]
 fn the_sliding_limit_is_per_uid() {
     let l = SlidingLimiter::new(2, Duration::from_secs(60));
-    let t = Timestamp::from_second(1_800_000_000).expect("time");
+    let t = Duration::ZERO;
     assert!(l.allow(1, t) && l.allow(1, t) && !l.allow(1, t));
     assert!(l.allow(2, t));
-    assert!(!l.allow(1, t.checked_add(jiff::SignedDuration::from_millis(59_999)).expect("time")));
-    assert!(l.allow(1, t.checked_add(jiff::SignedDuration::from_secs(60)).expect("time")), "a hit a whole window old has expired");
+    assert!(!l.allow(1, Duration::from_millis(59_999)));
+    assert!(l.allow(1, Duration::from_secs(60)), "a hit a whole window old has expired");
+}
+
+/// Fills each limit and sets the clock forward and back an hour: only elapsed time opens the next
+/// window. Nobody is an admin here, so no request gets past that check to a command or a file.
+#[test]
+fn setting_the_clock_does_not_move_the_limits() {
+    type Call<'a> = &'a dyn Fn() -> Option<HandlerError>;
+    let start = Timestamp::from_second(1_800_000_000).expect("time");
+    let hour = Duration::from_secs(3600);
+    let clock = Arc::new(spectra_base::clock::FakeClock::new(start));
+    let opts = Options {
+        os: Kind::Darwin,
+        host: Kind::Darwin,
+        runner: Some(Arc::new(FakeRunner::new())),
+        clock: Some(Arc::clone(&clock) as Arc<dyn Clock>),
+        is_admin: Some(Arc::new(|_| Ok(false))),
+        ..Options::default()
+    };
+    let svc = Service::new(opts, crate::dispatcher::Dispatcher::new().audit_log());
+    let prepare = || svc.handle_prepare(501, Some(br#"{"label":"com.example.agentd","action":"disable"}"#)).err();
+    let execute = || svc.execute(501, "disable", "nope").err();
+    let calls: [(Call, u32, u64); 2] = [(&prepare, 30, 60), (&execute, 10, 600)];
+    for (call, max, window) in calls {
+        let limited = || call().is_some_and(|e| e.code == Some(CODE_RATE_LIMITED));
+        clock.set(start);
+        for i in 0..max {
+            assert!(call().is_none(), "request {i} of {max}");
+        }
+        clock.set(start + hour);
+        assert!(limited(), "{max}: a step forward does not end the window");
+        clock.set(start - hour);
+        clock.advance(Duration::from_secs(window - 1));
+        assert!(limited(), "{max}: a second is left");
+        clock.advance(Duration::from_secs(1));
+        assert!(!limited(), "{max}: the next window opens on time after a step back");
+    }
 }
 
 // Go: TestLaunchdOneChangeInFlight, over the happy-path case's world.
