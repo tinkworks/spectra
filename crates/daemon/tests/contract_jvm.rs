@@ -15,6 +15,7 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 use spectra_base::clock::FakeClock;
 use spectra_base::proc::CancelToken;
+use spectra_base::testpanic::raise;
 use spectra_contract::Case;
 use spectra_daemon::Paths;
 use spectra_daemon::daemonjvm::{Collectors, JPS_UNAVAILABLE, Options, Service};
@@ -72,7 +73,7 @@ fn tool(kind: &str, token: &CancelToken) -> Result<Box<RawValue>, String> {
             }
             Err("context canceled".into())
         }
-        "panic" => panic!("boom"),
+        "panic" => raise("boom"),
         _ => Err("no such process".into()),
     }
 }
@@ -87,7 +88,7 @@ fn findings(mode: &str, pid: i64, token: &CancelToken) -> Result<Box<RawValue>, 
             }
             Err("context canceled".into())
         }
-        "panic" => panic!("boom"),
+        "panic" => raise("boom"),
         "warn" => Err(format!("pid {pid} is not a running JVM (jvm: jps not found in PATH; toolchain: no JDKs)")),
         _ if pid == 12 || pid == 123 => Ok(raw(&format!("{{\"pid\":{pid},\"findings\":[]}}"))),
         _ => Err(format!("pid {pid} is not a running JVM")),
@@ -141,7 +142,7 @@ fn replay(case: &Case) {
                 if q.is_empty() { ListOutcome { reply_json: "[]".into(), ..ListOutcome::default() } } else { q.remove(0) }
             };
             if !o.panic.is_empty() {
-                panic!("{}", o.panic);
+                raise(&o.panic);
             }
             if o.block {
                 while !token.is_cancelled() {

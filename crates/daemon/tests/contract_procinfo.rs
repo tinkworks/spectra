@@ -15,6 +15,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use spectra_base::proc::CancelToken;
+use spectra_base::testpanic::raise;
 use spectra_contract::Case;
 use spectra_daemon::Paths;
 use spectra_daemon::daemonprocinfo::{Collectors, Options, OwnerQuery, Service};
@@ -49,7 +50,7 @@ struct Input {
 /// the real work would fail with.
 fn work(outcome: &Outcome, token: &CancelToken, missing: &str) -> Result<(), String> {
     if !outcome.panic.is_empty() {
-        panic!("{}", outcome.panic);
+        raise(&outcome.panic);
     }
     if outcome.block {
         while !token.is_cancelled() {

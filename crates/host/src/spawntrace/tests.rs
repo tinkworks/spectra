@@ -484,3 +484,15 @@ fn round_ms_rounds_half_away_from_zero() {
         assert_eq!(summary::round_ms(d), want, "{d}");
     }
 }
+
+#[test]
+fn setting_the_clock_does_not_change_the_trace() {
+    for hours in [-1, 1] {
+        let h = Harness::new(vec![base()], Duration::ZERO);
+        h.clock.step_in_next_advance(jiff::SignedDuration::from_hours(hours));
+        let sleeper = Advance(Arc::clone(&h.clock));
+        let sum = h.run(Duration::from_secs(1), Duration::from_secs(5), 0, &sleeper, &mut |_| {}, None);
+        assert_eq!((sum.polls, sum.skipped_ticks, h.clock.steady()), (6, 0, Duration::from_secs(5)), "{hours} h");
+        assert_eq!((sum.duration, sum.effective_interval), (5_000_000_000, 1_000_000_000), "{hours} h");
+    }
+}

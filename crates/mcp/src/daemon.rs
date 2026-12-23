@@ -11,7 +11,6 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use jiff::Timestamp;
 use serde_json::value::RawValue;
 use spectra_base::clock::Clock;
 use spectra_base::gojson;
@@ -93,17 +92,18 @@ pub struct Link {
 pub struct Call<'a> {
     client: &'a WatchClient,
     clock: &'a dyn Clock,
-    deadline: Timestamp,
+    /// On [`Clock::steady`].
+    deadline: Duration,
 }
 
 impl Call<'_> {
     /// The client, limited to what is left of the deadline; a spent deadline is a timeout.
     fn armed(&self) -> Result<&WatchClient, CallError> {
-        let left = self.deadline.duration_since(self.clock.now());
-        if !left.is_positive() {
+        let left = self.deadline.saturating_sub(self.clock.steady());
+        if left.is_zero() {
             return Err(CallError::Timeout);
         }
-        self.client.set_timeout(left.unsigned_abs());
+        self.client.set_timeout(left);
         Ok(self.client)
     }
 
@@ -166,8 +166,7 @@ impl Link {
     pub fn with<T>(&self, f: impl Fn(&Call<'_>) -> Result<T, CallError>) -> Result<T, Failure> {
         let mut slot = lock(&self.client);
         let clock = self.ctx.clock.as_ref();
-        let budget = jiff::SignedDuration::try_from(self.timeout).unwrap_or(jiff::SignedDuration::MAX);
-        let deadline = clock.now().checked_add(budget).unwrap_or(Timestamp::MAX);
+        let deadline = clock.steady().saturating_add(self.timeout);
         for _ in 0..2 {
             if slot.is_none() {
                 *slot = Some(self.dial().ok_or(Failure::Unavailable)?);

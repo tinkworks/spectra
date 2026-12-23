@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc as std_mpsc;
 
 use spectra_base::clock::{FakeClock, SystemClock};
+use spectra_base::testpanic::raise;
 use spectra_host::classify::{App, Role, Runtime};
 
 use super::*;
@@ -167,7 +168,7 @@ async fn a_panic_is_an_error_for_every_waiter() {
     let (s, _) = service(
         Arc::new(move |_| {
             wait_gate(&rx);
-            panic!("boom")
+            raise("boom")
         }),
         None,
         |_| {},
@@ -375,7 +376,7 @@ async fn a_classifier_error_or_panic_keeps_the_rows_with_a_warning() {
     let calls = Arc::new(AtomicU32::new(0));
     let cases: [(&str, ClassifyFn, &str); 2] = [
         ("error", Arc::new(|_, _| Err("boom".into())), "classify: boom (remaining processes left unknown)"),
-        ("panic", Arc::new(|_, _| panic!("boom")), "classify: classifier panicked: boom (remaining processes left unknown)"),
+        ("panic", Arc::new(|_, _| raise("boom")), "classify: classifier panicked: boom (remaining processes left unknown)"),
     ];
     for (name, f, warning) in cases {
         let (s, _) = service(counting(&calls), Some(f), |_| {});

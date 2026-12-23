@@ -893,7 +893,7 @@ fn under_deadline() {
         exclude_pid: 0,
         eval_symlinks: &eval,
         procs: &procs,
-        deadline: Some(Deadline { clock: &clock, end: Timestamp::UNIX_EPOCH }),
+        deadline: Some(Deadline { clock: &clock, end: Duration::ZERO }),
     };
     let err = f.under(&paths(&["/work/repo"])).expect_err("deadline");
     assert!(err.0.contains("deadline"), "{err}");
@@ -912,4 +912,18 @@ fn path_under_table() {
 #[test]
 fn abs_dirs_joins_and_cleans() {
     assert_eq!(abs_dirs(&paths(&["repo", "/b/../c", "--json"]), "/work"), paths(&["/work/repo", "/c", "/work/--json"]));
+}
+
+#[test]
+fn a_deadline_does_not_move_with_the_wall_clock() {
+    let clock = spectra_base::clock::FakeClock::new(Timestamp::UNIX_EPOCH);
+    let d = Deadline { clock: &clock, end: Duration::from_secs(5) };
+    clock.advance(Duration::from_secs(2));
+    for hours in [-1, 1] {
+        clock.set(Timestamp::UNIX_EPOCH + jiff::SignedDuration::from_hours(hours));
+        assert_eq!((d.err(), d.remaining()), (None, Duration::from_secs(3)), "{hours} h");
+    }
+    clock.set(Timestamp::UNIX_EPOCH - jiff::SignedDuration::from_hours(1));
+    clock.advance(Duration::from_secs(3));
+    assert_eq!(d.err(), Some("context deadline exceeded"));
 }

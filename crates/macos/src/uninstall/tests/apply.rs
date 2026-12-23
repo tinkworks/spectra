@@ -138,6 +138,23 @@ fn quit_terminates_only_identity_matched_processes() {
 }
 
 #[test]
+fn the_wait_for_an_app_to_quit_does_not_move_with_the_wall_clock() {
+    for hours in [-1, 1] {
+        let f = Fx::new();
+        let a = f.foo_app();
+        let p = f.plan(&a.bundle);
+        let exe = format!("{}/Contents/MacOS/Foo", a.bundle);
+        let start = GoTime::utc(f.clock.now() - jiff::SignedDuration::from_hours(1));
+        f.set_procs(move || vec![proc_at(100, "Foo", &exe, start)]);
+        f.runner.on("", "", "kill", &["-TERM", "100"]);
+        f.clock.step_in_next_advance(jiff::SignedDuration::from_hours(hours));
+        let (_, err) = f.apply(&p, ApplyOptions { quit: true, ..ApplyOptions::default() });
+        assert_eq!(kind_of(&err), Some(ErrorKind::QuitTimeout));
+        assert_eq!(f.clock.steady(), std::time::Duration::from_secs(10), "{hours} h");
+    }
+}
+
+#[test]
 fn quit_aborts_when_processes_remain() {
     let f = Fx::new();
     let a = f.foo_app();

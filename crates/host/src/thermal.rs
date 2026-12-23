@@ -288,15 +288,15 @@ impl Collector<'_> {
         let mut worst = first.clone();
         let mut tracker = CounterTracker::new(&first.counters);
         let mut samples = 1;
-        let start = self.clock.now().as_nanosecond();
+        let start = self.clock.steady();
         loop {
-            let remaining = i128::from(duration.0) - (self.clock.now().as_nanosecond() - start);
-            if remaining <= 0 || (self.cancelled)() {
+            let total = Duration::from_nanos(u64::try_from(duration.0).unwrap_or(0));
+            let remaining = total.saturating_sub(self.clock.steady().saturating_sub(start));
+            if remaining.is_zero() || (self.cancelled)() {
                 break;
             }
             // Cap the sleep so the final sample lands inside the requested window.
-            let wait = remaining.min(i128::from(interval.0));
-            self.sleeper.sleep(Duration::from_nanos(u64::try_from(wait).unwrap_or(u64::MAX)));
+            self.sleeper.sleep(remaining.min(Duration::from_nanos(u64::try_from(interval.0).unwrap_or(0))));
             if (self.cancelled)() {
                 break;
             }

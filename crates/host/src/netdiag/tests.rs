@@ -265,3 +265,23 @@ fn live_darwin_verification_stays_on_the_platform_verifier() {
     let got = HostProbes.verify(Kind::Darwin, &[cert("old"), cert("issuing")], "old.example.test", now(), &tz);
     assert!(got.as_ref().is_err_and(|e| !e.contains("current time")), "{got:?}");
 }
+
+#[test]
+fn a_dials_time_limit_does_not_move_with_the_wall_clock() {
+    /// Its wall clock goes forward an hour at each reading.
+    struct Set(std::sync::Mutex<i64>);
+    impl spectra_base::clock::Clock for Set {
+        fn now(&self) -> Timestamp {
+            let mut hours = self.0.lock().expect("hours");
+            *hours += 1;
+            Timestamp::new(*hours * 3600, 0).expect("ts")
+        }
+
+        fn steady(&self) -> Duration {
+            Duration::ZERO
+        }
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = i64::from(listener.local_addr().expect("addr").port());
+    assert_eq!(HostProbes.dial("127.0.0.1", port, Duration::from_secs(10), &Set(std::sync::Mutex::new(0))), Ok(()));
+}

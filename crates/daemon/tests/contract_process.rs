@@ -14,6 +14,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use spectra_base::clock::FakeClock;
+use spectra_base::testpanic::raise;
 use spectra_contract::Case;
 use spectra_daemon::Paths;
 use spectra_daemon::daemonprocess::{ClassifyFn, CollectFn, Collectors, Options, Service};
@@ -110,7 +111,7 @@ fn collector(script: &Shared) -> CollectFn {
             return Err("context canceled".into());
         }
         if !o.panic.is_empty() {
-            panic!("{}", o.panic);
+            raise(&o.panic);
         }
         if !o.error.is_empty() {
             return Err(o.error);
@@ -127,7 +128,7 @@ fn classifier(script: &Shared) -> ClassifyFn {
             return Err("context canceled".into());
         }
         if !o.panic.is_empty() {
-            panic!("{}", o.panic);
+            raise(&o.panic);
         }
         if let Some(a) = &o.apply {
             for (i, r) in rows.iter_mut().enumerate() {

@@ -72,7 +72,7 @@ pub fn collect_with(ctx: &Ctx, opts: &Options, extras: &Extras<'_>) -> Result<Re
     let source = NoDetails(ctx.processes.as_ref());
     let seams = process::Seams { source: &source, ..ctx.process_seams(os) };
     let procs = || process::collect_all(&seams, &CollectOptions::default());
-    let end = ctx.clock.now() + opts.timeout;
+    let end = ctx.clock.steady().saturating_add(opts.timeout);
     let deadline = Deadline { clock: ctx.clock.as_ref(), end };
     let cancelled = || deadline.err().map(str::to_string);
     let sampler = HostSampler {

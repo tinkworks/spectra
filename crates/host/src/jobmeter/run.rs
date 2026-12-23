@@ -80,13 +80,13 @@ struct Ended {
     forwarded: Option<i32>,
 }
 
-/// Elapsed milliseconds from `from` to `to` on the clock.
-fn ms_between(from: jiff::Timestamp, to: jiff::Timestamp) -> i64 {
-    i64::try_from((to.as_nanosecond() - from.as_nanosecond()) / 1_000_000).unwrap_or(i64::MAX)
+/// Milliseconds from `from` to `to`, both on [`Clock::steady`].
+fn ms_between(from: Duration, to: Duration) -> i64 {
+    i64::try_from(to.saturating_sub(from).as_millis()).unwrap_or(i64::MAX)
 }
 
-fn since(p: &Params<'_>, from: jiff::Timestamp) -> Duration {
-    Duration::from_millis(u64::try_from(ms_between(from, p.clock.now())).unwrap_or(0))
+fn since(p: &Params<'_>, from: Duration) -> Duration {
+    p.clock.steady().saturating_sub(from)
 }
 
 /// The tree, and the scans that built it. Until a scan lists the root the tree is a placeholder
@@ -149,7 +149,7 @@ impl Meter {
 /// Starts `cmd` and measures it until it exits. `mark` is put in its environment so descendants
 /// that leave its tree are still counted where the OS can read environments.
 pub fn run_command(spawner: &dyn Spawner, cmd: &Cmd, mark: Mark, p: &Params<'_>) -> Result<Record, Error> {
-    let began = p.clock.now();
+    let began = p.clock.steady();
     let mut job = spawner
         .spawn(cmd, Some((&mark.key, &mark.value)))
         .map_err(|e| Error::Spawn { not_found: e.source.kind() == std::io::ErrorKind::NotFound, message: e.to_string() })?;
@@ -159,7 +159,7 @@ pub fn run_command(spawner: &dyn Spawner, cmd: &Cmd, mark: Mark, p: &Params<'_>)
     let wall = ended
         .exit
         .and_then(|e| e.elapsed)
-        .map_or_else(|| ms_between(began, p.clock.now()), |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+        .map_or_else(|| ms_between(began, p.clock.steady()), |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
     // One more look, now the root is reaped, to see what outlived it and to read the members
     // that were reparented.
     meter.sample(p);
@@ -180,7 +180,7 @@ pub fn run_command(spawner: &dyn Spawner, cmd: &Cmd, mark: Mark, p: &Params<'_>)
 /// A signal reaches each process of the tree on its own, so the job can be gone while the others
 /// are still on their way out: gives them a moment before they are called survivors.
 fn await_signalled(meter: &mut Meter, p: &Params<'_>) {
-    let from = p.clock.now();
+    let from = p.clock.steady();
     for _ in 0..EXITING_LOOKS {
         if meter.tree.survivors() == 0 || since(p, from) >= EXITING_WAIT {
             break;
@@ -193,10 +193,10 @@ fn await_signalled(meter: &mut Meter, p: &Params<'_>) {
 /// Waits for the job, sampling its tree, and passes signals on to it: the first is forwarded and
 /// the job is waited for, the second kills the tree. Always returns what was seen.
 fn wait_for_job(job: &mut dyn Job, meter: &mut Meter, cmd: &Cmd, p: &Params<'_>) -> Result<Ended, Error> {
-    let mut next = p.clock.now() + p.interval;
+    let mut next = p.clock.steady() + p.interval;
     let (mut handled, mut interrupted, mut forwarded) = (0, None, None);
     loop {
-        let until_sample = Duration::from_millis(u64::try_from(ms_between(p.clock.now(), next).max(1)).unwrap_or(1));
+        let until_sample = next.saturating_sub(p.clock.steady()).max(Duration::from_millis(1));
         let slice = SLICE.min(until_sample);
         let exit = if job.blocks() {
             job.wait_timeout(slice)
@@ -217,7 +217,7 @@ fn wait_for_job(job: &mut dyn Job, meter: &mut Meter, cmd: &Cmd, p: &Params<'_>)
             forwarded = pass_on(job, meter, irq, handled, p).or(forwarded);
             handled = irq.count;
         }
-        let now = p.clock.now();
+        let now = p.clock.steady();
         if now >= next {
             meter.sample(p);
             next = now + p.interval;
@@ -244,7 +244,7 @@ fn pass_on(job: &mut dyn Job, meter: &Meter, irq: Interrupt, handled: u32, p: &P
 
 /// Follows `pid` until it exits, `limit` passes or a signal asks to stop.
 pub fn run_pid(pid: i64, limit: Option<Duration>, p: &Params<'_>) -> Result<Record, Error> {
-    let began = p.clock.now();
+    let began = p.clock.steady();
     let rows = p.source.scan().map_err(Error::Scan)?;
     let sem = p.source.semantics();
     let Some(mut tree) = Tracker::begin(pid, &rows, None, sem) else {
@@ -255,7 +255,7 @@ pub fn run_pid(pid: i64, limit: Option<Duration>, p: &Params<'_>) -> Result<Reco
     }
     tree.observe(&rows, &mut Default::default(), p.source);
     let mut meter = Meter { tree, pid, mark: None, ready: true, sem, samples: 1, failed: 0, last_error: None };
-    let mut last_alive = p.clock.now();
+    let mut last_alive = p.clock.steady();
     let reason = loop {
         if (p.interrupt)().count > 0 {
             break END_INTERRUPTED;
@@ -268,11 +268,11 @@ pub fn run_pid(pid: i64, limit: Option<Duration>, p: &Params<'_>) -> Result<Reco
         if meter.tree.root_state != RootState::Alive {
             break END_GONE;
         }
-        last_alive = p.clock.now();
+        last_alive = p.clock.steady();
     };
     // A process that left between samples is dated by the last sample that saw it; one that
     // ended the measurement is dated now.
-    let end = if reason == END_GONE { last_alive } else { p.clock.now() };
+    let end = if reason == END_GONE { last_alive } else { p.clock.steady() };
     let wall = ms_between(began, end);
     let name = meter.tree.root().command.clone();
     Ok(finish(&meter, MODE_PID, &name, wall, &Ended { reason, exit: None, interrupted: None, forwarded: None }, p))

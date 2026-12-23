@@ -85,7 +85,8 @@ fn print_err(cli: &mut Cli<'_>, e: &memstate::Error) -> i32 {
 fn run_watch(cli: &mut Cli<'_>, interval: GoDuration, as_json: bool) -> i32 {
     let (clock, sleeper) = (cli.ctx.clock.clone(), cli.ctx.sleeper.clone());
     let period = i128::from(interval.0);
-    let mut next = clock.now().as_nanosecond() + period;
+    let steady = || i128::try_from(clock.steady().as_nanos()).unwrap_or(i128::MAX);
+    let mut next = steady() + period;
     let mut prev = MemoryState::default();
     loop {
         let state = match collect(cli.ctx, &Options::default()) {
@@ -98,7 +99,7 @@ fn run_watch(cli: &mut Cli<'_>, interval: GoDuration, as_json: bool) -> i32 {
             write_state(cli.stdout, &state, &prev);
         }
         prev = state;
-        let now = clock.now().as_nanosecond();
+        let now = steady();
         if now < next {
             sleeper.sleep(Duration::from_nanos(u64::try_from(next - now).unwrap_or(u64::MAX)));
             next += period;

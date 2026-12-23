@@ -1128,13 +1128,13 @@ pub(crate) mod tests {
 
     impl Spectra for Panics {
         fn run(&self, _: &[String], _: Duration, _: &AtomicBool) -> Result<String, Failure> {
-            panic!("boom")
+            spectra_base::testpanic::raise("boom")
         }
     }
 
     impl Anomalies for Panics {
         fn anomalies(&self, _: Duration, _: &AtomicBool) -> Result<Vec<Anomaly>, Failure> {
-            panic!("boom")
+            spectra_base::testpanic::raise("boom")
         }
     }
 
@@ -1144,10 +1144,7 @@ pub(crate) mod tests {
         s.growth.spectra = Arc::new(Panics);
         s.growth.anomalies = Arc::new(Panics);
         s.tick_growth();
-        let quiet = std::panic::take_hook();
-        std::panic::set_hook(Box::new(|_| {}));
         s.run_held_growth();
-        std::panic::set_hook(quiet);
         assert!(!s.growth.running(), "both calls landed");
         assert_eq!(s.growth.jumps_note, Some(Note::Failed(INTERNAL.into())));
         assert_eq!(s.growth.alerts_error.as_deref(), Some(INTERNAL));

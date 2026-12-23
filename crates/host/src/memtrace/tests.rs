@@ -392,3 +392,14 @@ fn theil_sen_downsamples() {
     let d = downsample(&pts, MAX_FIT);
     assert_eq!((d.len(), d[MAX_FIT - 1]), (MAX_FIT, pts[pts.len() - 1]));
 }
+
+#[test]
+fn setting_the_clock_does_not_change_the_trace() {
+    for hours in [-1, 1] {
+        let h = Harness::new(series(&[1000]));
+        h.clk.step_in_next_advance(jiff::SignedDuration::from_hours(hours));
+        let res = h.run(100, false, SEC, 3 * SEC).expect("run");
+        let elapsed: Vec<i64> = res.samples.iter().map(|s| s.elapsed_ms).collect();
+        assert_eq!((elapsed, res.polls_skipped), (vec![0, 1000, 2000, 3000], 0), "{hours} h");
+    }
+}

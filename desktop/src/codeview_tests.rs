@@ -68,7 +68,7 @@ impl Runner for FakeRunner {
             return Err(Failure::Cancelled);
         }
         if self.panics.as_deref() == Some(name.as_str()) {
-            panic!("{name} fell over");
+            spectra_base::testpanic::raise(&format!("{name} fell over"));
         }
         if let Some((slow, d)) = &self.slow
             && *slow == name

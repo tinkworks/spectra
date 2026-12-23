@@ -87,7 +87,7 @@ impl Source for HostSource {
         if spectra_daemon::watchclient::disabled(ctx.env.as_ref()) {
             return None;
         }
-        let budget = Budget { clock: ctx.clock.clone(), deadline: ctx.clock.now() + DAEMON_TIMEOUT };
+        let budget = Budget { clock: ctx.clock.clone(), deadline: ctx.clock.steady().saturating_add(DAEMON_TIMEOUT) };
         let paths = crate::daemon::daemon_paths(ctx, ctx.os.resolve()).ok()?;
         if paths.socket.is_empty() {
             return None;
@@ -101,7 +101,7 @@ impl Source for HostSource {
 /// when it names no client, `lsmp`) run through `runner` with one deadline over both, so the
 /// attribution never outlasts it however the time splits between the two tools.
 pub fn xpc_attribute(ctx: &Ctx, runner: Arc<dyn Runner>, pid: i64, procs: &[ProcessInfo]) -> Result<Attribution, String> {
-    let runner = DeadlineRunner { inner: runner, clock: Arc::clone(&ctx.clock), deadline: ctx.clock.now() + XPC_TIMEOUT };
+    let runner = DeadlineRunner { inner: runner, clock: Arc::clone(&ctx.clock), deadline: ctx.clock.steady().saturating_add(XPC_TIMEOUT) };
     let o = xpcattr::Options { pid, duration: XPC_SAMPLE, os: ctx.os.resolve(), ..xpcattr::Options::default() }
         .with_tool_overrides(ctx.env.as_ref());
     let procs = procs.to_vec();
@@ -113,15 +113,16 @@ pub fn xpc_attribute(ctx: &Ctx, runner: Arc<dyn Runner>, pid: i64, procs: &[Proc
 struct DeadlineRunner {
     inner: Arc<dyn Runner>,
     clock: Arc<dyn Clock>,
-    deadline: jiff::Timestamp,
+    /// On [`Clock::steady`].
+    deadline: Duration,
 }
 
 impl DeadlineRunner {
     fn bound(&self, cmd: &Cmd) -> Result<Cmd, RunError> {
-        let left = Duration::try_from(self.deadline.duration_since(self.clock.now())).ok().filter(|d| !d.is_zero());
-        let Some(left) = left else {
+        let left = self.deadline.saturating_sub(self.clock.steady());
+        if left.is_zero() {
             return Err(RunError::TimedOut { cmd: cmd.display(), after: Duration::ZERO });
-        };
+        }
         let mut cmd = cmd.clone();
         cmd.timeout = Some(cmd.timeout.map_or(left, |t| t.min(left)));
         Ok(cmd)
@@ -140,14 +141,15 @@ impl Runner for DeadlineRunner {
 
 /// What is left of [`DAEMON_TIMEOUT`] (Go's one context over `enrich`).
 struct Budget {
-    clock: std::sync::Arc<dyn spectra_base::clock::Clock>,
-    deadline: jiff::Timestamp,
+    clock: Arc<dyn Clock>,
+    /// On [`Clock::steady`].
+    deadline: Duration,
 }
 
 impl Budget {
     fn left(&self) -> Result<Duration, String> {
-        let left = self.deadline.duration_since(self.clock.now());
-        Duration::try_from(left).ok().filter(|d| !d.is_zero()).ok_or_else(|| "context deadline exceeded".to_string())
+        let left = self.deadline.saturating_sub(self.clock.steady());
+        if left.is_zero() { Err("context deadline exceeded".to_string()) } else { Ok(left) }
     }
 }
 

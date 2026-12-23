@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
 
 use spectra_base::clock::FakeClock;
+use spectra_base::testpanic::raise;
 
 use super::*;
 use crate::server::{Trigger, signal};
@@ -189,7 +190,7 @@ async fn a_panic_becomes_an_error_and_the_next_call_collects_again() {
         policy(2 * SECOND, Duration::ZERO),
         Arc::new(move |_| {
             if seen.fetch_add(1, Ordering::SeqCst) == 0 {
-                panic!("boom");
+                raise("boom");
             }
             Ok(raw("\"fine\""))
         }),

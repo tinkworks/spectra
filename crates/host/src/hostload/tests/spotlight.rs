@@ -282,3 +282,24 @@ fn the_host_probe_reads_the_volume_through_the_runner() {
     let p = SpotlightProbe::for_host(Kind::Darwin, &r, &c, Box::new(|_| false), Box::new(|_| None), Box::new(|_| Ok(RootSize::default())));
     assert_eq!(p.inspect(&[root("/x")])[0].volume_error, "df /x: df -Pk /x exited 1: df: /x: No such file");
 }
+
+#[test]
+fn the_overall_deadline_does_not_move_with_the_wall_clock() {
+    for hours in [-1, 1] {
+        let (clock, fake) = (clock(), Fake { status: SpotlightStatus::Enabled, ..Fake::default() });
+        let reads = Cell::new(0);
+        let mut probe = fake.probe(&clock);
+        // The clock is set during the first volume read, which takes all but a second; the second
+        // read takes two.
+        probe.volume = Some(Box::new(|mount| {
+            reads.set(reads.get() + 1);
+            clock.step_in_next_advance(jiff::SignedDuration::from_hours(if reads.get() == 1 { hours } else { 0 }));
+            clock.advance(if reads.get() == 1 { DEFAULT_SPOTLIGHT_TIMEOUT - Duration::from_secs(1) } else { Duration::from_secs(2) });
+            Err(format!("no answer for {mount}"))
+        }));
+        probe.volume_key = Some(Box::new(|p| Ok(p.to_string())));
+        let roots = ["/a", "/b", "/c"].map(root);
+        let _ = probe.inspect(&roots);
+        assert_eq!(reads.get(), 2, "{hours} h");
+    }
+}

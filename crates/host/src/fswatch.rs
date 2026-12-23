@@ -417,8 +417,8 @@ impl Observer for Quiet {
 /// `polls_failed`; a root that no longer exists ends the watch.
 pub fn run(cfg: &Config<'_>, obs: &mut dyn Observer) -> Result<WatchResult, TakeError> {
     let now = || crate::process::in_zone(cfg.tz, cfg.clock.now());
-    let start = cfg.clock.now();
-    let elapsed = || i64::try_from(cfg.clock.now().as_nanosecond() - start.as_nanosecond()).unwrap_or(i64::MAX);
+    let start = cfg.clock.steady();
+    let elapsed = || i64::try_from(cfg.clock.steady().saturating_sub(start).as_nanos()).unwrap_or(i64::MAX);
     let mut prev = take(cfg.tree, &cfg.root, cfg.max_entries, cfg.interrupted)?;
     let mut res = WatchResult {
         root: cfg.root.clone(),

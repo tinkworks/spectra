@@ -107,3 +107,22 @@ fn a_clock_that_does_not_move_on_does_not_prolong_the_wait_for_a_daemon() {
     assert!(got.is_err_and(|e| e.contains("timed out")));
     assert_eq!(sleeper.slept().iter().sum::<Duration>(), Duration::from_secs(1));
 }
+
+#[test]
+fn setting_the_clock_does_not_change_the_wait_for_a_daemon() {
+    /// Moves the clock by each sleep.
+    struct Advance<'a>(&'a spectra_base::clock::FakeClock);
+    impl Sleeper for Advance<'_> {
+        fn sleep(&self, d: Duration) {
+            self.0.advance(d);
+        }
+    }
+    for hours in [-1, 1] {
+        let dir = ShortDir::new();
+        let clock = spectra_base::clock::FakeClock::new(jiff::Timestamp::UNIX_EPOCH);
+        clock.step_in_next_advance(jiff::SignedDuration::from_hours(hours));
+        let got = ensure_running_with(&Paths::in_dir(&dir.str()), Duration::from_secs(1), &mut || Ok(()), &clock, &Advance(&clock));
+        assert!(got.is_err_and(|e| e.contains("timed out")));
+        assert_eq!(clock.steady(), Duration::from_secs(1), "{hours} h");
+    }
+}

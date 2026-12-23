@@ -84,11 +84,14 @@ struct Opts {
     top: usize,
     max_entries: i64,
     duration: i64,
+    /// Hours the wall clock is set by during the first sleep.
+    clock_set: i64,
 }
 
 /// Go's `harness`: `steps[i]` changes the tree before poll i+1, on a fake clock.
 fn harness_with(tree: &FakeTree, steps: &[&dyn Fn()], o: Opts, obs: &mut dyn Observer) -> WatchResult {
     let clk = FakeClock::new(t0());
+    clk.step_in_next_advance(jiff::SignedDuration::from_hours(o.clock_set));
     let n = Cell::new(0usize);
     let sleep = |d: GoDuration| {
         if let Some(step) = steps.get(n.get()) {
@@ -115,7 +118,7 @@ fn harness_with(tree: &FakeTree, steps: &[&dyn Fn()], o: Opts, obs: &mut dyn Obs
 }
 
 fn harness(tree: &FakeTree, steps: &[&dyn Fn()]) -> WatchResult {
-    harness_with(tree, steps, Opts { top: 10, max_entries: DEFAULT_MAX_ENTRIES, duration: 0 }, &mut Quiet)
+    harness_with(tree, steps, Opts { top: 10, max_entries: DEFAULT_MAX_ENTRIES, duration: 0, clock_set: 0 }, &mut Quiet)
 }
 
 fn kinds(res: &WatchResult) -> Vec<String> {
@@ -149,7 +152,12 @@ fn mtime_only_change_is_modified() {
 fn unchanged_tree_emits_nothing() {
     let t = FakeTree::new(&[("/r", vec![file("a", 1, 0), dir_entry("d")]), ("/r/d", vec![file("x", 1, 0)])]);
     let mut obs = Collect::default();
-    let res = harness_with(&t, &[&|| {}, &|| {}, &|| {}], Opts { top: 10, max_entries: DEFAULT_MAX_ENTRIES, duration: 0 }, &mut obs);
+    let res = harness_with(
+        &t,
+        &[&|| {}, &|| {}, &|| {}],
+        Opts { top: 10, max_entries: DEFAULT_MAX_ENTRIES, duration: 0, clock_set: 0 },
+        &mut obs,
+    );
     assert!(obs.events == 0 && res.events.is_empty() && res.summary.total_events == 0 && res.polls == 3, "{res:?}");
 }
 
@@ -168,7 +176,7 @@ fn busiest_ranking() {
     let res = harness_with(
         &t,
         &[&|| bump(2, 1, 2), &|| bump(3, 2, 2), &|| bump(4, 2, 2)],
-        Opts { top: 2, max_entries: DEFAULT_MAX_ENTRIES, duration: 0 },
+        Opts { top: 2, max_entries: DEFAULT_MAX_ENTRIES, duration: 0, clock_set: 0 },
         &mut Quiet,
     );
     let f: Vec<(&str, i64)> = res.summary.busiest_files.iter().map(|b| (b.path.as_str(), b.events)).collect();
@@ -226,14 +234,14 @@ fn early_cancel_reports_elapsed() {
 #[test]
 fn truncation() {
     let t = FakeTree::new(&[("/r", vec![file("a", 1, 0), file("b", 1, 0), file("c", 1, 0), file("d", 1, 0)])]);
-    let res = harness_with(&t, &[&|| {}], Opts { top: 10, max_entries: 2, duration: 0 }, &mut Quiet);
+    let res = harness_with(&t, &[&|| {}], Opts { top: 10, max_entries: 2, duration: 0, clock_set: 0 }, &mut Quiet);
     assert!(res.summary.truncated && !res.summary.truncation_note.is_empty() && res.summary.tracked_entries == 2);
     assert!(res.events.is_empty());
     let t = FakeTree::new(&[("/r", vec![file("a", 1, 0), file("b", 1, 0), file("c", 1, 0), file("d", 1, 0), file("e", 1, 0)])]);
     let res = harness_with(
         &t,
         &[&|| t.set("/r", vec![file("b", 1, 0), file("c", 1, 0), file("d", 1, 0), file("e", 1, 0)])],
-        Opts { top: 10, max_entries: 3, duration: 0 },
+        Opts { top: 10, max_entries: 3, duration: 0, clock_set: 0 },
         &mut Quiet,
     );
     assert_eq!(kinds(&res), ["removed:/r/a"], "d slid into the window; it was not created");
@@ -284,7 +292,7 @@ fn unreadable_subdir_warns_once() {
             &|| {},
             &|| t.set("/r/d", vec![file("x", 1, 0)]),
         ],
-        Opts { top: 10, max_entries: DEFAULT_MAX_ENTRIES, duration: 0 },
+        Opts { top: 10, max_entries: DEFAULT_MAX_ENTRIES, duration: 0, clock_set: 0 },
         &mut obs,
     );
     assert_eq!((obs.warnings.len(), res.events.len(), res.warnings.len()), (1, 0, 1));
@@ -466,4 +474,14 @@ fn resolve_root_applies_dotdot_after_symlink() {
     assert_eq!(resolve_root(&OsFs, Some("/"), &format!("{link}/..")), Ok(format!("{base}/other")));
     assert_eq!(resolve_root(&OsFs, Some("/"), &link), Ok(child));
     assert!(resolve_root(&OsFs, None, "x").is_err());
+}
+
+#[test]
+fn setting_the_clock_does_not_change_the_watch() {
+    for clock_set in [-1, 1] {
+        let t = FakeTree::new(&[("/r", vec![file("a", 1, 0)])]);
+        let o = Opts { top: 10, max_entries: DEFAULT_MAX_ENTRIES, duration: 3 * SEC, clock_set };
+        let res = harness_with(&t, &[], o, &mut Quiet);
+        assert_eq!((res.polls, res.duration_ms), (3, 3000), "{clock_set} h");
+    }
 }

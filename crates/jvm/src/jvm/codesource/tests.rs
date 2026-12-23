@@ -243,6 +243,28 @@ fn resolve_bounds() {
     assert_eq!(Resolver::new().resolve(&s, &cp, "", &[]), None);
 }
 
+#[test]
+fn the_time_budget_does_not_move_with_the_wall_clock() {
+    /// Its wall clock goes forward an hour at each reading.
+    struct Set(Mutex<i64>);
+    impl spectra_base::clock::Clock for Set {
+        fn now(&self) -> jiff::Timestamp {
+            let mut hours = self.0.lock().expect("hours");
+            *hours += 1;
+            jiff::Timestamp::new(*hours * 3600, 0).expect("ts")
+        }
+
+        fn steady(&self) -> std::time::Duration {
+            std::time::Duration::ZERO
+        }
+    }
+    let app = format!("{ROOT}/app.jar");
+    let fs = TestFs::new(vec![(app.clone(), jar("", &["a/A.class", "a/B.class"]))]);
+    let cp = LaunchClassPath { explicit: true, class_path: vec![app], ..LaunchClassPath::default() };
+    let got = Resolver::new().resolve(&Seams { fs: &fs, clock: &Set(Mutex::new(0)) }, &cp, "", &strs(&["a.A", "a.B"]));
+    assert_eq!(got.map(|m| m.len()), Some(2));
+}
+
 const CODE_SOURCE_DUMP: &str = "\"main\" #1 prio=5 os_prio=31 tid=0x1 nid=0x103 runnable
    java.lang.Thread.State: RUNNABLE
 \tat com.example.App.serve(App.java:42)

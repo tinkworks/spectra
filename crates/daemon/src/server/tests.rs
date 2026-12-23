@@ -6,6 +6,8 @@ use std::sync::atomic::AtomicBool;
 use std::thread;
 use std::time::Instant;
 
+use spectra_base::testpanic::{caught, raise};
+
 use super::*;
 use crate::testutil::ShortDir;
 
@@ -88,8 +90,8 @@ fn protocol_lifecycle() {
     let dir = ShortDir::new();
     let s = Server::new(opts(&dir));
     s.register_blocking("test.invalid", |_| Err(HandlerError::invalid_params("bad value")));
-    s.register_blocking("test.panic", |_| panic!("test panic"));
-    s.register("test.asyncpanic", Arc::new(|_| Box::pin(async { panic!("async panic") })));
+    s.register_blocking("test.panic", |_| raise("test panic"));
+    s.register("test.asyncpanic", Arc::new(|_| Box::pin(async { raise("async panic") })));
     s.register_blocking("test.data", |_| {
         Err(HandlerError::internal("wrapped: unsupported here").with_data(&serde_json::json!({"error": "unsupported_platform"})))
     });
@@ -438,17 +440,17 @@ fn status_reports_started_at_in_the_zone_and_uptime_from_the_clock() {
 }
 
 #[test]
-#[should_panic(expected = "daemon: reserved or empty method")]
 fn reserved_methods_cannot_be_registered() {
-    Server::new(Options::default()).register_blocking("daemon.status", |_| reply(&()));
+    let message = caught(|| Server::new(Options::default()).register_blocking("daemon.status", |_| reply(&())));
+    assert!(message.contains("daemon: reserved or empty method"), "{message}");
 }
 
 #[test]
-#[should_panic(expected = "daemon: duplicate method: x")]
 fn duplicate_methods_cannot_be_registered() {
     let s = Server::new(Options::default());
     s.register_blocking("x", |_| reply(&()));
-    s.register_blocking("x", |_| reply(&()));
+    let message = caught(|| s.register_blocking("x", |_| reply(&())));
+    assert!(message.contains("daemon: duplicate method: x"), "{message}");
 }
 
 #[test]

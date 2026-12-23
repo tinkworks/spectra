@@ -113,12 +113,12 @@ impl Resolver {
         if classes.is_empty() {
             return None;
         }
-        let deadline = s.clock.now().checked_add(self.limits.budget).ok();
+        let deadline = s.clock.steady().saturating_add(self.limits.budget);
         let entries = self.expand(s.fs, cp, cwd);
         let mut out = BTreeMap::new();
         let mut opened = 0usize;
         for (i, class) in classes.iter().enumerate() {
-            if i >= self.limits.max_classes || deadline.is_some_and(|d| s.clock.now() > d) {
+            if i >= self.limits.max_classes || s.clock.steady() > deadline {
                 break;
             }
             if out.contains_key(class) {

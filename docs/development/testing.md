@@ -20,6 +20,14 @@ cargo t -p kae-spectra-macos detect::tests::electron   # tests whose name matche
 cargo test -p kae-spectra-mcp --test stdio_e2e         # one integration test target
 ```
 
+## Panics a test wants
+
+`.cargo/config.toml` sets `RUST_BACKTRACE`, and the first backtrace of a debug build can take seconds
+on a busy machine, long enough for a client's time limit to pass. So a test that wants a panic uses
+`spectra_base::testpanic`: `raise("boom")` in a scripted collector or handler prints nothing, and
+`caught(|| ...)` runs code that panics by itself and returns the message, printed without a backtrace.
+Use `caught` instead of `#[should_panic]`. Other panics print as usual.
+
 ## Synthetic bundles
 
 `crates/macos/src/detect/tests.rs` exposes `make_bundle(&fs, name)`, which builds a minimal

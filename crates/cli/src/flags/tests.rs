@@ -1,6 +1,8 @@
 //! Ported from Go's `flag/flag_test.go` (the `FlagSet` cases) and from the `cmd/spectra` tables
 //! that exercise `parseInterspersed` (`owner_test.go`).
 
+use spectra_base::testpanic::caught;
+
 use super::*;
 
 const S: i64 = 1_000_000_000;
@@ -289,32 +291,32 @@ fn range_errors_say_out_of_range() {
 
 // Go: TestInvalidFlags.
 #[test]
-#[should_panic(expected = "flag \"-foo\" begins with -")]
 fn flag_names_cannot_begin_with_a_dash() {
-    FlagSet::new("").bool("-foo", false, "");
+    let message = caught(|| FlagSet::new("").bool("-foo", false, ""));
+    assert!(message.contains("flag \"-foo\" begins with -"), "{message}");
 }
 
 #[test]
-#[should_panic(expected = "flag \"foo=bar\" contains =")]
 fn flag_names_cannot_contain_equals() {
-    FlagSet::new("").bool("foo=bar", false, "");
+    let message = caught(|| FlagSet::new("").bool("foo=bar", false, ""));
+    assert!(message.contains("flag \"foo=bar\" contains ="), "{message}");
 }
 
 // Go: TestRedefinedFlags.
 #[test]
-#[should_panic(expected = "fs flag redefined: foo")]
 fn redefining_a_flag_panics() {
     let mut f = FlagSet::new("fs");
     f.bool("foo", false, "");
-    f.bool("foo", false, "");
+    let message = caught(|| f.bool("foo", false, ""));
+    assert!(message.contains("fs flag redefined: foo"), "{message}");
 }
 
 #[test]
-#[should_panic(expected = "flag redefined: foo")]
 fn redefining_a_flag_in_an_unnamed_set_panics() {
     let mut f = FlagSet::new("");
     f.string("foo", "", "");
-    f.string("foo", "", "");
+    let message = caught(|| f.string("foo", "", ""));
+    assert!(message.contains("flag redefined: foo"), "{message}");
 }
 
 // The four spellings the CLI promises, for a switch and for a valued flag.

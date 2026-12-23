@@ -15,6 +15,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use spectra_base::clock::FakeClock;
+use spectra_base::testpanic::raise;
 use spectra_contract::Case;
 use spectra_daemon::Paths;
 use spectra_daemon::cache::CollectFn;
@@ -85,7 +86,7 @@ fn collector(script: &Shared, method: &'static str) -> CollectFn {
             }
         }
         if !o.panic.is_empty() {
-            panic!("{}", o.panic);
+            raise(&o.panic);
         }
         if !o.error.is_empty() {
             return Err(o.error);

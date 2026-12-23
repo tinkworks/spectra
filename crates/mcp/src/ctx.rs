@@ -3,7 +3,6 @@
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
-use jiff::Timestamp;
 use spectra_base::clock::Clock;
 use spectra_base::proc::CancelToken;
 
@@ -120,12 +119,11 @@ pub fn with_deadline<R>(call: &CallCtx, clock: &Arc<dyn Clock>, limit: Option<Du
     let Some(limit) = limit else { return Some(f(&child)) };
     let mut watch = Watcher { cancel: child.cancel.clone(), handle: None };
     let (token, clock) = (child.cancel.clone(), Arc::clone(clock));
-    let limit = jiff::SignedDuration::try_from(limit).unwrap_or(jiff::SignedDuration::MAX);
-    let start = clock.now();
+    let start = clock.steady();
     watch.handle = Some(std::thread::spawn(move || {
         // The child ends with the call, or once `f` returns (the guard cancels it then).
         while !token.wait_timeout(DEADLINE_WATCH) {
-            if clock.now().duration_since(start) >= limit {
+            if clock.steady().saturating_sub(start) >= limit {
                 token.cancel();
                 return true;
             }
@@ -183,7 +181,7 @@ pub struct Progress {
 
 #[derive(Default)]
 struct ProgressState {
-    last: Option<Timestamp>,
+    last: Option<Duration>,
     progress: f64,
     steps: u32,
 }
@@ -201,9 +199,8 @@ impl Progress {
         }
         {
             let mut st = lock(&self.state);
-            let now = self.clock.now();
-            let too_soon =
-                st.last.is_some_and(|last| now.duration_since(last) < jiff::SignedDuration::try_from(PROGRESS_MIN_GAP).unwrap_or_default());
+            let now = self.clock.steady();
+            let too_soon = st.last.is_some_and(|last| now.saturating_sub(last) < PROGRESS_MIN_GAP);
             if progress <= st.progress || too_soon {
                 return;
             }
@@ -223,7 +220,7 @@ impl Progress {
         self.report(cancel, f64::from(n), 0.0, name);
     }
 
-    /// Go's `elapsed`: wall-clock progress through a call of known length until the returned
+    /// Go's `elapsed`: real-time progress through a call of known length until the returned
     /// guard drops. `format` renders the message from the elapsed and total time.
     pub fn elapsed(
         self: &Arc<Progress>,
@@ -237,12 +234,12 @@ impl Progress {
         }
         let (p, call, stop) = (Arc::clone(self), cancel.clone(), done.clone());
         let thread = std::thread::spawn(move || {
-            let start = p.clock.now();
+            let start = p.clock.steady();
             loop {
                 if stop.wait_timeout(p.every) || call.is_cancelled() {
                     return;
                 }
-                let e = p.clock.now().duration_since(start).unsigned_abs().min(total);
+                let e = p.clock.steady().saturating_sub(start).min(total);
                 p.report(&call, e.as_secs_f64(), total.as_secs_f64(), &format(e, total));
             }
         });

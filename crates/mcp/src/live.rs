@@ -20,7 +20,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::value::RawValue;
-use spectra_base::clock::Clock;
+use spectra_base::clock::{Clock, elapsed};
 use spectra_base::gojson::{self, GoTime};
 
 use crate::ctx::{Cancel, lock};
@@ -584,9 +584,9 @@ impl Hub {
             }
             let prev = if st.have_level { st.level.load_verdict.clone() } else { String::new() };
             let level = health_level_of(sample, &prev, daemon);
-            let gap_ok = st.last_health_notify.is_none_or(|last| {
-                now.duration_since(last) >= jiff::SignedDuration::try_from(self.timing.health_min_interval).unwrap_or_default()
-            });
+            // Sent before the clock was set back: better one update too many than none until it has
+            // caught up.
+            let gap_ok = st.last_health_notify.and_then(|last| elapsed(now, last)).is_none_or(|gap| gap >= self.timing.health_min_interval);
             let mut send = false;
             if !st.have_level {
                 st.notified = level.clone();
@@ -614,8 +614,7 @@ impl Hub {
     pub fn cached_local_sample(&self) -> Option<Sample> {
         let st = lock(&self.state);
         let (sample, at) = st.local_sample.as_ref()?;
-        let age = self.now.now().duration_since(*at);
-        (age < jiff::SignedDuration::try_from(self.timing.poll_interval).unwrap_or_default()).then(|| sample.clone())
+        elapsed(self.now.now(), *at).is_some_and(|age| age < self.timing.poll_interval).then(|| sample.clone())
     }
 
     /// Go's `readFiringAlerts` after the call slot is held.

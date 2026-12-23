@@ -389,3 +389,14 @@ fn capture_tool_past_deadline_fails_like_go() {
     capture_with_clock(&o, &r, &test_procs, &clock).expect("lsmp error swallowed");
     assert_eq!(r.1.lock().expect("lock").len(), 1);
 }
+
+#[test]
+fn the_budget_does_not_move_with_the_wall_clock() {
+    let clock = spectra_base::clock::FakeClock::new(Timestamp::UNIX_EPOCH);
+    let budget = Budget { total: Some(Duration::from_secs(10)), start: clock.steady(), clock: &clock };
+    clock.advance(Duration::from_secs(4));
+    for hours in [-1, 1] {
+        clock.set(Timestamp::UNIX_EPOCH + jiff::SignedDuration::from_hours(hours));
+        assert_eq!(budget.remaining(), Some(Duration::from_secs(6)), "{hours} h");
+    }
+}

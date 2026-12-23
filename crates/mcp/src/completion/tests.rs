@@ -130,6 +130,15 @@ fn a_listing_is_reused_for_its_ttl_then_refreshed() {
     clock.advance(Duration::from_secs(2));
     assert_eq!(*get(clock.now()), ["load-2"], "past the TTL");
     assert_eq!(loads.load(Ordering::SeqCst), 2);
+    let hour = jiff::SignedDuration::from_hours(1);
+    clock.set(clock.now() - jiff::SignedDuration::from_secs(2));
+    assert_eq!(*get(clock.now()), ["load-2"], "a time server's small step");
+    clock.set(clock.now() - hour);
+    assert_eq!(*get(clock.now()), ["load-3"], "the clock was set back an hour");
+    clock.advance(Duration::from_secs(1));
+    assert_eq!(*get(clock.now()), ["load-3"], "reused for its TTL from the new time");
+    clock.set(clock.now() + hour);
+    assert_eq!(*get(clock.now()), ["load-4"], "the clock was set forward an hour");
 }
 
 #[test]

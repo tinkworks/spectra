@@ -106,10 +106,13 @@ fn renders_causes_and_trend() {
 #[test]
 fn the_daemon_calls_share_one_budget() {
     let clock = std::sync::Arc::new(spectra_base::clock::FakeClock::new(jiff::Timestamp::UNIX_EPOCH));
-    let budget = super::Budget { clock: clock.clone(), deadline: jiff::Timestamp::UNIX_EPOCH + super::DAEMON_TIMEOUT };
+    let budget = super::Budget { clock: clock.clone(), deadline: super::DAEMON_TIMEOUT };
     assert_eq!(budget.left(), Ok(super::DAEMON_TIMEOUT));
     clock.advance(std::time::Duration::from_millis(600));
-    assert_eq!(budget.left(), Ok(std::time::Duration::from_millis(400)));
+    for hours in [-1, 1] {
+        clock.set(jiff::Timestamp::UNIX_EPOCH + jiff::SignedDuration::from_hours(hours));
+        assert_eq!(budget.left(), Ok(std::time::Duration::from_millis(400)), "the clock was set by {hours} h");
+    }
     clock.advance(std::time::Duration::from_millis(400));
     assert_eq!(budget.left(), Err("context deadline exceeded".to_string()));
 }
@@ -136,7 +139,7 @@ impl Rendezvous {
 impl Source for Rendezvous {
     fn load(&self, _: &Ctx) -> Load {
         self.meet();
-        panic!("load probe failed");
+        spectra_base::testpanic::raise("load probe failed");
     }
 
     fn power(&self, _: &Ctx) -> PowerState {
@@ -198,7 +201,13 @@ impl Runner for SlowSample {
 }
 
 fn attribute_after(sample_takes: Duration) -> (Result<Attribution, String>, Timeouts) {
+    attribute_with_clock_set(sample_takes, 0)
+}
+
+/// [`attribute_after`] with the wall clock set by `hours` while `sample` runs.
+fn attribute_with_clock_set(sample_takes: Duration, hours: i64) -> (Result<Attribution, String>, Timeouts) {
     let clock = Arc::new(spectra_base::clock::FakeClock::new(jiff::Timestamp::UNIX_EPOCH));
+    clock.step_in_next_advance(jiff::SignedDuration::from_hours(hours));
     let runner = Arc::new(SlowSample { clock: clock.clone(), sample_takes, timeouts: std::sync::Mutex::new(Vec::new()) });
     let ctx = Ctx { os: Kind::Darwin, clock, ..Ctx::system("test") };
     let procs = [ProcessInfo { pid: 41, command: "Runner".into(), ..ProcessInfo::default() }];
@@ -214,6 +223,9 @@ fn sample_and_lsmp_share_one_xpc_deadline() {
     let secs = |s: u64| Some(Duration::from_secs(s));
     assert_eq!(timeouts, [("/usr/bin/sample".to_string(), secs(4)), ("/usr/bin/lsmp".to_string(), secs(1))]);
     assert_eq!(got.expect("attribution").clients.first().map(|c| c.pid), Some(41));
+    for hours in [-1, 1] {
+        assert_eq!(attribute_with_clock_set(Duration::from_secs(3), hours).1, timeouts, "the clock was set by {hours} h");
+    }
 
     // Past the deadline lsmp never starts; without --sudo its failure leaves the sample's answer.
     let (got, timeouts) = attribute_after(Duration::from_secs(4));

@@ -8,6 +8,7 @@ use serde_json::Value;
 use spectra_base::clock::{FakeClock, SystemClock};
 use spectra_base::fs::OsFs;
 use spectra_base::idgen::Sequence;
+use spectra_base::testpanic::raise;
 
 use super::*;
 use crate::client::{CallError, Client};
@@ -358,7 +359,7 @@ fn finished_jobs_expire_and_are_capped_to_the_newest() {
 // Go: TestPanicAndOversizedResultFailJob.
 #[test]
 fn a_panic_and_an_oversized_result_fail_the_job() {
-    let rig = serve(options(sample_only(Arc::new(|_, _| panic!("boom")))));
+    let rig = serve(options(sample_only(Arc::new(|_, _| raise("boom")))));
     let id = Rig::id_of(&rig.start(r#"{"kind":"sample","pid":1}"#));
     assert_eq!(rig.done(&id)["error"], "profile sample: panicked: boom");
     let mut opts = options(sample_only(fixed_sample()));

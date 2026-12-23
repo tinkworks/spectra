@@ -112,7 +112,7 @@ impl crate::api::Interrupt for AfterTicks {
     }
 }
 
-fn writer(_: &str, _: jiff::Timestamp) -> Result<(Vec<Holder>, bool), String> {
+fn writer(_: &str, _: Duration) -> Result<(Vec<Holder>, bool), String> {
     Ok((vec![Holder { pid: 42, command: "writer".into(), mode: "fd w".into() }], false))
 }
 
@@ -207,9 +207,9 @@ fn holder_lookup_skips_symlinks_and_caps_at_five() {
 fn holders_timeout_is_reported_incomplete() {
     let calls = Cell::new(0);
     // A lookup that outlives the deadline: the rest are skipped.
-    let slow = |_: &str, end: jiff::Timestamp| {
+    let slow = |_: &str, end: Duration| {
         calls.set(calls.get() + 1);
-        Err(format!("owner lookup: lsof: timed out at {end}"))
+        Err(format!("owner lookup: lsof: timed out at {end:?}"))
     };
     let r = run_tree(&["--duration", "2s", "--holders-timeout", "30ms", "--json", "/r"], growing_tree(2), &slow, None, None);
     assert_eq!(r.code, 0);
@@ -217,6 +217,28 @@ fn holders_timeout_is_reported_incomplete() {
     let incomplete = |_: &str, _| Ok((Vec::new(), true));
     let r = run_tree(&["--duration", "2s", "/r"], growing_tree(1), &incomplete, None, None);
     assert!(r.out.contains("Holders may be incomplete"), "{}", r.out);
+}
+
+#[test]
+fn the_holders_timeout_does_not_move_with_the_wall_clock() {
+    for hours in [-1, 1] {
+        let clock = Arc::new(FakeClock::new(epoch()));
+        let ctx = Ctx { clock: clock.clone(), ..Ctx::system("test") };
+        let file = |path: &str| spectra_host::fswatch::Busy { path: path.into(), exists: true, ..Default::default() };
+        let mut res = WatchResult::default();
+        res.summary.busiest_files = vec![file("/r/a"), file("/r/b"), file("/r/c")];
+        let calls = Cell::new(0);
+        let lookup = |_: &str, _| {
+            calls.set(calls.get() + 1);
+            clock.set(epoch() + jiff::SignedDuration::from_hours(hours));
+            clock.advance(Duration::from_secs(if calls.get() == 1 { 1 } else { 4 }));
+            Ok((Vec::new(), false))
+        };
+        attribute_holders(&ctx, &mut res, &lookup, GoDuration(5_000_000_000));
+        let errors: Vec<&str> = res.summary.busiest_files.iter().map(|f| f.holder_error.as_str()).collect();
+        let (late, skipped) = ("holder lookup timed out: context deadline exceeded", "holder lookup skipped: context deadline exceeded");
+        assert_eq!((calls.get(), errors), (2, vec!["", late, skipped]), "{hours} h");
+    }
 }
 
 // Go: TestFswatchHoldersTimeoutZeroDisablesLookup.

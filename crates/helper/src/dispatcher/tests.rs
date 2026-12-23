@@ -4,6 +4,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::Mutex;
 
 use spectra_base::clock::Clock;
+use spectra_base::testpanic::caught;
 use spectra_host::helperclient::{read_message, write_message};
 
 use super::*;
@@ -141,11 +142,11 @@ fn rate_limits_per_uid() {
 }
 
 #[test]
-#[should_panic(expected = "helper: duplicate method: helper.ok")]
 fn registering_a_method_twice_panics() {
     let d = Dispatcher::new();
     d.register("helper.ok", |_, _| encode(&true));
-    d.register("helper.ok", |_, _| encode(&true));
+    let message = caught(|| d.register("helper.ok", |_, _| encode(&true)));
+    assert!(message.contains("helper: duplicate method: helper.ok"), "{message}");
 }
 
 #[test]

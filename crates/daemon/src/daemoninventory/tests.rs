@@ -6,6 +6,8 @@ use std::sync::{Mutex, PoisonError};
 use serde_json::Value;
 use spectra_store::snapshotquery::Reader;
 
+use spectra_base::testpanic::raise;
+
 use super::*;
 use crate::client::{CallError, Client};
 use crate::protocol::{CODE_INTERNAL_ERROR, CODE_INVALID_PARAMS};
@@ -179,7 +181,7 @@ fn the_deadline_stops_the_work_and_a_panic_is_an_error() {
     let (code, message) = rpc_error(call(&c, METHOD_TOOLCHAIN, None).expect_err("deadline"));
     assert_eq!((code, message.as_str()), (CODE_INTERNAL_ERROR, "toolchain.current: timed out after 20ms: context deadline exceeded"));
     stopped.recv_timeout(T).expect("the work saw the deadline");
-    let (_running, c) = serve(options(Some(Arc::new(|_| panic!("boom"))), None));
+    let (_running, c) = serve(options(Some(Arc::new(|_| raise("boom"))), None));
     let (code, message) = rpc_error(call(&c, METHOD_TOOLCHAIN, None).expect_err("panic"));
     assert_eq!((code, message.as_str()), (CODE_INTERNAL_ERROR, "toolchain.current: panicked: boom"));
 }

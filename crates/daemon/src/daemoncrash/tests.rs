@@ -6,6 +6,8 @@ use std::sync::{Mutex, PoisonError};
 use serde_json::Value;
 use serde_json::value::RawValue;
 
+use spectra_base::testpanic::raise;
+
 use super::*;
 use crate::client::{CallError, Client};
 use crate::protocol::{CODE_INTERNAL_ERROR, CODE_INVALID_PARAMS};
@@ -243,7 +245,7 @@ fn the_deadline_stops_the_work() {
 // Go: TestPanicBecomesError.
 #[test]
 fn a_panic_becomes_an_error() {
-    let list: SweepFn = Arc::new(|_, _| panic!("boom"));
+    let list: SweepFn = Arc::new(|_, _| raise("boom"));
     let (_running, c) = serve(Collectors { list: Some(list), ..Collectors::default() }, DEFAULT_SWEEP_TIMEOUT);
     let (code, message) = rpc_error(call(&c, METHOD_LIST, Some(r#"{"dir":"/r"}"#)).expect_err("panic"));
     assert_eq!((code, message.as_str()), (CODE_INTERNAL_ERROR, "crash.list: panicked: boom"));
