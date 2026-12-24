@@ -220,3 +220,21 @@ fn unit_file_states_map_to_flags() {
     assert_eq!(runtime.domain, "user");
     assert!(job_from_properties(&props("static", ""), "system").program_arguments.is_empty());
 }
+
+#[test]
+fn a_unit_also_listed_by_its_alias_is_one_job() {
+    let fs = MemFs::new();
+    let runner = FakeRunner::new();
+    runner.on_stdout(match_prefix(SYSTEMCTL, &["list-units"]), r#"[{"unit":"systemd-logind.service"},{"unit":"cron.service"}]"#);
+    runner.on_stdout(
+        match_prefix(SYSTEMCTL, &["list-unit-files"]),
+        r#"[{"unit_file":"dbus-org.freedesktop.login1.service","state":"alias"},{"unit_file":"systemd-logind.service","state":"static"}]"#,
+    );
+    let logind = "Id=systemd-logind.service\nLoadState=loaded\nMainPID=50\nUnitFileState=static\n";
+    runner.on_stdout(match_prefix(SYSTEMCTL, &["show"]), format!("{logind}\nId=cron.service\nLoadState=loaded\nMainPID=51\n\n{logind}"));
+    let tz = TimeZone::UTC;
+    let deps = Deps { fs: &fs, runner: &runner, tz: &tz, now: now() };
+    let inv = crate::services::list(&deps, &linux("system"));
+    let got: Vec<(&str, i32)> = inv.jobs().iter().map(|j| (j.label.as_str(), j.pid)).collect();
+    assert_eq!(got, [("cron.service", 51), ("systemd-logind.service", 50)]);
+}

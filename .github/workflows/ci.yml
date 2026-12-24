@@ -411,6 +411,11 @@ jobs:
           if systemctl is-active --quiet spectra-helper.service; then
             echo "helper unit still active after uninstall"; exit 1
           fi
+      - name: Startup units, listed and changed
+        run: |
+          # The helper changes system units only for an administrator account.
+          sudo usermod -aG sudo "$USER"
+          ./scripts/startup-systemd-check.sh host "$SPECTRA"
       - name: Service logs on failure
         if: failure()
         run: |

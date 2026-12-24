@@ -59,6 +59,8 @@ pub fn list(deps: &Deps<'_>, domain: &str) -> LaunchInventory {
     };
     let mut jobs: Vec<LaunchJob> = scopes.iter().flat_map(|scope| scope_jobs(deps, scope)).collect();
     jobs.sort_by(|a, b| (a.label.as_str(), a.domain.as_str()).cmp(&(b.label.as_str(), b.domain.as_str())));
+    // list-unit-files names an alias next to its unit, and `show` answers both with the unit's Id.
+    jobs.dedup_by(|a, b| a.label == b.label && a.domain == b.domain);
     LaunchInventory { jobs: Some(jobs), collected_at: GoTime::utc(deps.now) }
 }
 
