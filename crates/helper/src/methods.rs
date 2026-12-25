@@ -2,10 +2,14 @@
 //! process tree, pf rules, system TCC grants, fs_usage and tcpdump sessions, the launchd
 //! methods, and the bounded eslogger window (`helper.eslogger.sample`). Every parameter is validated before anything runs.
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
+use spectra_base::fs::{Fs, OsFs};
+use spectra_base::hostos::Kind;
 use spectra_base::proc::{Cmd, OsRunner, Runner};
+use spectra_host::process::ps_rows;
 
 use crate::dispatcher::{Dispatcher, HandlerError, HandlerResult, encode};
 use crate::jsonin::{self, Spec};
@@ -30,10 +34,15 @@ pub fn os_runner() -> Arc<CmdRunner> {
     })
 }
 
+/// Lists every process as [`PS_COLUMNS`] rows; `None` when it cannot, so `ps` runs.
+pub type ProcessRows = dyn Fn() -> Option<String> + Send + Sync;
+
 /// What [`register_all_with`] wires; `None` picks the real thing.
 #[derive(Default)]
 pub struct Options {
     pub run: Option<Arc<CmdRunner>>,
+    /// `None` is `/proc` on Linux and `ps` elsewhere; with `run` injected it is always `ps`.
+    pub process_rows: Option<Arc<ProcessRows>>,
     pub fs_usage: Option<Arc<dyn Starter>>,
     pub net_capture: Option<netcapture::Manager>,
     pub eslogger: Option<eslogger::Manager>,
@@ -50,6 +59,7 @@ pub fn register_all(d: &Dispatcher) -> Arc<launchd::Service> {
 
 /// [`register_all`] with injected seams.
 pub fn register_all_with(d: &Dispatcher, opts: Options) -> Arc<launchd::Service> {
+    let rows = opts.process_rows.or_else(|| (opts.run.is_none() && Kind::current() == Kind::Linux).then(proc_rows));
     let run = opts.run.unwrap_or_else(os_runner);
     let fs_usage = Arc::new(fsusage::Manager::new(opts.fs_usage.unwrap_or_else(|| Arc::new(OsStarter))));
     let euid = u32::try_from(spectra_sys::euid()).unwrap_or(u32::MAX);
@@ -73,10 +83,12 @@ pub fn register_all_with(d: &Dispatcher, opts: Options) -> Arc<launchd::Service>
 
     let r = Arc::clone(&run);
     d.register("helper.process.tree", move |_, _| {
-        // ps with full information, as the user-space collector runs it, but as root so system
-        // daemons appear.
-        let out = r("ps", &["-axwwo", "pid=,ppid=,rss=,vsz=,uid=,user=,command="].map(String::from))
-            .map_err(|e| HandlerError::internal(format!("ps: {e}")))?;
+        // Full information, as the user-space collector reads it, but as root so system daemons
+        // appear.
+        if let Some(out) = rows.as_ref().and_then(|rows| rows()) {
+            return raw_result("raw_ps", out.as_bytes());
+        }
+        let out = r("ps", &["-axwwo", PS_COLUMNS].map(String::from)).map_err(|e| HandlerError::internal(format!("ps: {e}")))?;
         raw_result("raw_ps", &out)
     });
 
@@ -122,6 +134,25 @@ pub fn register_all_with(d: &Dispatcher, opts: Options) -> Arc<launchd::Service>
 
     systemd::register(d, opts.systemd);
     launchd::register(d, opts.launchd)
+}
+
+/// `helper.process.tree`'s columns.
+const PS_COLUMNS: &str = "pid=,ppid=,rss=,vsz=,uid=,user=,command=";
+
+fn proc_rows() -> Arc<ProcessRows> {
+    Arc::new(|| linux_process_rows(&OsFs, spectra_sys::page_size()))
+}
+
+/// What `ps -axwwo` prints for [`PS_COLUMNS`], from `/proc`. A user name is never cut to its
+/// column, as `ps` cuts one longer than 8 bytes.
+pub(crate) fn linux_process_rows(fs: &dyn Fs, page_size: u64) -> Option<String> {
+    let mut out = String::new();
+    for p in ps_rows(fs, page_size) {
+        // One process per line, whatever its arguments hold.
+        let command = p.command.replace(['\n', '\r'], " ");
+        let _ = writeln!(out, "{:>7} {:>7} {:>5} {:>6} {:>5} {:<8} {command}", p.pid, p.ppid, p.rss_kib, p.vsize_kib, p.uid, p.user);
+    }
+    (!out.is_empty()).then_some(out)
 }
 
 fn raw_result(key: &str, out: &[u8]) -> HandlerResult {

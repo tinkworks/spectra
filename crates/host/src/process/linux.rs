@@ -46,6 +46,52 @@ pub(super) fn collect(s: &Seams<'_>, root: &str, now: Timestamp) -> Vec<Info> {
     out
 }
 
+/// One row of `ps -axwwo pid=,ppid=,rss=,vsz=,uid=,user=,command=` from `/proc`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PsRow {
+    pub pid: i64,
+    pub ppid: i64,
+    pub rss_kib: i64,
+    pub vsize_kib: i64,
+    /// The effective uid, as `ps` lists; [`Info::uid`] is the real one.
+    pub uid: i64,
+    pub user: String,
+    /// The arguments, or the bracketed comm of a process without any.
+    pub command: String,
+}
+
+/// What `ps -axww` lists, in pid order. A pid that exits mid-scan is skipped.
+pub fn ps_rows(fs: &dyn Fs, page_size: u64) -> Vec<PsRow> {
+    let page_kib = i64::try_from(page_size / 1024).unwrap_or(0).max(1);
+    let mut users = Users { fs, names: HashMap::new() };
+    let mut rows: Vec<PsRow> = fs
+        .read_dir(Path::new("/proc"))
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|e| crate::goerr::parse_int(&e.name).ok().filter(|&pid| pid > 0))
+        .filter_map(|pid| {
+            let dir = format!("/proc/{pid}");
+            let st = parse_linux_stat(&fs.read(Path::new(&format!("{dir}/stat"))).ok()?)?;
+            let uid = read_proc_uid(fs, &dir, EFFECTIVE)?;
+            let mut command = read_cmdline(fs, &dir);
+            if command.is_empty() {
+                command = format!("[{}]{}", st.comm, if st.zombie { " <defunct>" } else { "" });
+            }
+            Some(PsRow {
+                pid,
+                ppid: st.ppid,
+                rss_kib: st.rss_pages.wrapping_mul(page_kib),
+                vsize_kib: st.vsize / 1024,
+                uid,
+                user: users.name(uid),
+                command,
+            })
+        })
+        .collect();
+    rows.sort_by_key(|r| r.pid);
+    rows
+}
+
 /// `MemTotal` from `<root>/meminfo` in bytes, read once per collection.
 pub(super) fn mem_total_bytes(fs: &dyn Fs, root: &str) -> Option<u64> {
     let data = fs.read(Path::new(&format!("{root}/meminfo"))).ok()?;
@@ -91,7 +137,7 @@ fn read_proc(s: &Seams<'_>, root: &str, pid: i64, boot: Option<i64>, now: Timest
     info.full_command_line = if cmdline.is_empty() { format!("[{}]", st.comm) } else { cmdline };
     (info.executable_path, info.executable_deleted) = read_exe_link(s.fs, &dir);
     info.cgroup = s.fs.read(Path::new(&format!("{dir}/cgroup"))).map(|d| parse_cgroup(&d)).unwrap_or_default();
-    if let Some(uid) = read_proc_uid(s.fs, &dir) {
+    if let Some(uid) = read_proc_uid(s.fs, &dir, REAL) {
         info.uid = uid;
         info.user = users.name(uid);
     }
@@ -118,6 +164,7 @@ fn read_proc(s: &Seams<'_>, root: &str, pid: i64, boot: Option<i64>, now: Timest
 /// The `/proc/<pid>/stat` fields Spectra uses.
 struct LinuxStat {
     comm: String,
+    zombie: bool,
     ppid: i64,
     pgrp: i64,
     utime: i64,
@@ -144,6 +191,7 @@ fn parse_linux_stat(data: &[u8]) -> Option<LinuxStat> {
     let n = |field: usize| atoi(rest[field - 3]);
     Some(LinuxStat {
         comm: s[open + 1..end].to_string(),
+        zombie: rest[0] == "Z",
         ppid: n(4),
         pgrp: n(5),
         utime: n(14),
@@ -193,12 +241,16 @@ fn read_cmdline(fs: &dyn Fs, dir: &str) -> String {
     String::from_utf8_lossy(&data).trim_end_matches('\0').split('\0').collect::<Vec<_>>().join(" ")
 }
 
-/// Go's `readProcUID`: the real uid, the first column of the `Uid:` line of `status`.
-fn read_proc_uid(fs: &dyn Fs, dir: &str) -> Option<i64> {
+/// Columns of `status`'s `Uid:` line.
+const REAL: usize = 0;
+const EFFECTIVE: usize = 1;
+
+/// Go's `readProcUID`: one `column` of the `Uid:` line of `status`.
+fn read_proc_uid(fs: &dyn Fs, dir: &str, column: usize) -> Option<i64> {
     let data = fs.read(Path::new(&format!("{dir}/status"))).ok()?;
     let text = String::from_utf8_lossy(&data);
     let rest = text.split('\n').find_map(|l| l.strip_prefix("Uid:"))?;
-    crate::goerr::parse_int(rest.split_whitespace().next()?).ok()
+    crate::goerr::parse_int(rest.split_whitespace().nth(column)?).ok()
 }
 
 /// uid to user name, memoized per collection; a failed lookup or an empty name is the decimal
