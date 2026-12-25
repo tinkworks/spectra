@@ -161,7 +161,8 @@ in [docs/operations/releasing.md](../../docs/operations/releasing.md).
    It needs no certificate and does not run in CI. See
    [docs/design/helper-vm-test.md](../../docs/design/helper-vm-test.md).
 
-2. Tag and push (the ruleset decides who may):
+2. Tag and push (the ruleset decides who may). The tag must be `v` plus the version in
+   `Cargo.toml`, or the workflow's `version` job fails before anything is built:
 
    ```bash
    git tag vX.Y.Z

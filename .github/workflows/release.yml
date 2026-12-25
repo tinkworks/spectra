@@ -47,6 +47,17 @@ jobs:
             exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'push'
+        with:
+          persist-credentials: false
+      # Every build waits for this job, so a tag that isn't the version stops here (#1318). A
+      # dispatch builds unsigned archives under any version, and publishes nothing.
+      - name: The pushed tag is the version in Cargo.toml
+        if: github.event_name == 'push'
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: bash scripts/release-tag-check.sh "$REF_NAME"
 
   # One native runner per target, no cross toolchain: the Linux archives are
   # static musl builds, the darwin ones come from an arm64 and an Intel runner.

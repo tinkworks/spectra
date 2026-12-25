@@ -883,7 +883,7 @@ dependencies = [
 
 [[package]]
 name = "kae-spectra"
-version = "0.3.0"
+version = "0.3.3"
 dependencies = [
  "jiff",
  "kae-spectra-base",
@@ -904,7 +904,7 @@ dependencies = [
 
 [[package]]
 name = "kae-spectra-base"
-version = "0.3.0"
+version = "0.3.3"
 dependencies = [
  "bolero",
  "jiff",
@@ -919,7 +919,7 @@ dependencies = [
 
 [[package]]
 name = "kae-spectra-daemon"
-version = "0.3.0"
+version = "0.3.3"
 dependencies = [
  "jiff",
  "kae-spectra-base",
@@ -941,7 +941,7 @@ dependencies = [
 
 [[package]]
 name = "kae-spectra-flow"
-version = "0.3.0"
+version = "0.3.3"
 dependencies = [
  "bolero",
  "ring",
@@ -951,7 +951,7 @@ dependencies = [
 
 [[package]]
 name = "kae-spectra-helper"
-version = "0.3.0"
+version = "0.3.3"
 dependencies = [
  "base64",
  "flate2",
@@ -967,7 +967,7 @@ dependencies = [
 
 [[package]]
 name = "kae-spectra-intel"
-version = "0.3.0"
+version = "0.3.3"
 dependencies = [
  "regex",
  "serde",
@@ -978,7 +978,7 @@ dependencies = [
 
 [[package]]
 name = "kae-spectra-jvm"
-version = "0.3.0"
+version = "0.3.3"
 dependencies = [
  "flate2",
  "jiff",
@@ -994,7 +994,7 @@ dependencies = [
 
 [[package]]
 name = "kae-spectra-macos"
-version = "0.3.0"
+version = "0.3.3"
 dependencies = [
  "flate2",
  "jiff",
@@ -1011,7 +1011,7 @@ dependencies = [
 
 [[package]]
 name = "kae-spectra-mcp"
-version = "0.3.0"
+version = "0.3.3"
 dependencies = [
  "jiff",
  "kae-spectra",
@@ -1031,7 +1031,7 @@ dependencies = [
 
 [[package]]
 name = "kae-spectra-mobile-core"
-version = "0.3.0"
+version = "0.3.3"
 dependencies = [
  "bolero",
  "jiff",
@@ -1047,7 +1047,7 @@ dependencies = [
 
 [[package]]
 name = "kae-spectra-netcore"
-version = "0.3.0"
+version = "0.3.3"
 dependencies = [
  "base64",
  "jiff",
@@ -1077,7 +1077,7 @@ dependencies = [
 
 [[package]]
 name = "kae-spectra-release"
-version = "0.3.0"
+version = "0.3.3"
 dependencies = [
  "base64",
  "kae-spectra-base",
@@ -1089,7 +1089,7 @@ dependencies = [
 
 [[package]]
 name = "kae-spectra-rules"
-version = "0.3.0"
+version = "0.3.3"
 dependencies = [
  "cel",
  "jiff",
@@ -1108,7 +1108,7 @@ dependencies = [
 
 [[package]]
 name = "kae-spectra-store"
-version = "0.3.0"
+version = "0.3.3"
 dependencies = [
  "base64",
  "getrandom 0.4.4",
@@ -2014,7 +2014,7 @@ dependencies = [
 
 [[package]]
 name = "spectra-contract"
-version = "0.3.0"
+version = "0.3.3"
 dependencies = [
  "base64",
  "jiff",
@@ -2025,7 +2025,7 @@ dependencies = [
 
 [[package]]
 name = "spectra-daemon-tear"
-version = "0.3.0"
+version = "0.3.3"
 dependencies = [
  "jiff",
  "kae-spectra-base",
@@ -2039,7 +2039,7 @@ dependencies = [
 
 [[package]]
 name = "spectra-host"
-version = "0.3.0"
+version = "0.3.3"
 dependencies = [
  "jiff",
  "kae-spectra-base",
@@ -2055,7 +2055,7 @@ dependencies = [
 
 [[package]]
 name = "spectra-mcp-tear"
-version = "0.3.0"
+version = "0.3.3"
 dependencies = [
  "jiff",
  "kae-spectra-base",
@@ -2067,14 +2067,14 @@ dependencies = [
 
 [[package]]
 name = "spectra-mobile-bindgen"
-version = "0.3.0"
+version = "0.3.3"
 dependencies = [
  "uniffi",
 ]
 
 [[package]]
 name = "spectra-sys"
-version = "0.3.0"
+version = "0.3.3"
 dependencies = [
  "libc",
 ]
