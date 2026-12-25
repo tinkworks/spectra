@@ -2019,6 +2019,9 @@ dependencies = [
  "base64",
  "jiff",
  "kae-spectra-base",
+ "kae-spectra-flow",
+ "kae-spectra-mobile-core",
+ "kae-spectra-rules",
  "serde",
  "serde_json",
 ]

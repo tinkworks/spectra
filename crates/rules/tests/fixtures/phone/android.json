@@ -1,0 +1,283 @@
+{
+ "platform": "android",
+ "apps": [
+  {
+   "uid": 10123,
+   "app_id": "com.example.news",
+   "label": "Example News",
+   "declared_permissions": [],
+   "declared_hosts": [
+    {
+     "host": "news.example.com",
+     "include_subdomains": true,
+     "cleartext_allowed": false
+    }
+   ]
+  },
+  {
+   "uid": 10124,
+   "app_id": "com.example.weather",
+   "label": "Example Weather",
+   "declared_permissions": [],
+   "declared_hosts": []
+  },
+  {
+   "uid": 10125,
+   "app_id": "com.example.notes",
+   "label": "Example Notes",
+   "declared_permissions": [],
+   "declared_hosts": [
+    {
+     "host": "notes.example.org",
+     "include_subdomains": false,
+     "cleartext_allowed": false
+    }
+   ]
+  }
+ ],
+ "flows": [
+  {
+   "protocol": 6,
+   "initiator_addr": "192.0.2.10",
+   "initiator_port": 50001,
+   "responder_addr": "203.0.113.1",
+   "responder_port": 443,
+   "packets_sent": 4,
+   "bytes_sent": 2000,
+   "packets_received": 6,
+   "bytes_received": 40000,
+   "first_seen_micros": 1766600001000000,
+   "last_seen_micros": 1766600001500000,
+   "display_name": "api.news.example.com",
+   "name_source": "sni",
+   "dns_name": "api.news.example.com",
+   "sni": "api.news.example.com",
+   "alpn": [
+    "h2"
+   ],
+   "ja4": null,
+   "ech": false,
+   "app_uid": 10123,
+   "app_id": "com.example.news",
+   "trackers": [],
+   "background": false
+  },
+  {
+   "protocol": 6,
+   "initiator_addr": "192.0.2.10",
+   "initiator_port": 50002,
+   "responder_addr": "203.0.113.2",
+   "responder_port": 443,
+   "packets_sent": 4,
+   "bytes_sent": 3000,
+   "packets_received": 6,
+   "bytes_received": 9000,
+   "first_seen_micros": 1766600002000000,
+   "last_seen_micros": 1766600002500000,
+   "display_name": "googleads.g.doubleclick.net",
+   "name_source": "sni",
+   "dns_name": "googleads.g.doubleclick.net",
+   "sni": "googleads.g.doubleclick.net",
+   "alpn": [
+    "h2"
+   ],
+   "ja4": null,
+   "ech": false,
+   "app_uid": 10123,
+   "app_id": "com.example.news",
+   "trackers": [],
+   "background": false
+  },
+  {
+   "protocol": 6,
+   "initiator_addr": "192.0.2.10",
+   "initiator_port": 50003,
+   "responder_addr": "203.0.113.3",
+   "responder_port": 443,
+   "packets_sent": 4,
+   "bytes_sent": 1000,
+   "packets_received": 6,
+   "bytes_received": 2000,
+   "first_seen_micros": 1766600003000000,
+   "last_seen_micros": 1766600003500000,
+   "display_name": "config.unityads.unity3d.com",
+   "name_source": "sni",
+   "dns_name": "config.unityads.unity3d.com",
+   "sni": "config.unityads.unity3d.com",
+   "alpn": [
+    "h2"
+   ],
+   "ja4": null,
+   "ech": false,
+   "app_uid": 10123,
+   "app_id": "com.example.news",
+   "trackers": [],
+   "background": false
+  },
+  {
+   "protocol": 6,
+   "initiator_addr": "192.0.2.10",
+   "initiator_port": 50004,
+   "responder_addr": "203.0.113.4",
+   "responder_port": 443,
+   "packets_sent": 4,
+   "bytes_sent": 1500,
+   "packets_received": 6,
+   "bytes_received": 700,
+   "first_seen_micros": 1766600004000000,
+   "last_seen_micros": 1766600004500000,
+   "display_name": "launches.appsflyer.com",
+   "name_source": "sni",
+   "dns_name": "launches.appsflyer.com",
+   "sni": "launches.appsflyer.com",
+   "alpn": [
+    "h2"
+   ],
+   "ja4": null,
+   "ech": false,
+   "app_uid": 10123,
+   "app_id": "com.example.news",
+   "trackers": [],
+   "background": true
+  },
+  {
+   "protocol": 6,
+   "initiator_addr": "192.0.2.10",
+   "initiator_port": 50005,
+   "responder_addr": "203.0.113.5",
+   "responder_port": 443,
+   "packets_sent": 4,
+   "bytes_sent": 900,
+   "packets_received": 6,
+   "bytes_received": 88000,
+   "first_seen_micros": 1766600005000000,
+   "last_seen_micros": 1766600005500000,
+   "display_name": "images.example.net",
+   "name_source": "sni",
+   "dns_name": "images.example.net",
+   "sni": "images.example.net",
+   "alpn": [
+    "h2"
+   ],
+   "ja4": null,
+   "ech": false,
+   "app_uid": 10123,
+   "app_id": "com.example.news",
+   "trackers": [],
+   "background": false
+  },
+  {
+   "protocol": 17,
+   "initiator_addr": "192.0.2.10",
+   "initiator_port": 50006,
+   "responder_addr": "203.0.113.6",
+   "responder_port": 443,
+   "packets_sent": 4,
+   "bytes_sent": 300000,
+   "packets_received": 6,
+   "bytes_received": 900000,
+   "first_seen_micros": 1766600006000000,
+   "last_seen_micros": 1766600006500000,
+   "display_name": "api.weather.example.com",
+   "name_source": "sni",
+   "dns_name": "api.weather.example.com",
+   "sni": "api.weather.example.com",
+   "alpn": [
+    "h2"
+   ],
+   "ja4": null,
+   "ech": false,
+   "app_uid": 10124,
+   "app_id": "com.example.weather",
+   "trackers": [],
+   "background": true
+  },
+  {
+   "protocol": 6,
+   "initiator_addr": "192.0.2.10",
+   "initiator_port": 50007,
+   "responder_addr": "203.0.113.6",
+   "responder_port": 443,
+   "packets_sent": 4,
+   "bytes_sent": 700,
+   "packets_received": 6,
+   "bytes_received": 4000,
+   "first_seen_micros": 1766600007000000,
+   "last_seen_micros": 1766600007500000,
+   "display_name": "api.weather.example.com",
+   "name_source": "sni",
+   "dns_name": "api.weather.example.com",
+   "sni": "api.weather.example.com",
+   "alpn": [
+    "h2"
+   ],
+   "ja4": null,
+   "ech": false,
+   "app_uid": 10124,
+   "app_id": "com.example.weather",
+   "trackers": [],
+   "background": false
+  },
+  {
+   "protocol": 6,
+   "initiator_addr": "192.0.2.10",
+   "initiator_port": 50008,
+   "responder_addr": "203.0.113.8",
+   "responder_port": 443,
+   "packets_sent": 4,
+   "bytes_sent": 700,
+   "packets_received": 6,
+   "bytes_received": 4000,
+   "first_seen_micros": 1766600008000000,
+   "last_seen_micros": 1766600008500000,
+   "display_name": "Notes.Example.org.",
+   "name_source": "sni",
+   "dns_name": "Notes.Example.org.",
+   "sni": "Notes.Example.org.",
+   "alpn": [
+    "h2"
+   ],
+   "ja4": null,
+   "ech": false,
+   "app_uid": 10125,
+   "app_id": "com.example.notes",
+   "trackers": [],
+   "background": true
+  },
+  {
+   "protocol": 6,
+   "initiator_addr": "192.0.2.10",
+   "initiator_port": 50009,
+   "responder_addr": "203.0.113.9",
+   "responder_port": 443,
+   "packets_sent": 4,
+   "bytes_sent": 700,
+   "packets_received": 6,
+   "bytes_received": 4000,
+   "first_seen_micros": 1766600009000000,
+   "last_seen_micros": 1766600009500000,
+   "display_name": null,
+   "name_source": "unknown",
+   "dns_name": null,
+   "sni": null,
+   "alpn": [],
+   "ja4": null,
+   "ech": false,
+   "app_uid": 10125,
+   "app_id": "com.example.notes",
+   "trackers": [],
+   "background": true
+  }
+ ],
+ "previous_hosts": {
+  "com.example.news": [
+   "api.news.example.com",
+   "googleads.g.doubleclick.net",
+   "images.example.net",
+   "launches.appsflyer.com"
+  ],
+  "com.example.notes": [
+   "notes.example.org"
+  ]
+ }
+}

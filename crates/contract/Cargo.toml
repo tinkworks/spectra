@@ -22,5 +22,11 @@ jiff = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
+[dev-dependencies]
+# tests/phone_flows.rs: mobile-core's flow JSON read by the phone rules.
+spectra-flow = { workspace = true }
+spectra-mobile-core = { path = "../mobile-core", default-features = false, features = ["tier-store"], package = "kae-spectra-mobile-core" }
+spectra-rules = { workspace = true, features = ["rules"] }
+
 [lints]
 workspace = true

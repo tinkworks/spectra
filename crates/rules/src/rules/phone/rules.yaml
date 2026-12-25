@@ -1,0 +1,54 @@
+# The built-in rules over a phone's flows (docs/design/recommendations-engine.md, "Phone flows").
+#
+# `where` is CEL over one flow (`item`) and picks the flows a finding links. They are grouped by
+# app, and `match` is CEL over each group (`item`). `host` is the phone in both.
+
+- id: phone-app-trackers
+  severity: info
+  where: item.trackers.count > 0
+  match: item.trackers.count >= 1
+  subject: "{{ .item.key }}"
+  message: >-
+    {{ .item.name }} contacted {{ .item.trackers.count }} tracker{{ if ne .item.trackers.count 1 }}s{{ end }}
+    ({{ .item.tracker_list }}), {{ index .item.trackers.categories "Advertisement" }} of them for advertising
+    (Exodus dataset_version {{ .item.trackers.dataset_version }}).
+  fix: >-
+    Check the app's privacy settings and whether this contact is expected; if it is not, consider
+    removing the app.
+
+- id: phone-background-traffic
+  severity: low
+  where: item.background == true
+  match: item.bytes >= 1048576
+  subject: "{{ .item.key }}"
+  message: >-
+    {{ .item.name }} moved {{ printf "%.1f" .item.mib }} MiB in the background over
+    {{ .item.flow_count }} flow{{ if ne .item.flow_count 1 }}s{{ end }}
+    {{- if .item.host_list }} ({{ .item.host_list }}){{ end }}.
+  fix: >-
+    {{ if eq .host.platform "ios" }}If the app does not need it, turn it off in Settings > General >
+    Background App Refresh.{{ else }}If the app does not need it, turn off background data in the
+    app's data usage settings.{{ end }}
+
+- id: phone-unexpected-destination
+  severity: info
+  where: item.undeclared && item.trackers.count == 0
+  match: item.flow_count > 0
+  subject: "{{ .item.key }}"
+  message: >-
+    {{ .item.name }} contacted {{ len .item.hosts }} host{{ if ne (len .item.hosts) 1 }}s{{ end }} its
+    network policy does not name: {{ .item.host_list }}.
+  fix: >-
+    {{ if eq .host.platform "ios" }}Compare them with the domains in the app's App Transport Security
+    settings.{{ else }}Compare them with the domains in the app's network security config.{{ end }}
+    An app may use hosts its policy does not name, so this is a lead, not a fault.
+
+- id: phone-new-domains
+  severity: info
+  where: item.new_host
+  match: item.flow_count > 0
+  subject: "{{ .item.key }}"
+  message: >-
+    {{ .item.name }} contacted {{ len .item.hosts }} host{{ if ne (len .item.hosts) 1 }}s{{ end }} it did
+    not contact in the last session: {{ .item.host_list }}.
+  fix: Check whether an app update or a new feature explains them.

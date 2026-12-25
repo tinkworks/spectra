@@ -301,6 +301,32 @@ the daemon's JVM history sampler is enabled (`jvm_history.enabled` in
 `watch.yml`, off by default; see [local daemon](../operations/daemon.md)).
 Heap trend rules read the same stored samples.
 
+## Phone flows
+
+A second, small catalog explains the network flows of a tethered phone. It lives in
+`crates/rules/src/rules/phone.rs`, with its rules in `phone/rules.yaml`, and runs on a
+`PhoneSession` (platform, apps, flows, and the hosts each app contacted last session) instead of a
+snapshot. The app and flow fields read the JSON of mobile-core's `AppMetadata` and `FlowRecord`.
+
+Each rule has two CEL predicates. `where` runs on every flow and picks the ones the rule is about;
+those are grouped by app, and `match` runs on each group. The picked flows are linked from the
+finding (`flows`: 5-tuple, start time and hostname), so a finding shows exactly what it counted.
+
+| Rule | Severity | Fires when an app |
+| --- | --- | --- |
+| `phone-background-traffic` | low | moved at least 1 MiB in flows made in the background |
+| `phone-app-trackers` | info | contacted a host in the [tracker list](../reference/intel.md); names the trackers, how many are for advertising, and the list's version |
+| `phone-new-domains` | info | contacted a hostname it did not contact in the last session |
+| `phone-unexpected-destination` | info | contacted a hostname its network policy (Android network security config, iOS App Transport Security) does not name, trackers aside |
+
+What the collector does not know never fires a rule: a flow with no background state, an app whose
+policy names no hosts, an app the last session did not see, a flow known only by address.
+`PhoneSession::hosts_by_app` gives the next session's baseline.
+
+`evaluate_phone` is a library call so far. The tethered collectors (#1178, #1180) will supply
+sessions and #1182 will show the findings; `spectra rules` and `spectra.yml` overrides do not cover
+this catalog yet.
+
 ## Out of scope for v1
 
 - **Auto-fix application.** The engine recommends; the user applies.

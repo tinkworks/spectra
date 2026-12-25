@@ -29,6 +29,7 @@ mod memstate;
 mod network;
 mod nmt_growth;
 mod overrides;
+mod phone;
 mod predicates;
 mod printf;
 mod profile;
@@ -56,6 +57,10 @@ pub use intel::{contacts_at_least, tracker_facts};
 pub use jvm_facts::{VmArgsFacts, facts_for, parse_vm_args};
 pub use nmt_growth::NmtGrowthConfig;
 pub use overrides::{Overrides, apply_overrides, load_overrides, override_warnings, parse_overrides};
+pub use phone::{
+    PhoneApp, PhoneDeclaredHost, PhoneFinding, PhoneFlow, PhoneFlowRef, PhonePlatform, PhoneRule, PhoneSession, builtin_phone_rules,
+    evaluate_phone,
+};
 pub use predicates::{
     compressed_class_ceiling_pct, full_gc_burst, metaspace_ceiling_pct, old_gen_high, old_gen_used_pct, tight_heap_by_design,
     tight_metaspace_by_design,
