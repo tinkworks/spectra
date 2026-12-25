@@ -241,20 +241,21 @@ JDK commands:
 | JFR summary | `jfr summary <recording.jfr>` |
 | JFR event views | `jfr view <view> <recording.jfr>` |
 
-On Linux, Spectra gets most of this without starting a JDK tool, each of which is a JVM of its
+Spectra gets most of this without starting a JDK tool, each of which is a JVM of its
 own. `jps` and `jstat` data comes from the counters file every JVM keeps at
-`/tmp/hsperfdata_<user>/<pid>`. The read-only `jcmd` commands above go to the JVM's attach socket
+`/tmp/hsperfdata_<user>/<pid>`; on macOS the user's own temporary directory (`getconf
+DARWIN_USER_TEMP_DIR`) takes the place of `/tmp`. The read-only `jcmd` commands above go to the JVM's attach socket
 (`.java_pid<pid>`), after the same `SIGQUIT` handshake `jcmd` makes if the socket is not open yet.
-Only a process that has `libjvm.so` loaded and handles `SIGQUIT` is signalled. A JVM
+Only a process that has `libjvm.so` (`libjvm.dylib` on macOS) loaded and handles `SIGQUIT` is signalled. A JVM
 started with `-XX:+DisableAttachMechanism` is not: it would print a thread dump into its own
 output. The tool still runs when the direct path cannot answer: another user's JVM, a JVM without a counters file
-(`-XX:-UsePerfData`, `-XX:+PerfDisableSharedMem`), or an unreadable `/proc/<pid>/root`.
-If a JVM of yours has an unreadable `/proc/<pid>/maps` (a service with `AmbientCapabilities=`, say),
-`jps` lists the JVMs. It also does while an OpenJ9 JVM (IBM Semeru) of yours is running: those keep no
+(`-XX:-UsePerfData`, `-XX:+PerfDisableSharedMem`), or, on Linux, an unreadable `/proc/<pid>/root`.
+If Spectra may not see which files a JVM of yours has mapped (on Linux, `/proc/<pid>/maps` of a service with
+`AmbientCapabilities=`, say), `jps` lists the JVMs. It also does while an OpenJ9 JVM (IBM Semeru) of yours is running: those keep no
 counters file, and only OpenJ9's own `jps` lists them.
 Commands that write files or change the JVM (heap dumps, JFR, `ManagementAgent.start_local`)
-always use `jcmd`, and macOS uses the tools for everything. When `jps` is not on `PATH`, JVMs are
-found by scanning `/proc` instead.
+always use `jcmd`. On Linux, when `jps` is not on `PATH`, JVMs are found by scanning `/proc` instead.
+On macOS, listing and reading JVMs this way needs no JDK installed.
 
 `spectra jvm` and `spectra jvm <pid>` parse output into structured JSON
 when `--json` is passed. `spectra jvm jfr summary --json <file>` returns

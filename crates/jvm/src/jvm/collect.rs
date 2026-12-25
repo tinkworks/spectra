@@ -116,13 +116,13 @@ pub fn collect_all_status_tools(s: &Seams<'_>, opts: &CollectOptions<'_>) -> (Ve
     (infos, available, tool_map)
 }
 
-/// The JVMs `s.source` lists, where jps would have run. Without jps on `$PATH` the `/proc` scan
-/// finds more (JVMs that keep no counters file) and the JDK tools beside each JVM.
+/// The JVMs `s.source` lists, where jps would have run. On Linux without jps on `$PATH` the
+/// `/proc` scan finds more (JVMs that keep no counters file) and the JDK tools beside each JVM.
+/// macOS has no such scan, and its `/usr/bin/jps` is there without a JDK too.
 fn live_jvms(s: &Seams<'_>) -> Option<BTreeMap<i64, String>> {
-    if s.os.resolve() != Kind::Linux {
-        return None;
+    if s.os.resolve() == Kind::Linux {
+        spectra_host::devices::look_path(s.fs, s.env, "jps")?;
     }
-    spectra_host::devices::look_path(s.fs, s.env, "jps")?;
     let mut pids = s.source.jvms()?;
     pids.retain(|_, main| !jps::is_jdk_tool(main));
     Some(pids)

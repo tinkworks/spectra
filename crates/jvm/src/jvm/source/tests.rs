@@ -1,9 +1,10 @@
 use std::sync::Mutex;
 
+use spectra_base::env::SystemEnv;
 use spectra_base::proc::OsRunner;
 
 use super::*;
-use crate::jvm::{jcmd, jps, jstat};
+use crate::jvm::{CollectOptions, Seams, StaticCache, collect_all, jcmd, jps, jstat};
 use crate::testfs::MapFs;
 use crate::testrun::{FnRunner, ok};
 
@@ -48,8 +49,74 @@ fn mixed() -> HostJvms {
 fn lists_running_jvms_only() {
     let want = BTreeMap::from([(10, "Churn".to_string()), (20, "Churn".to_string())]);
     assert_eq!(mixed().jvms(), Some(want));
-    let mac = HostJvms { os: Kind::Darwin, ..mixed() };
-    assert!(mac.jvms().is_none() && mac.counters(10).is_none());
+    let other = HostJvms { os: Kind::Unknown, ..mixed() };
+    assert!(other.jvms().is_none() && other.counters(10).is_none());
+}
+
+const MAC_TMP: &str = "/var/folders/q1/x/T";
+
+/// Processes by pid: uid, and mapped files (`None` when the kernel keeps them from this process).
+struct Mac(BTreeMap<i64, (u32, Option<Vec<String>>)>);
+
+impl DarwinHost for Mac {
+    fn euid(&self) -> Option<u32> {
+        Some(0)
+    }
+
+    fn temp_dir(&self) -> Option<String> {
+        Some(MAC_TMP.to_string())
+    }
+
+    fn status(&self, pid: i64) -> Option<ProcStatus> {
+        self.0.get(&pid).map(|(uid, _)| ProcStatus::of_darwin(pid, *uid, 0))
+    }
+
+    fn maps_file(&self, pid: i64, wanted: &dyn Fn(&[u8]) -> bool) -> io::Result<bool> {
+        let (_, files) = self.0.get(&pid).ok_or(io::ErrorKind::NotFound)?;
+        let files = files.as_ref().ok_or(io::ErrorKind::PermissionDenied)?;
+        Ok(files.iter().any(|f| wanted(f.as_bytes())))
+    }
+}
+
+/// A macOS host whose pids 10 to 13 each have a counters file, all but 12 readable.
+fn mac(procs: impl IntoIterator<Item = (i64, u32, Option<String>)>) -> HostJvms {
+    let paths: Vec<String> = (10..14).map(|pid| format!("{MAC_TMP}/hsperfdata_ana/{pid}")).collect();
+    let fs = MapFs::new(paths.iter().map(|p| (p.as_str(), G1))).with_unreadable([paths[2].as_str()]);
+    let procs = procs.into_iter().map(|(pid, uid, file)| (pid, (uid, file.map(|f| vec!["/usr/lib/dyld".to_string(), f]))));
+    HostJvms { os: Kind::Darwin, darwin: Arc::new(Mac(procs.collect())), ..host(fs) }
+}
+
+/// The kernel's path of a mapped counters file.
+fn mapped(pid: i64) -> Option<String> {
+    Some(format!("/private{MAC_TMP}/hsperfdata_ana/{pid}"))
+}
+
+/// On macOS: a JVM, one whose pid another program now has, and one that is gone.
+#[test]
+fn macos_lists_running_jvms_only() {
+    let h = mac([(10, 0, mapped(10)), (11, 0, Some("/usr/bin/vim".to_string())), (13, 500, mapped(13))]);
+    assert_eq!(h.jvms(), Some(BTreeMap::from([(10, "Churn".to_string())])));
+    assert_eq!(h.counters(10), Counters::parse(G1).ok());
+    assert!([11, 12, 13].iter().all(|pid| h.counters(*pid).is_none()));
+}
+
+#[test]
+fn macos_leaves_the_list_to_jps_when_mappings_are_refused() {
+    assert_eq!(mac([(10, 0, mapped(10)), (11, 0, None)]).jvms(), None);
+    // jps cannot read this one's counters either.
+    assert_eq!(mac([(10, 0, mapped(10)), (12, 0, None)]).jvms(), Some(BTreeMap::from([(10, "Churn".to_string())])));
+}
+
+#[test]
+fn only_hotspots_library_marks_a_jvm() {
+    for file in [
+        "7f00-7f01 r-xp 0 08:01 9  /usr/lib/jvm/lib/server/libjvm.so",
+        "/usr/lib/jvm/lib/server/libjvm.so (deleted)",
+        "/Library/Java/lib/server/libjvm.dylib",
+    ] {
+        assert!(names_libjvm(file.as_bytes()), "{file}");
+    }
+    assert!(!names_libjvm(b"7f00-7f01 r-xp 0 08:01 9  /usr/bin/go-server"));
 }
 
 #[test]
@@ -213,8 +280,21 @@ fn jstat_runs_only_without_counters() {
     assert_eq!(jstat::collect_gc_stats(7, &ToolsOnly, &tool).expect("gc").ygc, 3);
 }
 
+/// Both backends' reading of counters that did not move while the tool ran.
+fn settled<T: PartialEq + std::fmt::Debug>(direct: impl Fn() -> T, tool: impl Fn() -> T) {
+    for _ in 0..10 {
+        let (before, by_tool) = (direct(), tool());
+        if direct() == before {
+            assert_eq!(before, by_tool);
+            return;
+        }
+    }
+    panic!("the counters never settled: the JVM is not idle");
+}
+
 /// Compares every JVM of this user with the JDK's tools. Needs `jps` on `PATH` and at least one
-/// idle JVM: `cargo test -p kae-spectra-jvm live_jvms -- --ignored --nocapture`.
+/// idle JVM: `scripts/with-idle-jvms.sh cargo test -p kae-spectra-jvm live_jvms -- --ignored
+/// --nocapture --test-threads=1`.
 #[test]
 #[ignore = "needs running JVMs and a JDK"]
 fn live_jvms_answer_as_the_jdk_tools_do() {
@@ -245,8 +325,35 @@ fn live_jvms_answer_as_the_jdk_tools_do() {
         assert_eq!(jcmd::collect_thread_count(pid, &attach), jcmd::collect_thread_count(pid, &OsRunner));
         assert!(String::from_utf8_lossy(&jcmd::heap_histogram(pid, &attach).expect("histogram")).contains("java.lang.String"));
         let none = FnRunner::new(|_, _| panic!("no tool runs"));
-        // The commands above moved the counters; read both backends back to back.
-        assert_eq!(jstat::collect_gc_stats(pid, &host, &none), jstat::collect_gc_stats(pid, &ToolsOnly, &OsRunner));
-        assert_eq!(jstat::collect_class_stats(pid, &host, &none), jstat::collect_class_stats(pid, &ToolsOnly, &OsRunner));
+        settled(|| jstat::collect_gc_stats(pid, &host, &none), || jstat::collect_gc_stats(pid, &ToolsOnly, &OsRunner));
+        settled(|| jstat::collect_class_stats(pid, &host, &none), || jstat::collect_class_stats(pid, &ToolsOnly, &OsRunner));
     }
+}
+
+/// Prints what collecting every JVM costs through each backend: the median of five runs.
+#[test]
+#[ignore = "needs running JVMs and a JDK"]
+fn live_jvms_cost() {
+    let cpu = || spectra_sys::self_cpu_nanos().expect("self") + spectra_sys::children_cpu_nanos().expect("children");
+    let measure = |source: &dyn JvmSource| {
+        let mut runs: Vec<(i64, Duration)> = (0..5)
+            .map(|_| {
+                let cache = StaticCache::default();
+                let opts = CollectOptions { static_cache: Some(&cache), ..CollectOptions::default() };
+                let seams = Seams { os: Kind::current(), runner: &OsRunner, source, fs: &OsFs, env: &SystemEnv };
+                let (cpu_before, wall_before) = (cpu(), SystemClock.steady());
+                assert!(!collect_all(&seams, &opts).is_empty(), "start a JVM first");
+                (cpu() - cpu_before, SystemClock.steady() - wall_before)
+            })
+            .collect();
+        runs.sort_unstable();
+        let mid_cpu = runs[2].0;
+        runs.sort_unstable_by_key(|r| r.1);
+        (mid_cpu, runs[2].1)
+    };
+    let (tools, direct) = (measure(&ToolsOnly), measure(&HostJvms::default()));
+    for (name, (cpu, wall)) in [("tools", tools), ("direct", direct)] {
+        println!("{name}: {:.1} ms CPU, {:.1} ms wall", cpu as f64 / 1e6, wall.as_secs_f64() * 1e3);
+    }
+    assert!(direct.0 < tools.0, "reading directly costs more CPU than the tools");
 }
