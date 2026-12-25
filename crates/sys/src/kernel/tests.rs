@@ -12,7 +12,7 @@ fn diag_msg(family: u8, state: u8, local: &[u8], lport: u16, ifindex: u32, inode
     body.extend_from_slice(&src);
     body.extend_from_slice(&[0u8; 16]);
     body.extend_from_slice(&ifindex.to_ne_bytes());
-    body.extend_from_slice(&[0u8; 8]); // cookie
+    body.extend_from_slice(&[0x3c, 0, 0, 0, 1, 0, 0, 0]); // cookie: low word, high word
     body.extend_from_slice(&[0u8; 12]); // expires, rqueue, wqueue
     body.extend_from_slice(&1000u32.to_ne_bytes());
     body.extend_from_slice(&inode.to_ne_bytes());
@@ -36,7 +36,7 @@ fn nl(kind: u16, body: &[u8]) -> Vec<u8> {
 
 #[test]
 fn the_request_is_an_nlmsghdr_and_inet_diag_req_v2() {
-    let req = sock_diag_request(AF_INET6, Proto::Udp, 1 << TCP_CLOSE, 7);
+    let req = sock_diag_request(AF_INET6, Proto::Udp, 1 << TCP_CLOSE, 0, 7);
     assert_eq!(req.len(), 72);
     assert_eq!(u32_at(&req, 0), 72);
     assert_eq!(u16::from_ne_bytes([req[4], req[5]]), SOCK_DIAG_BY_FAMILY);
@@ -45,6 +45,7 @@ fn the_request_is_an_nlmsghdr_and_inet_diag_req_v2() {
     assert_eq!(&req[16..20], &[AF_INET6, 17, 0, 0]);
     assert_eq!(u32_at(&req, 20), 1 << 7);
     assert!(req[24..].iter().all(|&b| b == 0), "a zero sockid matches every socket");
+    assert_eq!(&sock_diag_request(AF_INET, Proto::Tcp, CONNECTED_STATES, EXT_TCP_INFO, 1)[16..20], &[AF_INET, 6, 2, 0]);
 }
 
 #[test]
@@ -63,6 +64,31 @@ fn parses_ipv4_and_ipv6_sockets_and_the_v6only_attribute() {
     assert_eq!((s[1].local, s[1].local_port, s[1].v6only), (IpAddr::V6(Ipv6Addr::UNSPECIFIED), 443, true));
     assert!(!s[2].v6only);
     assert!(s.iter().all(|x| x.state == TCP_LISTEN && x.proto == Proto::Tcp));
+}
+
+#[cfg(target_endian = "little")]
+#[test]
+fn the_cookie_joins_its_two_words() {
+    let got = parse_sock_diag(&diag_msg(AF_INET, TCP_ESTABLISHED, &[10, 0, 0, 5], 22, 0, 1, None), Proto::Tcp).expect("parse");
+    assert_eq!(got.sockets[0].cookie, 0x1_0000_003c);
+}
+
+#[test]
+fn tcp_info_gives_the_byte_counters_and_a_short_one_gives_zero() {
+    let with_info = |info: &[u8]| {
+        let mut body = diag_msg(AF_INET, TCP_ESTABLISHED, &[10, 0, 0, 5], 22, 0, 1, None)[NLMSG_HDRLEN..].to_vec();
+        body.extend_from_slice(&((4 + info.len()) as u16).to_ne_bytes());
+        body.extend_from_slice(&INET_DIAG_INFO.to_ne_bytes());
+        body.extend_from_slice(info);
+        let got = parse_sock_diag(&nl(SOCK_DIAG_BY_FAMILY, &body), Proto::Tcp).expect("parse");
+        (got.sockets[0].bytes_acked, got.sockets[0].bytes_received)
+    };
+    let mut info = vec![0xffu8; 240];
+    info[120..128].copy_from_slice(&1200u64.to_ne_bytes());
+    info[128..136].copy_from_slice(&98_000u64.to_ne_bytes());
+    assert_eq!(with_info(&info), (1200, 98_000));
+    assert_eq!(with_info(&info[..128]), (1200, 0));
+    assert_eq!(with_info(&info[..104]), (0, 0), "a kernel before 4.1 has no byte counters");
 }
 
 #[test]
@@ -99,6 +125,9 @@ fn fixed_kernel_filters_by_proto_and_state() {
         v6only: false,
         uid: 0,
         inode: 1,
+        cookie: 0,
+        bytes_acked: 0,
+        bytes_received: 0,
     };
     let k = FixedKernel {
         sockets: Some(vec![sock(Proto::Tcp, TCP_LISTEN), sock(Proto::Tcp, TCP_ESTABLISHED), sock(Proto::Udp, TCP_CLOSE)]),
@@ -123,4 +152,25 @@ fn host_kernel_sees_a_listener_it_opened() {
     }
     let root = HostKernel.statvfs("/").expect("statvfs /");
     assert!(root.frsize > 0 && root.blocks >= root.bfree && root.bfree >= root.bavail, "{root:?}");
+}
+
+/// The counters of a real connection move by what was written to it.
+#[cfg(target_os = "linux")]
+#[test]
+fn host_kernel_counts_the_bytes_of_a_connection() {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let mut client = std::net::TcpStream::connect(l.local_addr().expect("addr")).expect("connect");
+    let (mut server, _) = l.accept().expect("accept");
+    client.write_all(&[7; 5000]).expect("write");
+    server.read_exact(&mut [0; 5000]).expect("read");
+    let port = server.local_addr().expect("addr").port();
+    match HostKernel.tcp_traffic(CONNECTED_STATES) {
+        Ok(socks) => {
+            let s = socks.iter().find(|s| s.local_port == port && s.state == TCP_ESTABLISHED).expect("the accepted socket");
+            assert_eq!(s.bytes_received, 5000);
+            assert!(s.cookie != 0 && s.inode != 0, "{s:?}");
+        }
+        Err(e) => assert_eq!(e.kind(), io::ErrorKind::Unsupported, "{e}"),
+    }
 }

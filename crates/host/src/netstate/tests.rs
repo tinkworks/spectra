@@ -378,13 +378,13 @@ fn ss_tcp_info_extended() {
 }
 
 #[test]
-fn collect_socket_bytes_runs_ss() {
+fn collect_socket_bytes_runs_ss_without_netlink() {
     let r = FakeRunner::new();
     r.on_stdout(match_exact("ss", &["-tinpeH"]), SS_TCP_INFO);
-    assert_eq!(collect_socket_bytes(&r, &Cmd::default()).expect("ss").len(), 3);
+    assert_eq!(collect_socket_bytes(&NoKernel, &MapFs::default(), &r, &Cmd::default()).expect("ss").len(), 3);
     let failing = FakeRunner::new();
     failing.on_error(match_prefix("ss", &[]), "exec: \"ss\": executable file not found in $PATH");
-    let e = collect_socket_bytes(&failing, &Cmd::default()).expect_err("missing");
+    let e = collect_socket_bytes(&NoKernel, &MapFs::default(), &failing, &Cmd::default()).expect_err("missing");
     assert!(e.missing);
     assert_eq!(e.message, "ss: exec: \"ss\": executable file not found in $PATH");
 }

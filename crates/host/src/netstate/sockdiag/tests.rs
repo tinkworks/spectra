@@ -20,6 +20,9 @@ fn sock(proto: Proto, state: u8, local: IpAddr, port: u16, inode: u64) -> InetSo
         v6only: false,
         uid: 0,
         inode,
+        cookie: 0,
+        bytes_acked: 0,
+        bytes_received: 0,
     }
 }
 
@@ -128,4 +131,83 @@ fn socket_inode_reads_only_socket_links() {
     assert_eq!(super::socket_inode("socket:[12345]"), Some(12345));
     assert_eq!(super::socket_inode("pipe:[12345]"), None);
     assert_eq!(super::socket_inode("socket:[x]"), None);
+}
+
+/// Each `ss -tinpeH` poll recorded in `contract/cases/network-top/json-linux`, as the kernel would
+/// have answered it: `(local, remote, inode, cookie, acked, received)`.
+type Row = (&'static str, &'static str, u64, u64, u64, u64);
+
+const POLLS: [&[Row]; 3] = [
+    &[
+        ("10.0.0.5:51000", "140.82.112.3:443", 1, 0x3c, 100, 1000),
+        ("[2001:db8::5]:40112", "[2606:4700::1]:443", 2, 0xa1, 0, 0),
+        ("127.0.0.1:5432", "127.0.0.1:41000", 3, 0x9f, 10, 20),
+        ("10.0.0.5:5432", "10.0.0.9:41000", 9, 0x77, 100, 200),
+    ],
+    &[
+        ("10.0.0.5:51000", "140.82.112.3:443", 1, 0x3c, 1100, 501_000),
+        ("[2001:db8::5]:40112", "[2606:4700::1]:443", 2, 0xa1, 50, 4096),
+        ("127.0.0.1:5432", "127.0.0.1:41000", 3, 0x9f, 10, 20),
+        ("10.0.0.5:5432", "10.0.0.9:41000", 9, 0x77, 100, 200),
+    ],
+    &[
+        ("10.0.0.5:51000", "140.82.112.3:443", 1, 0x3c, 2100, 1_201_000),
+        ("[2001:db8::5]:40112", "[2606:4700::1]:443", 4, 0xa2, 10, 100),
+        ("10.0.0.5:51010", "151.101.1.69:443", 5, 0, 5, 9000),
+    ],
+];
+
+fn traffic(rows: &[Row]) -> FixedKernel {
+    let sockets = rows
+        .iter()
+        .map(|&(local, remote, inode, cookie, bytes_acked, bytes_received)| {
+            let (l, r): (std::net::SocketAddr, std::net::SocketAddr) = (local.parse().expect("local"), remote.parse().expect("remote"));
+            InetSocket {
+                remote: r.ip(),
+                remote_port: r.port(),
+                cookie,
+                bytes_acked,
+                bytes_received,
+                ..sock(Proto::Tcp, TCP_ESTABLISHED, l.ip(), l.port(), inode)
+            }
+        })
+        .collect();
+    FixedKernel { sockets: Some(sockets), statvfs: None }
+}
+
+#[test]
+fn socket_bytes_match_every_recorded_ss_poll() {
+    #[derive(serde::Deserialize)]
+    struct Call {
+        stdout: String,
+    }
+    let calls: Vec<Call> =
+        serde_json::from_str(include_str!("../../../../../contract/cases/network-top/json-linux/calls.json")).expect("calls");
+    // Inode 9 is another user's: nobody visible holds it, so ss printed no `users:`.
+    let fs = MapFs::new([("/proc/101/comm", "python3\n"), ("/proc/102/comm", "node\n")]).with_links([
+        ("/proc/101/fd/5", "socket:[1]"),
+        ("/proc/101/fd/6", "socket:[5]"),
+        ("/proc/102/fd/5", "socket:[2]"),
+        ("/proc/102/fd/6", "socket:[3]"),
+        ("/proc/102/fd/7", "socket:[4]"),
+    ]);
+    assert_eq!(calls.len(), POLLS.len());
+    for (call, rows) in calls.iter().zip(POLLS) {
+        let native = super::socket_bytes(&traffic(rows), &fs, "/proc").expect("sock_diag");
+        assert_eq!(native, super::super::parse_ss_tcp_info(&call.stdout));
+    }
+}
+
+#[test]
+fn addresses_read_as_ss_prints_them() {
+    let fs = MapFs::new([("/sys/class/net/lo/ifindex", "1\n"), ("/sys/class/net/eth0/ifindex", "2\n")]);
+    let any6 = IpAddr::V6(Ipv6Addr::UNSPECIFIED);
+    let on = |ifindex, local| InetSocket { ifindex, ..sock(Proto::Tcp, TCP_LISTEN, local, 53, 1) };
+    let mapped = IpAddr::V6(Ipv4Addr::new(10, 0, 0, 5).to_ipv6_mapped());
+    let link_local = IpAddr::V6("fe80::1".parse().expect("v6"));
+    let v6only = InetSocket { v6only: true, ..on(0, any6) };
+    let socks = [on(0, v4(0, 0, 0, 0)), on(1, v4(127, 0, 0, 53)), on(2, link_local), on(9, any6), v6only, on(0, mapped)];
+    let ifaces = super::Interfaces::of(&fs, &socks);
+    let got: Vec<String> = socks.iter().map(|s| ifaces.local(s)).collect();
+    assert_eq!(got, ["0.0.0.0:53", "127.0.0.53%lo:53", "[fe80::1]%eth0:53", "*%if9:53", "[::]:53", "[::ffff:10.0.0.5]:53"]);
 }

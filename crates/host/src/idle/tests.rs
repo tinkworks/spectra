@@ -389,6 +389,7 @@ fn find_uses_owner_cwd_decoding_and_identity() {
         os: Kind::Darwin,
         runner: &runner,
         fs: &fs,
+        kernel: &spectra_sys::kernel::NoKernel,
         proc_fs: "",
         is_root: true,
         uid: 0,

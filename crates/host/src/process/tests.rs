@@ -746,3 +746,40 @@ fn another_users_process_has_the_kernels_name() {
     let d = HostProcesses.details(&[1]).remove(&1).expect("launchd");
     assert_eq!((d.bsd_name.as_str(), d.executable_path.as_str()), ("launchd", "/sbin/launchd"));
 }
+
+#[test]
+fn ps_rows_list_what_ps_prints() {
+    use crate::testfs::MapFs;
+    let stat = |pid: i64, comm: &str, state: &str, ppid: i64| {
+        format!("{pid} ({comm}) {state} {ppid} {pid} {pid} 0 -1 0 0 0 0 0 5 5 0 0 20 0 1 0 100 2048000 250 0\n")
+    };
+    let status = |real: i64, effective: i64| format!("Name:\tx\nUid:\t{real}\t{effective}\t{effective}\t{effective}\n");
+    let files = [
+        ("/etc/passwd", "root:x:0:0::/root:/bin/sh\nana:x:1000:1000::/home/ana:/bin/sh\n".to_string()),
+        ("/proc/2/stat", stat(2, "kthreadd", "S", 0)),
+        ("/proc/2/status", status(0, 0)),
+        ("/proc/2/cmdline", String::new()),
+        ("/proc/10/stat", stat(10, "sudo", "S", 9)),
+        ("/proc/10/status", status(1000, 0)),
+        ("/proc/10/cmdline", "sudo\0-i\0".to_string()),
+        ("/proc/9/stat", stat(9, "a b)", "Z", 2)),
+        ("/proc/9/status", status(1000, 1000)),
+        ("/proc/9/cmdline", String::new()),
+        // Gone before its status was read.
+        ("/proc/11/stat", stat(11, "sh", "S", 9)),
+        ("/proc/self/stat", stat(10, "sudo", "S", 9)),
+    ];
+    let fs = MapFs::new(files.iter().map(|(p, t)| (*p, t.as_str())));
+    let row = |pid, ppid, uid, user: &str, command: &str| PsRow {
+        pid,
+        ppid,
+        rss_kib: 1000,
+        vsize_kib: 2000,
+        uid,
+        user: user.into(),
+        command: command.into(),
+    };
+    // sudo is listed under its effective uid, as ps lists it.
+    let want = [row(2, 0, 0, "root", "[kthreadd]"), row(9, 2, 1000, "ana", "[a b)] <defunct>"), row(10, 9, 0, "root", "sudo -i")];
+    assert_eq!(ps_rows(&fs, 4096), want);
+}

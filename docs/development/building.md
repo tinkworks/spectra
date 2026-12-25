@@ -90,8 +90,8 @@ CC_x86_64_unknown_linux_musl=musl-gcc \
 
 On Linux, the host-aware collectors use native sources — `/etc/os-release`
 and `/proc` for host facts, `/proc` for processes, `/proc/net/route` and
-netlink `sock_diag` for network state (`ss` only where netlink is blocked),
-`/proc/mounts` and `statvfs` for storage (`df` as the fallback), `hsperfdata` files
+netlink `sock_diag` for network state, `network top` and `owner` ports
+(`ss` only where netlink is blocked), `/proc/mounts` and `statvfs` for storage (`df` as the fallback), `hsperfdata` files
 and attach sockets for JVMs (the JDK tools as the fallback), `/sys` for power — and
 the optional helper install via systemd. App-bundle inspection
 (`.app`/Mach-O/`codesign`/TCC) has no Linux equivalent and is refused with

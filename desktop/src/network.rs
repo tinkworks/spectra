@@ -855,6 +855,7 @@ pub(crate) mod tests {
             fs: Arc::new(spectra_base::fs::RootedFs::new(
                 "/nonexistent-spectra-fixture",
             )),
+            kernel: Arc::new(spectra_sys::kernel::NoKernel),
             ..Ctx::system("test")
         };
         let never = AtomicBool::new(false);

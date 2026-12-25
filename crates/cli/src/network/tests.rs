@@ -154,6 +154,7 @@ fn top_ctx(os: Kind, f: Arc<TopFake>) -> Ctx {
         fs: Arc::new(RootedFs::new("/nonexistent-spectra-fixture")),
         processes: Arc::new(FixedProcesses { page_size: 4096, ..Default::default() }),
         interrupt: Arc::new(Flag(flag)),
+        kernel: Arc::new(spectra_sys::kernel::NoKernel),
         tz: jiff::tz::TimeZone::UTC,
         ..Ctx::system("test")
     }

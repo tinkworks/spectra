@@ -12,7 +12,9 @@ use spectra_base::proc::{CancelToken, FakeRunner, Output, match_exact};
 
 use super::common::{ProcFnFs, SequenceCollector, TestStore, script_host, stat_line, test_db};
 use crate::hostwatch::proctable::{ProcRow, cmdline, lifetime_pct, walk};
+use crate::hostwatch::sustained_probe::{collect_sample_summary, summarize_linux_threads};
 use crate::hostwatch::{Collector, FixedSys, Overrides, ProcessHistory, Sampler, Service, ServiceOptions};
+use crate::testutil::ShortDir;
 
 fn now() -> Timestamp {
     "2026-01-01T12:00:00Z".parse().expect("timestamp")
@@ -277,4 +279,32 @@ fn an_unlistable_proc_is_a_failed_linux_probe() {
     assert!(w.rows.is_empty());
     let none = super::common::FnFs(Box::new(|_| Err(std::io::ErrorKind::NotFound.into())));
     assert!(walk(&none, now(), 4096).is_err(), "a listing failure is an error");
+}
+
+#[test]
+fn the_thread_summary_reads_proc_as_ps_printed_it() {
+    use spectra_base::fs::RootedFs;
+    let root = ShortDir::new();
+    let write = |path: &str, text: String| {
+        let p = root.join(path);
+        std::fs::create_dir_all(p.parent().expect("parent")).expect("mkdir");
+        spectra_base::fsutil::write_file_atomic(&p, text.as_bytes(), 0o600).expect("write");
+    };
+    write("proc/stat", format!("btime {}\n", btime()));
+    write("proc/uptime", "10000.00 1.00\n".into());
+    // 1000s old: 100,000 ticks.
+    for (tid, comm, ticks) in [(11, "worker", 2_000), (12, "hot thread", 80_500), (13, "io", 9_000), (100, "idle", 1_000)] {
+        write(&format!("proc/11/task/{tid}/stat"), stat(tid, comm, 1, 1000, ticks, 1).1);
+    }
+    let fs = RootedFs::new(root.str());
+    let ps = FakeRunner::new();
+    let got = collect_sample_summary(&ps, &fs, Kind::Linux, &CancelToken::new(), 11, now());
+    let printed = "  11  2.0 worker\n  12 80.5 hot thread\n  13  9.0 io\n 100  1.0 idle\n";
+    assert_eq!(got, (summarize_linux_threads(printed), true));
+    assert!(ps.calls().is_empty(), "ran {:?}", ps.calls());
+
+    // Without a readable task list, ps is asked.
+    ps.on(match_exact("ps", &["-L", "-o", "tid=,pcpu=,comm=", "-p", "12"]), Output { stdout: b"12 5.0 x\n".to_vec(), ..Output::default() });
+    let (text, ok) = collect_sample_summary(&ps, &fs, Kind::Linux, &CancelToken::new(), 12, now());
+    assert_eq!((text.as_str(), ok), ("busiest threads: tid 12 x 5%", true));
 }

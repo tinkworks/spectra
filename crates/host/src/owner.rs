@@ -2,8 +2,8 @@
 //! which processes listen on or hold connections from a local port, which hold a path open (fd,
 //! cwd, executable), who works under a directory, and who launched them.
 //!
-//! macOS asks `lsof`; Linux reads `/proc` through [`Fs`] and `ss` through the [`Runner`]. The OS
-//! comes from [`Finder::os`], so both paths run against fixtures on any host.
+//! macOS asks `lsof`; Linux reads `/proc` through [`Fs`] and the socket tables through
+//! netlink `sock_diag` ([`Kernel`]), running `ss` only where netlink is unavailable. The OS comes from [`Finder::os`], so both paths run against fixtures on any host.
 
 mod net;
 mod procfs;
@@ -20,6 +20,7 @@ use spectra_base::fs::Fs;
 use spectra_base::gojson::{self, GoTime};
 use spectra_base::hostos::{Kind, Unsupported};
 use spectra_base::proc::{Cmd, Runner};
+use spectra_sys::kernel::Kernel;
 
 use crate::goerr::{parse_int, quote};
 use crate::pressure::gopath;
@@ -205,6 +206,8 @@ pub struct Finder<'a> {
     pub os: Kind,
     pub runner: &'a dyn Runner,
     pub fs: &'a dyn Fs,
+    /// Linux socket tables; [`spectra_sys::kernel::NoKernel`] makes port lookups run `ss`.
+    pub kernel: &'a dyn Kernel,
     /// The Linux procfs root; empty means `/proc`.
     pub proc_fs: &'a str,
     /// The effective uid is 0.
@@ -281,7 +284,10 @@ impl Finder<'_> {
             if osk == Kind::Darwin {
                 all.extend(self.lsof_port(p, t.port)?);
             } else {
-                let (hs, h) = self.ss_port(p, t.port)?;
+                let (hs, h) = match net::diag_port(self.kernel, self.fs, self.procfs(), p, t.port) {
+                    Ok(found) => found,
+                    Err(_) => self.ss_port(p, t.port)?,
+                };
                 all.extend(hs);
                 hidden = hidden || h;
             }

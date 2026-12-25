@@ -1,10 +1,14 @@
 //! Facts that cannot change for the life of a JVM, cached by pid and process start time (Go's
-//! `static_cache.go`), and the `ps` start times that key them.
+//! `static_cache.go`), and the start times that key them.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::Mutex;
 
+use spectra_base::fs::Fs;
+use spectra_base::hostos::Kind;
 use spectra_base::proc::Runner;
+use spectra_host::process::parse_linux_cpu_times;
 
 use super::jcmd;
 
@@ -79,10 +83,24 @@ impl StaticCache {
     }
 }
 
+/// pid → an opaque start time for `pids`: on Linux the clock ticks after boot from
+/// `/proc/<pid>/stat`, elsewhere (and when none of them can be read there) [`ps_start_times`].
+/// Pids that are gone are left out; `None` when the start times are unknown.
+pub fn process_start_times(os: Kind, fs: &dyn Fs, runner: &dyn Runner, pids: &[i64]) -> Option<BTreeMap<i64, String>> {
+    if os.resolve() == Kind::Linux {
+        let ticks = |pid: i64| parse_linux_cpu_times(&fs.read(Path::new(&format!("/proc/{pid}/stat"))).ok()?).map(|(_, start)| start);
+        let m: BTreeMap<i64, String> = pids.iter().filter_map(|&p| Some((p, format!("{} ticks", ticks(p)?)))).collect();
+        if !m.is_empty() {
+            return Some(m);
+        }
+    }
+    ps_start_times(runner, pids)
+}
+
 /// Go's `processStartTimes`: pid → `ps -o lstart=` (the same on macOS and procps Linux) for
 /// `pids` in one subprocess; pids ps does not know are left out. `None` when the start times are
 /// unknown (no pids, or ps failed for the only one).
-pub fn process_start_times(runner: &dyn Runner, pids: &[i64]) -> Option<BTreeMap<i64, String>> {
+fn ps_start_times(runner: &dyn Runner, pids: &[i64]) -> Option<BTreeMap<i64, String>> {
     if pids.is_empty() {
         return None;
     }
@@ -96,7 +114,7 @@ pub fn process_start_times(runner: &dyn Runner, pids: &[i64]) -> Option<BTreeMap
         }
         let mut m = BTreeMap::new();
         for p in pids {
-            m.extend(process_start_times(runner, &[*p]).unwrap_or_default());
+            m.extend(ps_start_times(runner, &[*p]).unwrap_or_default());
         }
         return Some(m);
     }

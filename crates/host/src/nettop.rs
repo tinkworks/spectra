@@ -2,8 +2,9 @@
 //! over consecutive intervals, turned into deltas and rates, and ranked by the bytes moved over
 //! the window.
 //!
-//! Two kinds of source feed it. A polled source (Linux `ss`) returns counters that grow from the
-//! moment a socket opens, sampled on fixed deadlines and diffed. A measuring source (macOS
+//! Two kinds of source feed it. A polled source (Linux socket counters, as `ss` shows
+//! them) returns counters that grow from the moment a socket opens, sampled on fixed deadlines
+//! and diffed. A measuring source (macOS
 //! `nettop` in delta mode) runs for one interval itself and returns what each process moved in
 //! it. Times are Go `time.Duration` nanoseconds on the injected [`Clock`]; waits go through the
 //! [`Sleeper`], and `cancelled` (Ctrl-C) ends the window early.

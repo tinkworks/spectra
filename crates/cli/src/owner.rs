@@ -120,6 +120,7 @@ pub fn resolve_for(ctx: &Ctx, timeout: Duration, query: &Query, exclude_pid: i64
         os,
         runner: ctx.runner.as_ref(),
         fs: ctx.fs.as_ref(),
+        kernel: ctx.kernel.as_ref(),
         proc_fs: "",
         is_root: euid == 0,
         uid: euid,
