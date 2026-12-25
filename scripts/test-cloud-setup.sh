@@ -87,13 +87,13 @@ check() {
   fi
 }
 # Run through check, which shellcheck cannot see.
-# shellcheck disable=SC2317
+# shellcheck disable=SC2317,SC2329
 net_has() { grep -qF -- "$1" "$STATE/net"; }
-# shellcheck disable=SC2317
+# shellcheck disable=SC2317,SC2329
 net_lines() { [ "$(wc -l < "$STATE/net" | tr -d ' ')" -eq "$1" ]; }
-# shellcheck disable=SC2317
+# shellcheck disable=SC2317,SC2329
 out_has() { grep -qF -- "$1" <<<"$out"; }
-# shellcheck disable=SC2317
+# shellcheck disable=SC2317,SC2329
 refuses() { ! out="$(setup "$@")"; }
 
 export FAKE_SHA=ok
