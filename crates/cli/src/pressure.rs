@@ -99,6 +99,7 @@ pub fn collect(ctx: &Ctx, opts: &Options) -> Result<Report, Error> {
                 rep.notes.push(format!("pid {} is outside this cgroup namespace; cgroup accounting skipped", opts.pid));
             }
             Err(e) if e.is_unavailable() => {
+                rep.cgroup = psi::read_container(fs, &opts.proc_root, opts.pid);
                 rep.notes.push(format!("pid {} is not on a cgroup v2 hierarchy; cgroup accounting skipped", opts.pid));
             }
             Err(e) => return Err(Error::Read(e)),

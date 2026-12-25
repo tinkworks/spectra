@@ -518,6 +518,19 @@ fn cgroup_findings_do_not_drive_idle_verdict() {
     assert_eq!(r.exit_code(), 0);
 }
 
+/// #1106: a cgroup v1 host has no accounting to read, but the container is still named.
+#[test]
+fn cgroup_v1_names_the_container() {
+    let id = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let p = Proc { pid: 91, threads: vec![Thr { syscall: "232 0x3", ..thr(91, "srv", "S") }], ..Proc::default() };
+    let mut m = proc_files(&p);
+    put(&mut m, format!("{ROOT}/91/cgroup"), format!("4:memory:/docker/{id}\n1:name=systemd:/docker/{id}\n"));
+    let r = inspect(91, &options(&env(m, None), "/cg")).expect("inspect");
+    let cg = r.cgroup.expect("cgroup");
+    assert_eq!((cg.path, cg.container.map(|c| c.runtime)), (format!("/docker/{id}"), Some("docker".into())));
+    assert!(cg.memory.is_none() && cg.cpu.is_none() && r.findings.is_empty(), "{:?}", r.findings);
+}
+
 /// Process evidence decides the verdict even when a cgroup finding is more severe.
 #[test]
 fn process_findings_lead_cgroup_context() {

@@ -510,7 +510,7 @@ fn analyze(o: &Resolved<'_>, pid: i64, a: &ProcSample, b: &ProcSample) -> Report
 
     match pressure::read_cgroup(o.fs, &o.proc_root, &o.cgroup_root, pid) {
         Ok(cg) => r.cgroup = Some(cg),
-        Err(e) if e.is_unavailable() => {}
+        Err(e) if e.is_unavailable() => r.cgroup = pressure::read_container(o.fs, &o.proc_root, pid),
         Err(e) => r.notes.push(format!("cgroup not readable: {e}")),
     }
 

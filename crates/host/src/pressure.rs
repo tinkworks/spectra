@@ -273,6 +273,14 @@ pub fn read_cgroup(fs: &dyn Fs, proc_root: &str, cgroup_root: &str, pid: i64) ->
     read_cgroup_path(fs, cgroup_root, &p)
 }
 
+/// The cgroup of `pid` with only its path and container, for a process [`read_cgroup`] finds
+/// unavailable (cgroup v1): `None` unless its v2 or v1 `name=systemd` path names a container.
+pub fn read_container(fs: &dyn Fs, proc_root: &str, pid: i64) -> Option<Cgroup> {
+    let data = fs.read(Path::new(&join(&[proc_root, &pid.to_string(), "cgroup"]))).ok()?;
+    let (path, container) = container::from_proc_cgroup(&data)?;
+    Some(Cgroup { path, container: Some(container), ..Cgroup::default() })
+}
+
 /// Go's `V2Path`: the path from the unified-hierarchy `0::<path>` line. `None` also when the
 /// path climbs above its root, as a cgroup outside the reader's cgroup namespace shows
 /// (`0::/../../init.scope`): cleaning it would name a different cgroup.

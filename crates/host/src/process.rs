@@ -28,6 +28,7 @@ use spectra_base::proc::{CancelToken, Cmd, Runner};
 
 use crate::classify::{self, App, Cancelled, Classifier, Role, Runtime, Signing};
 use crate::goerr;
+use crate::pressure::Container;
 
 pub use argv::{
     MAX_ARGV_BYTES, MAX_ARGV_COUNT, after_exec_path, argv as host_argv_for, argv_matches, host_argv, parse_proc_args2, split_cmdline,
@@ -118,6 +119,9 @@ pub struct Info {
     /// When this process was last focused: now for the focused app, else the daemon's record.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_focused_at: Option<GoTime>,
+    /// Linux: what the process's cgroup says about it; absent for a process outside a container.
+    #[serde(rename = "cgroup", skip_serializing_if = "Option::is_none")]
+    pub cgroup_info: Option<CgroupInfo>,
     /// Linux: the cgroup path from `/proc/<pid>/cgroup` (the v2 entry, else v1 `name=systemd`);
     /// empty when unknown. Not part of any output; [`crate::lineage::reparented_on`] reads it.
     #[serde(skip)]
@@ -126,6 +130,15 @@ pub struct Info {
     /// [`crate::procstorm`] reads it.
     #[serde(skip)]
     pub pgid: i64,
+}
+
+/// The `cgroup` object of a process row.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CgroupInfo {
+    /// The container the process runs in, named by its cgroup path (v2, else v1 `name=systemd`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub container: Option<Container>,
 }
 
 /// Open descriptors grouped by `lsof` TYPE and path (Go's `FDBreakdown`).
