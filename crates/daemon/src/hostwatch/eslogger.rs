@@ -37,8 +37,10 @@ pub(super) const MAX_STORED: usize = 2_000;
 /// What the feed keeps between windows.
 #[derive(Default)]
 struct State {
-    /// When the last window ended, and the processes started per second over its full length.
+    /// When the last window ended, and the processes started per second in it.
     rate: Option<(GoTime, f64)>,
+    /// Whether the last window ended at the event or size cap.
+    capped: bool,
     failing: bool,
     save_failing: bool,
     unreadable: bool,
@@ -144,12 +146,17 @@ impl Service {
             Ok(sample) => sample,
             Err(e) => return Some(self.eslogger_failed(&e)),
         };
-        if std::mem::take(&mut lock(&self.eslogger.state).failing) {
-            self.logger.info("eslogger windows recovered", &[]);
-        }
         let length = self.eslogger_length();
         let took = elapsed(ended.instant, started.instant).unwrap_or(length);
         self.take_window(&started, &ended, took, &sample);
+        if !sample.eslogger_error.is_empty() {
+            // `eslogger` ended on its own partway: its events count, but asking again at once would
+            // start it over and over.
+            return Some(self.eslogger_failed(&HelperError::Other(sample.eslogger_error)));
+        }
+        if std::mem::take(&mut lock(&self.eslogger.state).failing) {
+            self.logger.info("eslogger windows recovered", &[]);
+        }
         // A window that a storm filled early is not followed at once, so a storm costs no more
         // windows than a quiet time.
         Some(length.saturating_sub(took).max(GAP))
@@ -182,6 +189,7 @@ impl Service {
 
     /// Says once that the windows don't run, and how soon to try again.
     fn eslogger_failed(&self, e: &HelperError) -> Duration {
+        lock(&self.eslogger.state).capped = false;
         if e.is_window_busy() {
             return RETRY_BUSY;
         }
@@ -206,12 +214,15 @@ impl Service {
         events.sort_by_key(|e| e.seq);
         let changes: Vec<Change> = events.iter().filter_map(|e| change(e, details)).collect();
         self.origins.apply(&changes);
-        // A window that the event cap ended early counts over its full length: a short burst is not
-        // a rate that lasted.
-        let over = took.max(self.eslogger_length()).as_secs_f64().max(1.0);
+        let capped = matches!(sample.stop_reason.as_str(), eslog::STOP_MAX_EVENTS | eslog::STOP_MAX_BYTES);
         let forks = events.iter().filter(|e| e.kind == eslog::EVENT_FORK).count();
         let first_unreadable = {
             let mut state = lock(&self.eslogger.state);
+            // A window that a cap ended early counts over its full length: a short burst is not a
+            // rate that lasted. Two in a row are a storm that lasts, and there the full length would
+            // hide it, so the second counts over the time it took.
+            let lasting = std::mem::replace(&mut state.capped, capped) && capped;
+            let over = if lasting { took } else { took.max(self.eslogger_length()) }.as_secs_f64().max(1.0);
             state.rate = Some((*ended, forks as f64 / over));
             let unreadable = events.is_empty() && sample.unparsed > 0;
             unreadable && !std::mem::replace(&mut state.unreadable, unreadable)

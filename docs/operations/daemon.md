@@ -134,11 +134,16 @@ probe goes on beside them and covers the two seconds between two windows. When
 a window ends, its events
 
 - complete the spawn origins: the parent at the fork, also when it exited before
-  a probe saw the child, the arguments of an exec, and the exact exit time. A
-  process that no probe saw is kept only while something alive descends from it;
+  a probe saw the child, the arguments and working directory of an exec, and the
+  exact exit time. The probe reads arguments only for parents, but an exec event
+  gives them for any recorded process. `process.origins` returns them whole (cut
+  like the probe's), up to 24 hours after the process exited, or longer while
+  something alive descends from it. A process that no probe saw is kept only
+  while something alive descends from it;
 - raise `spawn.rate`: the rate is the higher of the probe's and the forks per
-  second of the last window. A window that its event cap ended early counts over
-  its full length, so a short burst is not taken for a lasting rate. The events
+  second of the last window. A window that its event or size cap ended early counts
+  over its full length, so a short burst is not taken for a lasting rate; when the
+  window before it ended at a cap too, it counts over the time it took. The events
   count processes that start and end between two probes, so a large build can
   reach the thresholds sooner than with the probe alone;
 - are stored in the `eslogger_windows` table of the watch database, for 7 days and
@@ -150,7 +155,7 @@ a window ends, its events
 `spawn.eslogger_window` sets their length (default `30s`, from `5s` to `30s`): a
 shorter one makes alerts faster, and starts `eslogger` and writes to the helper's
 log more often. With `spawn.details: false` no arguments are kept. When the helper
-is missing or `eslogger` fails, for instance without Full Disk Access, the daemon
+is missing or `eslogger` fails or ends partway, for instance without Full Disk Access, the daemon
 logs it once and tries again every 5 minutes. What is kept and who can read it is
 in the [threat model](../design/threat-model.md#daemon-eslogger-history).
 

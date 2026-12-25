@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
-use spectra_base::clock::FakeClock;
+use spectra_base::clock::{Clock, FakeClock};
 use spectra_base::gojson::{GoDuration, GoTime};
 use spectra_base::proc::CancelToken;
 use spectra_host::helperclient::{EsEvent, EsSample, HelperError, HelperSource, eslog};
@@ -241,6 +241,32 @@ fn a_burst_that_fills_a_window_early_counts_over_its_full_length() {
     assert_eq!(now.spawn.expect("state").new_per_sec, 110.0);
     assert!(alerts.is_empty(), "{alerts:?}");
     f.svc.stop_spawn_persister();
+}
+
+#[test]
+fn a_storm_that_fills_two_windows_in_a_row_counts_over_the_time_it_took() {
+    // 300 a second for 3 seconds, then the size cap.
+    let full = |reason: &str| (Duration::from_secs(3), Ok(EsSample { stop_reason: reason.into(), ..sample(spawned(900)) }));
+    let quiet = || (WINDOW, Ok(sample(Vec::new())));
+    let failed = || (Duration::ZERO, Err(HelperError::Unavailable));
+    let (bytes, events) = (eslog::STOP_MAX_BYTES, eslog::STOP_MAX_EVENTS);
+    let answers = vec![full(bytes), full(events), quiet(), full(bytes), failed(), full(bytes), full(bytes)];
+    let f = fixture(Config::default(), answers);
+    for (i, want) in [30.0, 300.0, 0.0, 30.0, 30.0, 30.0, 300.0].into_iter().enumerate() {
+        f.window();
+        assert_eq!(f.svc.eslogger_rate(&GoTime::utc(f.clock.now())).map(|(_, rate)| rate), Some(want), "window {i}");
+    }
+}
+
+#[test]
+fn eslogger_ending_partway_keeps_its_events_and_waits_like_an_error() {
+    let partway =
+        EsSample { stop_reason: eslog::STOP_EXITED.into(), eslogger_error: "eslogger exited: exit status 1".into(), ..sample(spawned(60)) };
+    let f = fixture(Config::default(), vec![(Duration::from_secs(2), Ok(partway)), (WINDOW, Ok(sample(Vec::new())))]);
+    assert_eq!(f.window(), Some(RETRY_FAILED));
+    assert_eq!(f.stored().remove(0)["event_count"], 60);
+    assert_eq!(f.svc.eslogger_rate(&GoTime::utc(f.clock.now())).map(|(_, rate)| rate), Some(2.0));
+    assert_eq!(f.window(), Some(GAP));
 }
 
 #[test]

@@ -137,8 +137,12 @@ New assets:
   executable path, signing and team id, and an outline of the arguments; for
   each fork the child's pid; for each exit the status.
 - A root `eslogger` that runs almost all the time, not only when asked.
-- The whole argv and working directory of recent processes in the daemon's
-  memory, as the spawn probe already keeps them for parents.
+- The unredacted argv (first 512 bytes) and working directory of the user's
+  processes in the daemon's memory. The spawn probe keeps them only for parents;
+  an exec event adds them for any recorded process. A process that a probe also
+  saw keeps them for up to 24 hours after it exits, and one that something alive
+  descends from for as long as that lives. `process.origins` returns them to
+  callers of the daemon's socket.
 
 | Threat | Mitigation |
 |---|---|
@@ -147,7 +151,7 @@ New assets:
 | The history grows without end | Windows go after 7 days, and the oldest go first above 256 MiB of them, checked at each write. At most 2,000 events of a window are stored, with the count of all. Windows without events are not stored |
 | Another user's events are stored | The helper returns the caller's events only (above), and the daemon drops any event whose uid is not its own |
 | A process storm keeps root `eslogger` and the daemon busy | A window ends at 10,000 events or 3 MiB, and the next starts no sooner than one window length after it, so a storm costs no more windows than a quiet time |
-| A failing `eslogger` is started over and over as root | After an error, or without a helper, the daemon waits 5 minutes |
+| A failing `eslogger` is started over and over as root | After an error, when `eslogger` ends partway through a window, or without a helper, the daemon waits 5 minutes |
 | `eslogger` outlives the daemon | The daemon's exit closes the connection, and the helper then kills `eslogger` |
 
 Remaining risk: a path given as an argument, and the path of an executable, are
