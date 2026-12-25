@@ -20,6 +20,30 @@ cargo t -p kae-spectra-macos detect::tests::electron   # tests whose name matche
 cargo test -p kae-spectra-mcp --test stdio_e2e         # one integration test target
 ```
 
+## Only what a change touches
+
+[one-unit](https://github.com/kaeawc/one-unit) runs clippy on the crates a change touches and the crates
+that use them, then the tests of the touched crates. AGENTS.md has the command. It is a check before the
+full `make rust-ci`, not a replacement: the tests of the crates that use a changed crate don't run.
+
+- Exit 0 is passed, 1 failed, 125 "can't tell". Treat 125 as "run everything".
+- `--ignore` is a promise that no crate reads the path. Tests read `contract/`, `docs/reference/`
+  (`schema_docs` compares `command-schemas.md` with the code), `packaging/release/` and
+  `verification/tla/`, so ignoring those, or all of `docs/`, can report "passed" over a failing test.
+- It uses `cargo test`, so the tests of a crate share one process. The suite passes that way.
+- `desktop/` is its own workspace: run one-unit there for a change in it. From the root, such a change is
+  "can't tell".
+
+Two commits of `main`, each checked with `one-unit affected HEAD^` and AGENTS.md's `--ignore`s, and with
+`cargo lint && cargo t`. Both started from the same build of the parent commit; "again" is a second run with
+nothing changed. Measured 2026-12-25 on a 4-core Linux VM (Intel Xeon, 2.10 GHz, 15 GB), one run each, with
+`CARGO_INCREMENTAL=0` and no debug info:
+
+| Commit | Crates it changes | one-unit, first / again | Whole workspace, first / again |
+| --- | --- | --- | --- |
+| `763e92b0` | 1 (`helper`) | 69 s / 13 s | 108 s / 58 s |
+| `4d19275b` | 4 (`base`, `cli`, `host`, `sys`) | 107 s / 27 s | 184 s / 55 s |
+
 ## Panics a test wants
 
 `.cargo/config.toml` sets `RUST_BACKTRACE`, and the first backtrace of a debug build can take seconds
