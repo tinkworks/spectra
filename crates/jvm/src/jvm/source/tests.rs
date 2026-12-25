@@ -292,6 +292,21 @@ fn settled<T: PartialEq + std::fmt::Debug>(direct: impl Fn() -> T, tool: impl Fn
     panic!("the counters never settled: the JVM is not idle");
 }
 
+/// A reply with its comment lines emptied: `VM.system_properties` starts with the second it was
+/// written in, and the two backends' replies can straddle one.
+fn undated(reply: &[u8]) -> String {
+    let text = String::from_utf8_lossy(reply);
+    text.split('\n').map(|line| if line.starts_with('#') { "#" } else { line }).collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn undated_replies_differ_only_by_their_properties() {
+    let at = |second: &str, value: &str| undated(format!("7:\n#Fri Dec 25 13:22:{second} UTC 2026\na={value}\n").as_bytes());
+    assert_eq!(at("06", "1"), "7:\n#\na=1\n");
+    assert_eq!(at("06", "1"), at("07", "1"));
+    assert_ne!(at("06", "1"), at("06", "2"));
+}
+
 /// Compares every JVM of this user with the JDK's tools. Needs `jps` on `PATH` and at least one
 /// idle JVM: `scripts/with-idle-jvms.sh cargo test -p kae-spectra-jvm live_jvms -- --ignored
 /// --nocapture --test-threads=1`.
@@ -312,7 +327,7 @@ fn live_jvms_answer_as_the_jdk_tools_do() {
         for c in ["VM.version", "VM.command_line", "VM.system_properties", "ManagementAgent.status"] {
             let cmd = Cmd::new("jcmd", [id.as_str(), c]);
             let (a, b) = (attach.run(&cmd).expect("attach"), OsRunner.run(&cmd).expect("jcmd"));
-            assert_eq!((a.exit_code, String::from_utf8_lossy(&a.stdout)), (b.exit_code, String::from_utf8_lossy(&b.stdout)), "{c}");
+            assert_eq!((a.exit_code, undated(&a.stdout)), (b.exit_code, undated(&b.stdout)), "{c}");
         }
         // Each command allocates a little native memory, so two readings are never quite equal.
         let total = |r: &dyn Runner| {
