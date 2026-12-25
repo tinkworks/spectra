@@ -207,6 +207,43 @@ fn processes_no_probe_saw_raise_the_spawn_rate_until_the_window_is_old() {
 }
 
 #[test]
+fn one_window_counts_once_towards_the_warning() {
+    // 50 a second: over the warning's threshold, under the critical one.
+    let busy = || (WINDOW, Ok(sample(spawned(1500))));
+    let f = fixture(Config::default(), vec![busy(), busy(), (WINDOW, Ok(sample(Vec::new())))]);
+    let probe = || {
+        f.clock.advance(Duration::from_secs(5));
+        f.probe(vec![row(200, 1, "zsh", at(-60))]);
+        let (now, alerts) = f.svc.current();
+        let severity = alerts.iter().find(|a| a.key == "spawn.rate").map(|a| a.severity.clone());
+        (now.spawn.expect("state").new_per_sec, severity)
+    };
+    f.window();
+    for i in 0..3 {
+        assert_eq!(probe(), (50.0, None), "probe {i} of the first window");
+    }
+    f.window();
+    for i in 0..3 {
+        assert_eq!(probe(), (50.0, Some("warn".into())), "probe {i} of the second window");
+    }
+    f.window();
+    assert_eq!(probe().0, 0.0);
+    f.svc.stop_spawn_persister();
+}
+
+#[test]
+fn a_burst_that_fills_a_window_early_counts_over_its_full_length() {
+    // 1,650 a second for 2 seconds, then the event cap.
+    let f = fixture(Config::default(), vec![(Duration::from_secs(2), Ok(sample(spawned(3300))))]);
+    f.window();
+    f.probe(vec![row(200, 1, "zsh", at(-60))]);
+    let (now, alerts) = f.svc.current();
+    assert_eq!(now.spawn.expect("state").new_per_sec, 110.0);
+    assert!(alerts.is_empty(), "{alerts:?}");
+    f.svc.stop_spawn_persister();
+}
+
+#[test]
 fn windows_follow_each_other_but_a_storm_or_an_error_waits() {
     let rpc = |code, message: &str| Err(HelperError::Rpc { code, message: message.into() });
     let cases: Vec<(Answer, Duration)> = vec![

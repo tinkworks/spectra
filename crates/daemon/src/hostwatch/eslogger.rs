@@ -23,7 +23,7 @@ use crate::stop::Stop;
 
 /// The least time between two windows. The helper runs one per user, so this is also when
 /// `spectra spawns --eslogger`, which asks more often than this, gets its turn.
-pub(super) const GAP: Duration = Duration::from_millis(500);
+pub(super) const GAP: Duration = Duration::from_secs(2);
 /// How soon to ask again while another window of this user runs.
 pub(super) const RETRY_BUSY: Duration = Duration::from_secs(5);
 /// How soon to ask again after the helper's limit of requests.
@@ -37,7 +37,7 @@ pub(super) const MAX_STORED: usize = 2_000;
 /// What the feed keeps between windows.
 #[derive(Default)]
 struct State {
-    /// When the last window ended, and the processes started per second in it.
+    /// When the last window ended, and the processes started per second over its full length.
     rate: Option<(GoTime, f64)>,
     failing: bool,
     save_failing: bool,
@@ -206,10 +206,13 @@ impl Service {
         events.sort_by_key(|e| e.seq);
         let changes: Vec<Change> = events.iter().filter_map(|e| change(e, details)).collect();
         self.origins.apply(&changes);
+        // A window that the event cap ended early counts over its full length: a short burst is not
+        // a rate that lasted.
+        let over = took.max(self.eslogger_length()).as_secs_f64().max(1.0);
         let forks = events.iter().filter(|e| e.kind == eslog::EVENT_FORK).count();
         let first_unreadable = {
             let mut state = lock(&self.eslogger.state);
-            state.rate = Some((*ended, forks as f64 / took.as_secs_f64().max(1.0)));
+            state.rate = Some((*ended, forks as f64 / over));
             let unreadable = events.is_empty() && sample.unparsed > 0;
             unreadable && !std::mem::replace(&mut state.unreadable, unreadable)
         };
@@ -244,10 +247,10 @@ impl Service {
         }
     }
 
-    /// The processes started per second in the last window; 0 when that is too long ago to say
-    /// anything about `now`.
-    pub(super) fn eslogger_rate(&self, now: &GoTime) -> f64 {
+    /// When the last window ended and the processes started per second in it; `None` when that is
+    /// too long ago to say anything about `now`.
+    pub(super) fn eslogger_rate(&self, now: &GoTime) -> Option<(GoTime, f64)> {
         let fresh = |at: &GoTime| elapsed(now.instant, at.instant).is_some_and(|e| e < self.eslogger_length() * 2);
-        lock(&self.eslogger.state).rate.filter(|(at, _)| fresh(at)).map_or(0.0, |(_, rate)| rate)
+        lock(&self.eslogger.state).rate.filter(|(at, _)| fresh(at))
     }
 }

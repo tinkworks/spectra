@@ -130,16 +130,17 @@ reparented, so its origin is unknown.
 On macOS 13 and later with the [privileged helper](../design/privileged-helper.md)
 installed, the daemon also asks the helper for windows of Endpoint Security
 exec, fork and exit events (`helper.eslogger.sample`), one after another. The
-probe goes on beside them and covers the half second between two windows. When
+probe goes on beside them and covers the two seconds between two windows. When
 a window ends, its events
 
 - complete the spawn origins: the parent at the fork, also when it exited before
   a probe saw the child, the arguments of an exec, and the exact exit time. A
   process that no probe saw is kept only while something alive descends from it;
 - raise `spawn.rate`: the rate is the higher of the probe's and the forks per
-  second of the last window. The events count processes that start and end
-  between two probes, so a large build can reach the thresholds sooner than
-  with the probe alone;
+  second of the last window. A window that its event cap ended early counts over
+  its full length, so a short burst is not taken for a lasting rate. The events
+  count processes that start and end between two probes, so a large build can
+  reach the thresholds sooner than with the probe alone;
 - are stored in the `eslogger_windows` table of the watch database, for 7 days and
   up to 256 MiB, the oldest going first. Arguments are stored only as an outline:
   the program, a known program's subcommand, plain paths, and how many others
@@ -156,8 +157,9 @@ in the [threat model](../design/threat-model.md#daemon-eslogger-history).
 ### Alerts
 
 `spawn.rate` warns at 40 new PIDs/s for two consecutive probes and is critical
-at 120/s for one. `procs.uid` warns at 40% and is critical at 70% of
-`kern.maxprocperuid` (or the daemon's finite Linux `RLIMIT_NPROC`).
+at 120/s for one. An [eslogger window](#eslogger-windows) counts as one probe
+here, however many probes see it. `procs.uid` warns at 40% and is critical at
+70% of `kern.maxprocperuid` (or the daemon's finite Linux `RLIMIT_NPROC`).
 `procs.total` warns at 50% and is critical at 80% of `kern.maxproc` (or Linux
 `threads-max`). All three resolve after three clear probes. `spectra alerts
 health` shows the latest process counts and spawn rate, including top parents

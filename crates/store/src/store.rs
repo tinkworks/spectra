@@ -192,9 +192,11 @@ fn create_dir_all_0700(dir: &Path) -> std::io::Result<()> {
 
 /// Makes the database at `path` readable by its owner only, creating it so when it is missing: it
 /// holds command lines. SQLite gives the write-ahead log and its index the database's mode; ones
-/// left by an earlier build are changed too.
+/// left by an earlier build are changed too. Only a regular file is changed: a folder named by
+/// mistake would lose the bit that lets its owner enter it.
 #[cfg(unix)]
 fn owner_only(path: &Path) -> std::io::Result<()> {
+    use spectra_base::fs::{FileType, Fs, OsFs};
     use std::os::unix::fs::PermissionsExt;
     if path == Path::new(":memory:") {
         return Ok(());
@@ -207,7 +209,12 @@ fn owner_only(path: &Path) -> std::io::Result<()> {
     for suffix in ["", "-wal", "-shm"] {
         let mut file = path.as_os_str().to_owned();
         file.push(suffix);
-        match std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)) {
+        let path = Path::new(&file);
+        let protect = OsFs.metadata(path).and_then(|m| match m.file_type {
+            FileType::File => std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)),
+            _ => Ok(()),
+        });
+        match protect {
             // Another user's file is theirs to protect.
             Err(e) if !matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied) => return Err(e),
             _ => {}

@@ -154,10 +154,12 @@ Remaining risk: a path given as an argument, and the path of an executable, are
 stored as they are, so a secret in a file name is too. Anything that runs as the
 user can read the database, as it can read the user's shell history. Deleted rows
 stay in the file's free pages until SQLite reuses them. The helper
-writes two lines to its log for each window, about 5,700 a day at the default
-length, so its rotated log (7 files of 1 MB) reaches back a shorter time, also
-for the audit lines of the launchd methods. The helper runs two windows at
-once, so with the daemons of three users some windows are refused and retried.
+writes two lines to its log for each window, about 5,400 a day by calculation at
+the default length, and one for each request it refuses: `spectra spawns
+--eslogger` sends at most 25 while it waits for its turn. So its rotated log
+(7 files of 1 MB) reaches back a shorter time, also for the audit lines of the
+launchd methods. The helper runs two windows at once, so with the daemons of
+three users some windows are refused and retried.
 The CPU cost and the event volume on a Mac in use are still to be measured
 ([#1054](https://github.com/tinkworks/spectra/issues/1054)).
 

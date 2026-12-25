@@ -253,8 +253,9 @@ fn await_sample(ctx: &Ctx, duration_ms: i64) -> Result<EsSample, Option<HelperEr
 }
 
 /// How often to ask for a window while another runs: more often than the pause the daemon leaves
-/// between two of its own (500ms), and within the helper's 120 requests a minute.
-const TURN_POLL: Duration = Duration::from_millis(400);
+/// between two of its own (2s), and seldom enough that two commands waiting at once stay well within
+/// the helper's 120 requests a minute, which all its methods share.
+const TURN_POLL: Duration = Duration::from_millis(1500);
 /// How long to ask: the daemon's longest window (30s) and its pause, with some to spare.
 const TURN_WAIT: Duration = Duration::from_secs(35);
 

@@ -235,12 +235,18 @@ const RUNNING: &str = "helper.eslogger.sample: a window is already running for t
 
 #[test]
 fn eslogger_waits_for_the_daemons_window_to_end() {
-    let (r, waited) = in_turn(70, RUNNING);
+    let (r, waited) = in_turn(20, RUNNING);
     assert_eq!(r.expect("its turn").duration_ms, 2000);
-    assert_eq!(waited, TURN_POLL * 70);
+    assert_eq!(waited, TURN_POLL * 20);
     // It gives up in the end, and waits for nothing but another window.
     let (r, waited) = in_turn(usize::MAX, RUNNING);
     assert!(r.expect_err("busy").is_window_busy() && waited >= TURN_WAIT && waited < TURN_WAIT + TURN_POLL, "{waited:?}");
     let (r, waited) = in_turn(1, "helper.eslogger.sample: eslogger exited");
     assert!(r.is_err() && waited.is_zero());
+}
+
+#[test]
+fn commands_waiting_for_a_window_leave_most_of_the_helpers_request_limit() {
+    let a_minute = Duration::from_secs(60).as_millis() / TURN_POLL.as_millis();
+    assert!(2 * a_minute <= 80, "two waiting commands send {} of the 120 requests a minute", 2 * a_minute);
 }

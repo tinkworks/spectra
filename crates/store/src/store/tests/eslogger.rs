@@ -51,3 +51,13 @@ fn only_the_owner_can_read_the_database() {
     assert_eq!((mode(""), mode("-wal"), mode("-shm")), (0o600, 0o600, 0o600));
     drop((db, again));
 }
+
+#[test]
+fn a_folder_given_as_the_database_keeps_its_mode() {
+    let dir = TempDir::new();
+    let folder = dir.path().join("folder");
+    std::fs::create_dir(&folder).expect("mkdir");
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    assert!(Db::open(&folder).is_err(), "a folder is not a database");
+    assert_eq!(std::fs::metadata(&folder).expect("folder").permissions().mode() & 0o777, 0o755);
+}
