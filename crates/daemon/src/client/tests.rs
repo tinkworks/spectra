@@ -58,8 +58,8 @@ fn concurrent_calls_and_notification() {
     s.register_blocking("test.echo", |req| {
         let n: i64 = req
             .params
-            .as_deref()
-            .and_then(|r| serde_json::from_str(r.get()).ok())
+            .as_ref()
+            .and_then(|r| serde_json::from_str(&r.text()).ok())
             .ok_or_else(|| HandlerError::invalid_params("number required"))?;
         if n == 0 {
             req.notifier.notify("test.event", &serde_json::json!({"n": n})).map_err(|e| HandlerError::internal(e.to_string()))?;
@@ -136,7 +136,7 @@ fn notifications_are_delivered_in_order() {
     let all_tx = Mutex::new(all_tx);
     let sink = Arc::clone(&got);
     c.on_notification(move |_, params| {
-        let n: i64 = params.and_then(|p| serde_json::from_str(p.get()).ok()).expect("number");
+        let n: i64 = params.and_then(|p| serde_json::from_str(&p.text()).ok()).expect("number");
         let mut got = lock(&sink);
         got.push(n);
         if got.len() == 2000 {
@@ -270,4 +270,37 @@ fn visible_pid_prefers_a_known_peer_pid() {
     assert_eq!(visible_pid(2754, Some(2754)), 2754, "Linux, same namespace");
     assert_eq!(visible_pid(19415, None), 19415, "macOS keeps the reported pid");
     assert_eq!(visible_pid(7, Some(0)), 7, "peer in a namespace the caller cannot see");
+}
+
+// A json.RawMessage keeps invalid UTF-8 (#1287): such a line was dropped, and its call timed out.
+#[test]
+fn invalid_utf8_in_a_reply_reaches_the_caller_unchanged() {
+    let (near, far) = UnixStream::pair().expect("pair");
+    let server = thread::spawn(move || {
+        let mut out = far.try_clone().expect("clone");
+        let mut r = std::io::BufReader::new(far);
+        for reply in [
+            b"{\"method\":\"test.event\",\"params\":[\"\xed\xa0\x80\"]}\n{\"id\":1,\"result\":{\"s\": \"\xf0\xac\"}}\n".as_slice(),
+            b"{\"id\":2,\"result\":[\"\x80\"]}\n",
+            b"{\"id\":3,\"error\":{\"code\":-1,\"message\":\"\x80\",\"data\":[\"\x80\"]}}\n",
+            b"{\"id\":4,\"error\":{\"code\":-1,\"message\":\"\x80\",\"data\":null}}\n",
+        ] {
+            r.read_line(&mut String::new()).expect("request");
+            out.write_all(reply).expect("reply");
+        }
+    });
+    let c = Client::from_stream(near).expect("client");
+    let (tx, notified) = mpsc::channel();
+    let tx = Mutex::new(tx);
+    c.on_notification(move |_, params| {
+        let _ = lock(&tx).send(params.cloned());
+    });
+    assert_eq!(c.call_raw("a", None, T).expect("reply").expect("result").as_bytes(), b"{\"s\": \"\xf0\xac\"}");
+    assert_eq!(notified.recv_timeout(T).expect("notification").expect("params").as_bytes(), b"[\"\xed\xa0\x80\"]");
+    assert_eq!(c.call::<(), Vec<String>>("a", None, T).expect("decoded"), ["\u{fffd}"]);
+    for want in [Some(b"[\"\x80\"]".as_slice()), None] {
+        let CallError::Rpc(e) = c.call_raw("a", None, T).expect_err("error") else { panic!("not an RPC error") };
+        assert_eq!((e.message.as_str(), e.data.as_ref().map(RawJson::as_bytes)), ("\u{fffd}", want));
+    }
+    server.join().expect("server");
 }

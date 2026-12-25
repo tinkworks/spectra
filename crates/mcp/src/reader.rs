@@ -7,7 +7,9 @@
 
 use std::io::BufRead;
 
+use serde::de::IgnoredAny;
 use serde_json::value::RawValue;
+use spectra_protocol::lossy_per_byte;
 
 /// The SDK's `DefaultMaxLineLength`.
 pub const MAX_FRAME: usize = 16 * 1024 * 1024;
@@ -53,7 +55,9 @@ impl<R: BufRead> FrameReader<R> {
         }
     }
 
-    /// The next value, `None` at a clean end of input, or the error that ends the session.
+    /// The next value, `None` at a clean end of input, or the error that ends the session. Each
+    /// byte of invalid UTF-8 in it reads as U+FFFD, as the SDK's decoders read it; the SDK hands
+    /// the bytes on as a `json.RawMessage`, but every handler here only decodes them.
     pub fn next_value(&mut self) -> Result<Option<Box<RawValue>>, String> {
         loop {
             self.skip_space();
@@ -66,9 +70,9 @@ impl<R: BufRead> FrameReader<R> {
         }
         loop {
             let rest = &self.buf[self.pos..];
-            let mut stream = serde_json::Deserializer::from_slice(rest).into_iter::<Box<RawValue>>();
+            let mut stream = serde_json::Deserializer::from_slice(rest).into_iter::<IgnoredAny>();
             match stream.next() {
-                Some(Ok(v)) => {
+                Some(Ok(_)) => {
                     let end = self.pos + stream.byte_offset();
                     if let Some(&b) = self.buf.get(end)
                         && b != b'\n'
@@ -76,8 +80,9 @@ impl<R: BufRead> FrameReader<R> {
                     {
                         return Err("invalid trailing data at the end of stream".to_string());
                     }
+                    let text = lossy_per_byte(&self.buf[self.pos..end]).into_owned();
                     self.pos = end;
-                    return Ok(Some(v));
+                    return RawValue::from_string(text).map(Some).map_err(|e| e.to_string());
                 }
                 Some(Err(e)) if e.is_eof() => {
                     if self.buf.len() - self.pos > self.max {

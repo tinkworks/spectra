@@ -222,23 +222,34 @@ impl Formatter for GoFormatter {
     /// inside strings) escaped as in [`write_string_fragment`](Self::write_string_fragment).
     /// Under [`Layout::Indent`] `MarshalIndent` then indents it with the rest of the output.
     fn write_raw_fragment<W: ?Sized + io::Write>(&mut self, writer: &mut W, fragment: &str) -> io::Result<()> {
-        let mut compact = String::with_capacity(fragment.len());
+        self.write_byte_array(writer, fragment.as_bytes())
+    }
+
+    /// A raw value that isn't UTF-8 (`spectra_protocol::RawJson`), the only thing that serializes
+    /// as bytes: written as [`write_raw_fragment`](Self::write_raw_fragment) writes one, with the
+    /// invalid bytes copied, as Go copies them.
+    fn write_byte_array<W: ?Sized + io::Write>(&mut self, writer: &mut W, fragment: &[u8]) -> io::Result<()> {
+        let mut compact = Vec::with_capacity(fragment.len());
         let (mut in_string, mut escaped) = (false, false);
-        for c in fragment.chars() {
+        for &c in fragment {
             if in_string {
-                in_string = escaped || c != '"';
-                escaped = !escaped && c == '\\';
-            } else if matches!(c, ' ' | '\t' | '\n' | '\r') {
+                in_string = escaped || c != b'"';
+                escaped = !escaped && c == b'\\';
+            } else if matches!(c, b' ' | b'\t' | b'\n' | b'\r') {
                 continue;
             } else {
-                in_string = c == '"';
+                in_string = c == b'"';
             }
             compact.push(c);
         }
         if matches!(self.inner, Inner::Pretty(_)) {
             compact = indent_compact(&compact, self.depth);
         }
-        self.write_string_fragment(writer, &compact)
+        for chunk in compact.utf8_chunks() {
+            self.write_string_fragment(writer, chunk.valid())?;
+            writer.write_all(chunk.invalid())?;
+        }
+        Ok(())
     }
 }
 
@@ -256,41 +267,41 @@ impl GoFormatter {
 /// Go's `json.Indent(dst, compact, "", "  ")` of a value that starts `depth` levels in: a newline
 /// and indent after each opening bracket and comma and before each closing one, `": "` after a
 /// key, and an empty object or array kept as `{}` or `[]`.
-fn indent_compact(compact: &str, depth: usize) -> String {
-    let mut out = String::with_capacity(compact.len() * 2);
-    let newline = |out: &mut String, depth: usize| {
-        out.push('\n');
-        out.extend(std::iter::repeat_n("  ", depth));
+fn indent_compact(compact: &[u8], depth: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(compact.len() * 2);
+    let newline = |out: &mut Vec<u8>, depth: usize| {
+        out.push(b'\n');
+        out.extend(std::iter::repeat_n(*b"  ", depth).flatten());
     };
     let mut depth = depth;
     let (mut in_string, mut escaped, mut need_indent) = (false, false, false);
-    for c in compact.chars() {
+    for &c in compact {
         if in_string {
-            in_string = escaped || c != '"';
-            escaped = !escaped && c == '\\';
+            in_string = escaped || c != b'"';
+            escaped = !escaped && c == b'\\';
             out.push(c);
             continue;
         }
-        if need_indent && c != ']' && c != '}' {
+        if need_indent && c != b']' && c != b'}' {
             need_indent = false;
             depth += 1;
             newline(&mut out, depth);
         }
         match c {
-            '"' => {
+            b'"' => {
                 in_string = true;
                 out.push(c);
             }
-            '{' | '[' => {
+            b'{' | b'[' => {
                 need_indent = true;
                 out.push(c);
             }
-            ',' => {
+            b',' => {
                 out.push(c);
                 newline(&mut out, depth);
             }
-            ':' => out.push_str(": "),
-            '}' | ']' => {
+            b':' => out.extend_from_slice(b": "),
+            b'}' | b']' => {
                 if need_indent {
                     // An empty object or array stays on one line.
                     need_indent = false;

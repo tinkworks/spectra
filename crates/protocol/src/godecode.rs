@@ -9,11 +9,12 @@
 //! has been read. Syntax is checked first by `serde_json`, whose text a syntax error keeps.
 
 use serde::de::IgnoredAny;
-use serde_json::value::RawValue;
 
-/// One JSON value, members in document order, with the text it was written as.
+use crate::raw::RawJson;
+
+/// One JSON value, members in document order, with the bytes it was written as.
 pub(crate) struct Node<'a> {
-    pub raw: &'a str,
+    pub raw: &'a [u8],
     pub value: Value<'a>,
 }
 
@@ -64,14 +65,13 @@ pub(crate) trait GoStruct: Default {
 /// syntax error and Go's otherwise.
 pub(crate) fn from_slice<T: GoStruct>(data: &[u8]) -> Result<T, String> {
     serde_json::from_slice::<IgnoredAny>(data).map_err(|e| e.to_string())?;
-    from_valid(&lossy_per_byte(data))
+    from_valid(data)
 }
 
 /// `data` with each byte of invalid UTF-8 replaced by U+FFFD, as Go's decoder reads a string
 /// (`String::from_utf8_lossy` writes one per invalid run). Valid JSON has no such byte outside a
-/// string, so a raw value keeps its text up to the same replacement: a `RawValue` holds only
-/// UTF-8, and the strings it holds then decode as Go decodes them.
-pub(crate) fn lossy_per_byte(data: &[u8]) -> std::borrow::Cow<'_, str> {
+/// string, so the text decodes to what Go decodes `data` to.
+pub fn lossy_per_byte(data: &[u8]) -> std::borrow::Cow<'_, str> {
     if let Ok(s) = std::str::from_utf8(data) {
         return std::borrow::Cow::Borrowed(s);
     }
@@ -83,19 +83,19 @@ pub(crate) fn lossy_per_byte(data: &[u8]) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(out)
 }
 
-/// [`from_slice`] of text already known to be one valid JSON value.
-pub(crate) fn from_valid<T: GoStruct>(text: &str) -> Result<T, String> {
-    decode_valid(text, Decoder::default())
+/// [`from_slice`] of bytes already known to be one valid JSON value.
+pub(crate) fn from_valid<T: GoStruct>(data: &[u8]) -> Result<T, String> {
+    decode_valid(data, Decoder::default())
 }
 
 /// [`from_valid`] with Go's `Decoder.DisallowUnknownFields`: a key that names no field, at any
 /// depth, is the error `json: unknown field "k"` (kept, like a type error, if it comes first).
-pub(crate) fn from_valid_strict<T: GoStruct>(text: &str) -> Result<T, String> {
-    decode_valid(text, Decoder { saved: None, strict: true })
+pub(crate) fn from_valid_strict<T: GoStruct>(data: &[u8]) -> Result<T, String> {
+    decode_valid(data, Decoder { saved: None, strict: true })
 }
 
-fn decode_valid<T: GoStruct>(text: &str, mut d: Decoder) -> Result<T, String> {
-    let node = Parser { data: text, pos: 0 }.value();
+fn decode_valid<T: GoStruct>(data: &[u8], mut d: Decoder) -> Result<T, String> {
+    let node = Parser { data, pos: 0 }.value();
     let mut out = T::default();
     match &node.value {
         Value::Null => {}
@@ -171,8 +171,8 @@ impl Decoder {
     }
 
     /// A `json.RawMessage`: any value, `null` included, kept as written.
-    pub fn raw(&mut self, v: &Node<'_>, dst: &mut Option<Box<RawValue>>) {
-        *dst = RawValue::from_string(v.raw.to_string()).ok();
+    pub fn raw(&mut self, v: &Node<'_>, dst: &mut Option<RawJson>) {
+        *dst = RawJson::from_slice(v.raw).ok();
     }
 
     /// A struct-typed field: an object decodes into what is there, `null` leaves it.
@@ -226,7 +226,7 @@ impl Decoder {
 
 /// Go's `json.Unmarshal` of a request's `params` into `map[string]json.RawMessage`: the error,
 /// with whether the value was `null` (a nil map) told apart.
-pub(crate) fn params_object(raw: &str) -> Result<bool, String> {
+pub(crate) fn params_object(raw: &[u8]) -> Result<bool, String> {
     let node = Parser { data: raw, pos: 0 }.value();
     match node.value {
         Value::Object(_) => Ok(true),
@@ -299,15 +299,15 @@ fn equal_fold(key: &str, field: &str) -> bool {
     k.next().is_none()
 }
 
-/// Reads one value from text already checked to be valid JSON.
+/// Reads one value from bytes already checked to be valid JSON.
 struct Parser<'a> {
-    data: &'a str,
+    data: &'a [u8],
     pos: usize,
 }
 
 impl<'a> Parser<'a> {
     fn byte(&self) -> Option<u8> {
-        self.data.as_bytes().get(self.pos).copied()
+        self.data.get(self.pos).copied()
     }
 
     fn skip_space(&mut self) {
@@ -339,7 +339,7 @@ impl<'a> Parser<'a> {
                 while matches!(self.byte(), Some(b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E')) {
                     self.pos += 1;
                 }
-                Value::Number(&self.data[start..self.pos])
+                Value::Number(std::str::from_utf8(&self.data[start..self.pos]).unwrap_or_default())
             }
             None => Value::Null,
         };
@@ -383,19 +383,20 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Go's `unquote`: escapes decoded, a lone or invalid surrogate replaced by U+FFFD.
+    /// Go's `unquote`: escapes decoded, a lone or invalid surrogate and each byte
+    /// of invalid UTF-8 replaced by U+FFFD.
     fn string(&mut self) -> String {
         self.skip_space();
         self.pos += 1; // opening quote
         let mut out = String::new();
         loop {
             let rest = &self.data[self.pos..];
-            let Some(stop) = rest.find(['"', '\\']) else {
-                out.push_str(rest);
+            let Some(stop) = rest.iter().position(|b| matches!(b, b'"' | b'\\')) else {
+                out.push_str(&lossy_per_byte(rest));
                 self.pos = self.data.len();
                 return out;
             };
-            out.push_str(&rest[..stop]);
+            out.push_str(&lossy_per_byte(&rest[..stop]));
             self.pos += stop;
             if self.byte() == Some(b'"') {
                 self.pos += 1;
@@ -406,11 +407,11 @@ impl<'a> Parser<'a> {
     }
 
     fn hex4(&self, at: usize) -> Option<u32> {
-        u32::from_str_radix(self.data.get(at..at + 4)?, 16).ok()
+        u32::from_str_radix(std::str::from_utf8(self.data.get(at..at + 4)?).ok()?, 16).ok()
     }
 
     fn escape(&mut self, out: &mut String) {
-        let e = self.data.as_bytes().get(self.pos + 1).copied().unwrap_or(b'"');
+        let e = self.data.get(self.pos + 1).copied().unwrap_or(b'"');
         self.pos += 2;
         let c = match e {
             b'b' => '\u{8}',
@@ -422,7 +423,7 @@ impl<'a> Parser<'a> {
                 let Some(r) = self.hex4(self.pos) else { return };
                 self.pos += 4;
                 if (0xd800..0xdc00).contains(&r)
-                    && self.data.get(self.pos..self.pos + 2) == Some("\\u")
+                    && self.data.get(self.pos..self.pos + 2) == Some(b"\\u")
                     && let Some(r2) = self.hex4(self.pos + 2)
                     && (0xdc00..0xe000).contains(&r2)
                 {
@@ -446,7 +447,7 @@ macro_rules! go_deserialize {
             impl<'de> serde::Deserialize<'de> for $t {
                 fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
                     let raw = <Box<serde_json::value::RawValue> as serde::Deserialize>::deserialize(d)?;
-                    $crate::godecode::from_valid(raw.get()).map_err(<D::Error as serde::de::Error>::custom)
+                    $crate::godecode::from_valid(raw.get().as_bytes()).map_err(<D::Error as serde::de::Error>::custom)
                 }
             }
         )*

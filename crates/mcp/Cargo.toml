@@ -28,6 +28,7 @@ spectra-host = { workspace = true }
 # The jvm tool reads the JDK tools' own types (GC stats, agent client, flamegraph options).
 spectra-jvm = { workspace = true }
 spectra-macos = { workspace = true }
+spectra-protocol = { workspace = true }
 # `issues` and `diagnose` evaluate the rules catalog and file what it finds.
 spectra-rules = { workspace = true, features = ["rules"] }
 # The snapshot tool saves into and reads the local database.

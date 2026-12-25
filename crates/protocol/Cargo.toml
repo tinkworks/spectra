@@ -22,6 +22,8 @@ serde_json = { workspace = true }
 spectra-base = { workspace = true }
 spectra-contract = { workspace = true }
 
+# The wire cases whose input isn't UTF-8.
+base64 = { workspace = true }
 # One harness per decoder (tests/fuzz.rs): a property test under `cargo test`, a libFuzzer target
 # under `cargo bolero test`.
 bolero = { workspace = true }

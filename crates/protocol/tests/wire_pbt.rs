@@ -168,7 +168,7 @@ fn check_frame(label: &str, bytes: Option<Vec<u8>>, req: &Request, params: &Opti
     prop_assert_eq!(&back.request_id, &req.request_id);
     prop_assert_eq!(&back.operation, &req.operation);
     prop_assert_eq!(back.timeout_ms, req.timeout_ms);
-    prop_assert_eq!(&back.params.as_ref().map(|p| p.get().parse::<SJ>().expect("ok")), params, "{label}");
+    prop_assert_eq!(&back.params.as_ref().map(|p| p.text().parse::<SJ>().expect("ok")), params, "{label}");
     // Frames over the limit are refused before anything is written.
     let mut out = Vec::new();
     let small = line.len().saturating_sub(1);
@@ -183,7 +183,7 @@ fn request_round_trips_through_frames() {
         prop_assert_eq!(&req.request_id, &m.id);
         prop_assert_eq!(req.operation.as_str(), m.op.as_str());
         prop_assert_eq!(req.timeout_ms, m.timeout);
-        let params = req.params.as_ref().map(|p| p.get().parse::<SJ>().expect("raw params parse"));
+        let params = req.params.as_ref().map(|p| p.text().parse::<SJ>().expect("raw params parse"));
         prop_assert_eq!(&params, &m.params.as_ref().map(norm));
 
         for (label, bytes) in [("write_message", None), ("gojson", Some(gojson::to_vec(&req).expect("gojson")))] {
@@ -214,7 +214,7 @@ fn response_round_trips_through_frames() {
         write_message(&mut frame, &resp, 1 << 20).expect("write");
         let line = read_message(&mut io::BufReader::with_capacity(2, &frame[..]), 1 << 20).expect("ok").expect("ok");
         let back = decode_response(&line).expect("re-decode");
-        prop_assert_eq!(back.result.as_ref().map(|r| r.get().parse::<SJ>().expect("ok")), result.as_ref().map(norm));
+        prop_assert_eq!(back.result.as_ref().map(|r| r.text().parse::<SJ>().expect("ok")), result.as_ref().map(norm));
         prop_assert_eq!(back.error.as_ref().map(|e| e.message.clone()), resp.error.as_ref().map(|e| e.message.clone()));
         if result.is_none() {
             prop_assert_eq!(back.error.expect("ok").message, msg);
@@ -373,7 +373,7 @@ fn raw_params_reindent_under_gojson_indent() {
         prop_assert_eq!(strip_ws_outside_strings(&indent), compact.clone());
         prop_assert!(indent.lines().all(|l| !l.ends_with(' ')), "{indent}");
         let back = decode_request(indent.as_bytes()).expect("indented decodes");
-        prop_assert_eq!(back.params.map(|p| p.get().parse::<SJ>().expect("ok")), req.params.map(|p| p.get().parse::<SJ>().expect("ok")));
+        prop_assert_eq!(back.params.map(|p| p.text().parse::<SJ>().expect("ok")), req.params.map(|p| p.text().parse::<SJ>().expect("ok")));
         // Indent of the compact text must equal what MarshalIndent writes for an equivalent
         // value parsed by serde_json (raw re-indent matches the formatter's own layout).
         let as_value: SJ = compact.parse().expect("ok");

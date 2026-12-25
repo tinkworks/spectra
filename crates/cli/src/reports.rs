@@ -15,6 +15,7 @@ use spectra_daemon::daemonhost::{METHOD_IDLE, METHOD_LOAD};
 use spectra_daemon::watchclient;
 use spectra_host::hostload::{self, resolve};
 use spectra_host::idle;
+use spectra_protocol::RawJson;
 
 use crate::api::Ctx;
 
@@ -26,7 +27,7 @@ const CODE_METHOD_NOT_FOUND: i64 = -32601;
 pub trait Source: Send + Sync {
     /// One call to the daemon. `Ok(None)` when no daemon answered (none running, access turned
     /// off, or one that does not know `method`); `Err` is the text of a failed call.
-    fn call(&self, ctx: &Ctx, method: &str, params: &RawValue, timeout: Duration) -> Result<Option<Box<RawValue>>, String>;
+    fn call(&self, ctx: &Ctx, method: &str, params: &RawValue, timeout: Duration) -> Result<Option<RawJson>, String>;
 }
 
 /// The per-user daemon, found through `ctx.env` and `ctx.os` (Go's `callDaemonReport`).
@@ -34,7 +35,7 @@ pub trait Source: Send + Sync {
 pub struct HostReports;
 
 impl Source for HostReports {
-    fn call(&self, ctx: &Ctx, method: &str, params: &RawValue, timeout: Duration) -> Result<Option<Box<RawValue>>, String> {
+    fn call(&self, ctx: &Ctx, method: &str, params: &RawValue, timeout: Duration) -> Result<Option<RawJson>, String> {
         if watchclient::disabled(ctx.env.as_ref()) {
             return Ok(None);
         }
@@ -47,7 +48,7 @@ impl Source for HostReports {
         client.close();
         match answer {
             // A reply without a result leaves the report at its zero value.
-            Ok(raw) => Ok(Some(raw.unwrap_or_else(|| RawValue::from_string("{}".into()).unwrap_or_default()))),
+            Ok(raw) => Ok(Some(raw.unwrap_or_else(|| RawValue::from_string("{}".into()).unwrap_or_default().into()))),
             Err(CallError::Rpc(e)) if e.code == CODE_METHOD_NOT_FOUND => Ok(None),
             Err(CallError::Closed) => Ok(None),
             Err(CallError::Send(s)) if !s.starts_with("daemon client marshal") => Ok(None),
@@ -61,7 +62,7 @@ impl Source for HostReports {
 pub struct NoDaemon;
 
 impl Source for NoDaemon {
-    fn call(&self, _: &Ctx, _: &str, _: &RawValue, _: Duration) -> Result<Option<Box<RawValue>>, String> {
+    fn call(&self, _: &Ctx, _: &str, _: &RawValue, _: Duration) -> Result<Option<RawJson>, String> {
         Ok(None)
     }
 }
@@ -106,7 +107,7 @@ impl FixedReports {
 }
 
 impl Source for FixedReports {
-    fn call(&self, _: &Ctx, method: &str, params: &RawValue, timeout: Duration) -> Result<Option<Box<RawValue>>, String> {
+    fn call(&self, _: &Ctx, method: &str, params: &RawValue, timeout: Duration) -> Result<Option<RawJson>, String> {
         self.calls.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(method.to_string());
         if let Some(want) = &self.expect {
             let got: serde_json::Value = serde_json::from_str(params.get()).unwrap_or_default();
@@ -128,7 +129,7 @@ impl Source for FixedReports {
         if !self.answer.error.is_empty() {
             return Err(self.answer.error.clone());
         }
-        RawValue::from_string(self.answer.json.clone()).map(Some).map_err(|e| e.to_string())
+        RawJson::from_slice(self.answer.json.as_bytes()).map(Some).map_err(|e| e.to_string())
     }
 }
 
@@ -248,17 +249,13 @@ pub fn idle_via_daemon(ctx: &Ctx, opts: &idle::ReportOptions, stderr: &mut dyn W
     Some(report)
 }
 
-fn decode<T: serde::de::DeserializeOwned>(
-    reply: Result<Option<Box<RawValue>>, String>,
-    command: &str,
-    stderr: &mut dyn Write,
-) -> Option<T> {
+fn decode<T: serde::de::DeserializeOwned>(reply: Result<Option<RawJson>, String>, command: &str, stderr: &mut dyn Write) -> Option<T> {
     let failed = |stderr: &mut dyn Write, e: &str| {
         let _ = writeln!(stderr, "spectra {command}: daemon: {e}; measuring locally");
     };
     match reply {
         Ok(None) => None,
-        Ok(Some(raw)) => match serde_json::from_str(raw.get()) {
+        Ok(Some(raw)) => match serde_json::from_str(&raw.text()) {
             Ok(report) => Some(report),
             Err(e) => {
                 failed(stderr, &format!("daemon client decode: {e}"));
@@ -279,7 +276,7 @@ mod tests {
     #[test]
     fn a_reply_that_does_not_decode_keeps_the_daemon_clients_prefix() {
         let mut err = Vec::new();
-        let reply = RawValue::from_string("\"not a report\"".into()).expect("json");
+        let reply = RawJson::from_slice(b"\"not a report\"").expect("json");
         let got: Option<idle::Report> = decode(Ok(Some(reply)), "idle", &mut err);
         assert!(got.is_none());
         let text = String::from_utf8(err).expect("utf8");

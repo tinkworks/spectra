@@ -18,6 +18,8 @@ spectra-base = { workspace = true }
 spectra-host = { workspace = true }
 # The JVM history sampler's discovery.
 spectra-jvm = { workspace = true }
+# `RawJson`: raw JSON off the socket, kept byte for byte.
+spectra-protocol = { workspace = true }
 # The host-watch alert and sample tables, and the JVM history samples.
 spectra-store = { workspace = true }
 # Peer credentials (getpeereid / SO_PEERCRED) and the detached spawn's setsid.

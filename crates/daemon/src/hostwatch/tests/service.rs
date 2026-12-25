@@ -285,7 +285,7 @@ fn the_rpc_methods_serve_a_subscription_the_window_and_process_history() {
     let (tx, rx) = std::sync::mpsc::channel();
     client.on_notification(move |method, params| {
         if method == "alerts.event" {
-            let _ = tx.send(params.map(|p| p.get().to_string()).unwrap_or_default());
+            let _ = tx.send(params.map(|p| p.text().to_string()).unwrap_or_default());
         }
     });
     let sub: BTreeMap<String, bool> =
