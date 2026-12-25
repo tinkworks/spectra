@@ -1,16 +1,18 @@
 //! Helpers the service families share to answer RPC calls the way Go's handlers do.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use serde::de::DeserializeOwned;
 use spectra_base::gojsondecode::{self, Decoder, Value, match_field};
+use spectra_protocol::RawJson;
 
 use crate::server::{HandlerError, Request};
 
 /// The `params` text of a request, `None` for no params or `null` (Go's `decodeParams` leaves the
 /// target at its zero value for both).
-pub fn raw_params(req: &Request) -> Option<&str> {
-    req.params.as_deref().map(|r| r.get()).filter(|r| !r.is_empty() && *r != "null")
+pub fn raw_params(req: &Request) -> Option<Cow<'_, str>> {
+    req.params.as_ref().filter(|r| !r.is_null()).map(RawJson::text)
 }
 
 /// Go's `decodeParams` through serde: no params, or `null`, leave the target at its zero value;
@@ -21,7 +23,7 @@ pub fn raw_params(req: &Request) -> Option<&str> {
 /// [`decode_go_params`], which both write Go's.
 pub fn decode_params<T: DeserializeOwned + Default>(req: &Request) -> Result<T, HandlerError> {
     let Some(raw) = raw_params(req) else { return Ok(T::default()) };
-    serde_json::from_str(raw).map_err(|e| HandlerError::invalid_params(format!("invalid params: {}", without_position(&e.to_string()))))
+    serde_json::from_str(&raw).map_err(|e| HandlerError::invalid_params(format!("invalid params: {}", without_position(&e.to_string()))))
 }
 
 /// Go's `decodeParams` (`json.Unmarshal`) for a params struct with nested values, which Go

@@ -924,6 +924,7 @@ dependencies = [
  "jiff",
  "kae-spectra-base",
  "kae-spectra-jvm",
+ "kae-spectra-protocol",
  "kae-spectra-rules",
  "kae-spectra-store",
  "loom",
@@ -1018,6 +1019,7 @@ dependencies = [
  "kae-spectra-daemon",
  "kae-spectra-jvm",
  "kae-spectra-macos",
+ "kae-spectra-protocol",
  "kae-spectra-rules",
  "kae-spectra-store",
  "serde",
@@ -1064,6 +1066,7 @@ dependencies = [
 name = "kae-spectra-protocol"
 version = "0.3.0"
 dependencies = [
+ "base64",
  "bolero",
  "kae-spectra-base",
  "serde",

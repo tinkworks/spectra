@@ -1,12 +1,12 @@
 //! Diagnostic result envelopes.
 
 use serde::Serialize;
-use serde_json::value::RawValue;
 
 use crate::capabilities::SchemaRef;
 use crate::errors::{ErrorCode, ProtocolError};
 use crate::godecode;
-use crate::message::{HealthResult, Operation, Response, valid_non_null};
+use crate::message::{HealthResult, Operation, Response};
+use crate::raw::RawJson;
 use crate::spectra::SCHEMA_CAPABILITIES;
 
 pub const SCHEMA_INSPECT: &str = "spectra.inspect";
@@ -17,7 +17,7 @@ pub const SCHEMA_SNAPSHOT: &str = "spectra.snapshot";
 pub struct DiagnosticResult {
     pub schema: SchemaRef,
     pub spectra_version: String,
-    pub data: Option<Box<RawValue>>,
+    pub data: Option<RawJson>,
 }
 
 /// The result schema an operation returns.
@@ -66,8 +66,8 @@ pub fn decode_result(resp: &Response, op: &Operation) -> Result<DiagnosticResult
             format!("incompatible_spectra: no result schema for operation {:?}", op.as_str()),
         )
     })?;
-    let raw = resp.result.as_deref().map(RawValue::get).unwrap_or("null");
-    let decoded: DiagnosticResult = godecode::from_slice(raw.as_bytes())
+    let raw = resp.result.as_ref().map_or(b"null".as_slice(), RawJson::as_bytes);
+    let decoded: DiagnosticResult = godecode::from_slice(raw)
         .map_err(|e| ProtocolError::coded(ErrorCode::INVALID_REQUEST, format!("invalid_request: decode result: {e}")))?;
     if decoded.schema.name != expected {
         return Err(ProtocolError::coded(
@@ -76,7 +76,7 @@ pub fn decode_result(resp: &Response, op: &Operation) -> Result<DiagnosticResult
         ));
     }
     check_result_schema(&decoded.schema).map_err(|e| e.context("result"))?;
-    if !decoded.data.as_deref().is_some_and(valid_non_null) {
+    if !decoded.data.as_ref().is_some_and(|d| !d.is_null()) {
         return Err(ProtocolError::coded(ErrorCode::INVALID_REQUEST, "invalid_request: diagnostic data must be non-null JSON"));
     }
     Ok(decoded)
@@ -85,8 +85,8 @@ pub fn decode_result(resp: &Response, op: &Operation) -> Result<DiagnosticResult
 /// Decodes a `health` result and validates its manifest.
 pub fn decode_health(resp: &Response) -> Result<HealthResult, ProtocolError> {
     success_result(resp)?;
-    let raw = resp.result.as_deref().map(RawValue::get).unwrap_or("null");
-    let health: HealthResult = godecode::from_slice(raw.as_bytes()).map_err(|e| ProtocolError::plain(format!("decode health: {e}")))?;
+    let raw = resp.result.as_ref().map_or(b"null".as_slice(), RawJson::as_bytes);
+    let health: HealthResult = godecode::from_slice(raw).map_err(|e| ProtocolError::plain(format!("decode health: {e}")))?;
     health.capabilities.validate().map_err(|e| e.context("health capabilities"))?;
     Ok(health)
 }

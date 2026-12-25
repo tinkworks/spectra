@@ -1694,6 +1694,7 @@ dependencies = [
  "jiff",
  "kae-spectra-base",
  "kae-spectra-jvm",
+ "kae-spectra-protocol",
  "kae-spectra-store",
  "regex",
  "saphyr-parser",

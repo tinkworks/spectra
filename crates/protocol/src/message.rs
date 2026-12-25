@@ -4,11 +4,11 @@ use std::borrow::Cow;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
-use serde_json::value::RawValue;
 
 use crate::capabilities::CapabilityManifest;
 use crate::errors::{ProtocolError, WireError};
 use crate::limits::{MAX_REQUEST_ID_LEN, MAX_TIMEOUT_MS};
+use crate::raw::RawJson;
 
 /// The wire version.
 pub const VERSION: &str = "v1";
@@ -63,7 +63,7 @@ pub struct Request {
     #[serde(skip_serializing_if = "is_zero")]
     pub timeout_ms: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub params: Option<Box<RawValue>>,
+    pub params: Option<RawJson>,
 }
 
 impl Request {
@@ -82,7 +82,8 @@ impl Request {
         }
         if let Some(params) = &self.params {
             // Go decodes it into a `map[string]json.RawMessage`, whose members stay unparsed.
-            let object = crate::godecode::params_object(params.get()).map_err(|e| ProtocolError::plain(format!("invalid params: {e}")))?;
+            let object =
+                crate::godecode::params_object(params.as_bytes()).map_err(|e| ProtocolError::plain(format!("invalid params: {e}")))?;
             if !object {
                 return Err(ProtocolError::plain("params must be a JSON object"));
             }
@@ -97,7 +98,7 @@ pub struct Response {
     pub protocol_version: String,
     pub request_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub result: Option<Box<RawValue>>,
+    pub result: Option<RawJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<WireError>,
 }
@@ -113,7 +114,7 @@ impl Response {
         if let Some(err) = &self.error {
             return err.validate().map_err(|e| e.context("response error"));
         }
-        if !self.result.as_deref().is_some_and(valid_non_null) {
+        if !self.result.as_ref().is_some_and(|r| !r.is_null()) {
             return Err(ProtocolError::plain("result must be non-null JSON"));
         }
         Ok(())
@@ -127,10 +128,6 @@ impl Response {
         }
         Ok(())
     }
-}
-
-pub(crate) fn valid_non_null(raw: &RawValue) -> bool {
-    raw.get().trim() != "null"
 }
 
 /// The result of `health`.

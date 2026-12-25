@@ -2,7 +2,6 @@
 
 use std::borrow::Cow;
 
-use serde_json::value::RawValue;
 use spectra_protocol::*;
 use tear_pbt::prelude::*;
 
@@ -78,13 +77,8 @@ fn request_model_ok(version: &str, id: &str, o: &Operation, t: i64, p: Option<&s
 fn request_validate_matches_the_rule_list() {
     let version = gens::constant_from(["v1", "v1", "v2", "", "V1"]);
     property(gens::tuple((version, request_id(), op(), timeout(), params())), |cx, (v, id, o, t, p)| {
-        let req = Request {
-            protocol_version: v.to_string(),
-            request_id: id.clone(),
-            operation: o.clone(),
-            timeout_ms: t,
-            params: p.map(|p| RawValue::from_string(p.to_string()).expect("raw json")),
-        };
+        let req =
+            Request { protocol_version: v.to_string(), request_id: id.clone(), operation: o.clone(), timeout_ms: t, params: p.map(raw) };
         let want = request_model_ok(v, &id, &o, t, p);
         cx.collect(want.to_string());
         let got = req.validate();
@@ -101,8 +95,8 @@ fn request_validate_matches_the_rule_list() {
     .check();
 }
 
-fn raw(s: &str) -> Box<RawValue> {
-    RawValue::from_string(s.to_string()).expect("raw json")
+fn raw(s: &str) -> RawJson {
+    RawJson::from_slice(s.as_bytes()).expect("raw json")
 }
 
 fn wire_error() -> Gen<WireError> {

@@ -2,12 +2,15 @@
 //! frames it: each message is one JSON object on its own line, terminated by `\n`. Messages are
 //! encoded as Go's `json.Marshal` writes them ([`spectra_base::gojson`]).
 
+use std::borrow::Cow;
 use std::io::{self, BufRead};
 
-use serde::Serialize;
+use serde::de::DeserializeOwned;
 use serde::ser::SerializeMap;
+use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use spectra_base::gojson;
+use spectra_protocol::{RawJson, lossy_per_byte};
 
 /// A JSON-RPC error object (Go's `jsonrpc.Error`). `data` is already-encoded JSON, omitted when
 /// absent.
@@ -61,28 +64,44 @@ pub fn read_message(r: &mut dyn BufRead) -> io::Result<Option<Vec<u8>>> {
     }
 }
 
+/// Decodes one message into its envelope. Strings read as Go reads them, each byte of invalid
+/// UTF-8 as U+FFFD; when `line` holds any, `keep` puts back the raw members as they were written.
+pub(crate) fn decode<T: DeserializeOwned>(line: &[u8], keep: impl FnOnce(&mut T, &[u8])) -> Result<T, serde_json::Error> {
+    let text = lossy_per_byte(line);
+    let mut msg = serde_json::from_str(&text)?;
+    if matches!(text, Cow::Owned(_)) {
+        keep(&mut msg, line);
+    }
+    Ok(msg)
+}
+
+/// A raw member that is kept even when it is `null`, as Go's `json.RawMessage` keeps it.
+pub(crate) fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<RawJson>, D::Error> {
+    RawJson::deserialize(d).map(Some)
+}
+
 /// The `id` of a response: the request's raw id, or `null` when it had none.
-fn id_or_null(id: Option<&RawValue>) -> &RawValue {
-    id.unwrap_or(RawValue::NULL)
+fn id_or_null(id: Option<&RawJson>) -> Cow<'_, RawJson> {
+    id.map_or_else(|| Cow::Owned(RawValue::NULL.to_owned().into()), Cow::Borrowed)
 }
 
 /// A success response line (Go's `successResponse`), with its `\n`. `result` is encoded JSON.
-pub fn success_line(id: Option<&RawValue>, result: &RawValue) -> Vec<u8> {
+pub fn success_line(id: Option<&RawJson>, result: &RawValue) -> Vec<u8> {
     #[derive(Serialize)]
     struct Success<'a> {
         jsonrpc: &'static str,
-        id: &'a RawValue,
+        id: Cow<'a, RawJson>,
         result: &'a RawValue,
     }
     line(&Success { jsonrpc: "2.0", id: id_or_null(id), result })
 }
 
 /// An error response line (Go's `errorResponse`), with its `\n`.
-pub fn error_line(id: Option<&RawValue>, err: &Error) -> Vec<u8> {
+pub fn error_line(id: Option<&RawJson>, err: &Error) -> Vec<u8> {
     #[derive(Serialize)]
     struct Failure<'a> {
         jsonrpc: &'static str,
-        id: &'a RawValue,
+        id: Cow<'a, RawJson>,
         error: &'a Error,
     }
     line(&Failure { jsonrpc: "2.0", id: id_or_null(id), error: err })
@@ -128,7 +147,7 @@ mod tests {
 
     #[test]
     fn lines_are_written_as_go_marshals_them() {
-        let id = RawValue::from_string("7".into()).expect("id");
+        let id = RawJson::from_slice(b"7").expect("id");
         let result = to_raw(&serde_json::json!({"ok": true, "html": "<a&b>"})).expect("raw");
         assert_eq!(
             String::from_utf8(success_line(Some(&id), &result)).expect("utf8"),

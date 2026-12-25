@@ -21,7 +21,6 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use serde_json::value::RawValue;
 use spectra_base::clock::{Sleeper, SystemClock, SystemSleeper};
 use spectra_daemon::client::CallError;
 use spectra_daemon::server::{HandlerError, Options, Request, Server, reply};
@@ -159,7 +158,7 @@ fn register(server: &Server, shared: &Arc<Watched<Shared>>, gate: &tokio::sync::
         "test.echo",
         Arc::new(|req: Request| {
             Box::pin(async move {
-                let params: Value = req.params.as_deref().map_or(Value::Null, |p| serde_json::from_str(p.get()).unwrap_or(Value::Null));
+                let params: Value = req.params.as_ref().map_or(Value::Null, |p| serde_json::from_str(&p.text()).unwrap_or(Value::Null));
                 reply(&params)
             })
         }),
@@ -174,8 +173,8 @@ fn register(server: &Server, shared: &Arc<Watched<Shared>>, gate: &tokio::sync::
             Box::pin(async move {
                 let p: HoldParams = req
                     .params
-                    .as_deref()
-                    .and_then(|p| serde_json::from_str(p.get()).ok())
+                    .as_ref()
+                    .and_then(|p| serde_json::from_str(&p.text()).ok())
                     .ok_or_else(|| HandlerError::invalid_params("token and generation"))?;
                 shared.changed(|s| s.active.insert(p.token));
                 let _guard = ActiveGuard { shared, token: p.token };
@@ -207,8 +206,8 @@ fn short_dir() -> Result<String, Failure> {
     Err(Failure::assert("open", "no temporary directory for the socket"))
 }
 
-fn token_of(raw: Option<&RawValue>) -> Option<u64> {
-    let v: Value = serde_json::from_str(raw?.get()).ok()?;
+fn token_of(raw: Option<&str>) -> Option<u64> {
+    let v: Value = serde_json::from_str(raw?).ok()?;
     v.get("token")?.as_u64()
 }
 
@@ -307,9 +306,9 @@ impl DaemonApp {
         let params =
             serde_json::value::to_raw_value(&serde_json::json!({ "token": token })).map_err(|e| Failure::assert("echo", e.to_string()))?;
         match c.call_raw("test.echo", Some(&params), CALL_TIMEOUT) {
-            Ok(raw) if token_of(raw.as_deref()) == Some(token) => Ok(()),
+            Ok(raw) if token_of(raw.as_ref().map(|r| r.text()).as_deref()) == Some(token) => Ok(()),
             Ok(raw) => {
-                let got = raw.map_or_else(|| "no result".to_string(), |r| r.get().to_string());
+                let got = raw.map_or_else(|| "no result".to_string(), |r| r.text().to_string());
                 self.shared.changed(|s| s.bad_echoes.push((token, got)));
                 Ok(())
             }
@@ -334,7 +333,8 @@ impl DaemonApp {
         std::thread::spawn(move || {
             let params = serde_json::value::to_raw_value(&serde_json::json!({ "token": token, "generation": generation }));
             let outcome = match params.map(|p| c.call_raw("test.gate", Some(&p), HELD_TIMEOUT)) {
-                Ok(Ok(raw)) => token_of(raw.as_deref()).map_or_else(|| Outcome::Failed("no token".into()), Outcome::Answered),
+                Ok(Ok(raw)) => token_of(raw.as_ref().map(|r| r.text()).as_deref())
+                    .map_or_else(|| Outcome::Failed("no token".into()), Outcome::Answered),
                 // Closing races the write as well as the reply.
                 Ok(Err(CallError::Closed | CallError::Send(_))) => Outcome::Closed,
                 Ok(Err(e)) => Outcome::Failed(e.to_string()),

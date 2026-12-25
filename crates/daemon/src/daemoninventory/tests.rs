@@ -38,7 +38,7 @@ fn rpc_error(e: CallError) -> (i64, String) {
 
 fn call(c: &Client, method: &str, params: Option<&str>) -> Result<Value, CallError> {
     let p = params.map(raw);
-    c.call_raw(method, p.as_deref(), T).map(|r| r.map_or(Value::Null, |r| serde_json::from_str(r.get()).expect("json")))
+    c.call_raw(method, p.as_deref(), T).map(|r| r.map_or(Value::Null, |r| serde_json::from_str(&r.text()).expect("json")))
 }
 
 /// A store that holds nothing a diff could read.

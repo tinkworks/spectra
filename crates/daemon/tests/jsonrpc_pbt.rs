@@ -5,6 +5,7 @@ use std::io::{self, BufRead, Cursor, Read};
 use serde_json::value::RawValue;
 use spectra_daemon::jsonrpc::{self, Error};
 use spectra_daemon::protocol::{StatusResult, parse_profile_params};
+use spectra_protocol::RawJson;
 use tear_pbt::prelude::*;
 
 /// A reader that hands out at most `chunk` bytes per fill, so lines straddle buffer refills.
@@ -100,8 +101,9 @@ fn response_lines_are_one_valid_json_line_carrying_id_and_payload() {
     property(
         gens::tuple((gens::option(raw_json()), raw_json(), gens::i64_range(-40_000..=0), gens::string().max_len(12))),
         |cx, (id, result, code, msg)| {
-            let ok = jsonrpc::success_line(id.as_deref(), &result);
-            let err = jsonrpc::error_line(id.as_deref(), &Error { code, message: msg.clone(), data: Some(result.clone()) });
+            let id = id.map(RawJson::from);
+            let ok = jsonrpc::success_line(id.as_ref(), &result);
+            let err = jsonrpc::error_line(id.as_ref(), &Error { code, message: msg.clone(), data: Some(result.clone()) });
             cx.collect(if id.is_some() { "id" } else { "no id" });
             for line in [&ok, &err] {
                 prop_assert!(line.ends_with(b"\n") && !line[..line.len() - 1].contains(&b'\n'), "not one line");
@@ -109,7 +111,7 @@ fn response_lines_are_one_valid_json_line_carrying_id_and_payload() {
                     serde_json::from_slice(line).unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(line)));
                 prop_assert_eq!(&v["jsonrpc"], "2.0");
                 let want_id: serde_json::Value =
-                    id.as_deref().map_or(serde_json::Value::Null, |i| serde_json::from_str(i.get()).expect("id json"));
+                    id.as_ref().map_or(serde_json::Value::Null, |i| serde_json::from_str(&i.text()).expect("id json"));
                 prop_assert_eq!(&v["id"], &want_id);
             }
             let v: serde_json::Value = serde_json::from_slice(&ok).expect("json");

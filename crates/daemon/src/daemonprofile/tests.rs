@@ -81,7 +81,7 @@ impl Drop for Rig {
 impl Rig {
     fn call(&self, method: &str, params: Option<&str>) -> Result<Value, CallError> {
         let p = params.map(raw);
-        self.client.call_raw(method, p.as_deref(), T).map(|r| r.map_or(Value::Null, |r| serde_json::from_str(r.get()).expect("json")))
+        self.client.call_raw(method, p.as_deref(), T).map(|r| r.map_or(Value::Null, |r| serde_json::from_str(&r.text()).expect("json")))
     }
 
     fn start(&self, params: &str) -> Value {
@@ -107,7 +107,7 @@ impl Rig {
 
 fn rpc_error(e: CallError) -> (i64, String, Option<Value>) {
     match e {
-        CallError::Rpc(e) => (e.code, e.message, e.data.map(|d| serde_json::from_str(d.get()).expect("data"))),
+        CallError::Rpc(e) => (e.code, e.message, e.data.map(|d| serde_json::from_str(&d.text()).expect("data"))),
         other => panic!("not an rpc error: {other}"),
     }
 }

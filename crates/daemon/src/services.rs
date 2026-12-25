@@ -299,7 +299,7 @@ mod tests {
         let running = RunningServer::start(dir, &server);
         let params = serde_json::value::RawValue::from_string(r#"{"refresh":true}"#.into()).expect("params");
         let raw = running.client().call_raw("whatswrong.current", Some(&params), Duration::from_secs(5)).expect("whatswrong.current");
-        raw.expect("a result").get().to_string()
+        raw.expect("a result").text().to_string()
     }
 
     // Go: daemonRun registers DefaultWhatswrong(watch) with the host watch it just built. Without

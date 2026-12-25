@@ -96,7 +96,7 @@ fn protocol_lifecycle() {
         Err(HandlerError::internal("wrapped: unsupported here").with_data(&serde_json::json!({"error": "unsupported_platform"})))
     });
     s.register_blocking("test.baddata", |_| Err(HandlerError::internal("unencodable detail").with_data(&Unencodable)));
-    s.register_blocking("test.echo", |req| reply(&req.params.map(|p| p.get().to_string())));
+    s.register_blocking("test.echo", |req| reply(&req.params.map(|p| p.text().to_string())));
     let p = Paths::in_dir(&dir.str());
     let mut run = Running::start(&s, &p.pid);
     let mut c = StdStream::connect(&p.socket).expect("dial");
@@ -489,4 +489,30 @@ fn local_transport_boundary() {
         }
     }
     assert!(checked >= 7, "checked {checked} files");
+}
+
+// A json.RawMessage keeps invalid UTF-8 (#1287): the id goes back as it came, `params` reaches the
+// handler as it was sent, and its strings read one U+FFFD per byte.
+#[test]
+fn invalid_utf8_in_a_request_reaches_the_handler_unchanged() {
+    let dir = ShortDir::new();
+    let s = Server::new(opts(&dir));
+    s.register_blocking("test.bytes", |req| {
+        let params = req.params.as_ref().ok_or_else(|| HandlerError::invalid_params("params"))?;
+        let read: Vec<String> = crate::rpc::decode_params(&req)?;
+        reply(&(params.as_bytes(), read))
+    });
+    let p = Paths::in_dir(&dir.str());
+    let mut run = Running::start(&s, &p.pid);
+    let mut c = StdStream::connect(&p.socket).expect("dial");
+    c.set_read_timeout(Some(Duration::from_secs(5))).expect("timeout");
+    let mut r = BufReader::new(c.try_clone().expect("clone"));
+    c.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":\"\x80\",\"method\":\"test.bytes\",\"params\":[\"\xf0\xac\"]}\n").expect("write");
+    let mut line = Vec::new();
+    r.read_until(b'\n', &mut line).expect("read");
+    let mut want = b"{\"jsonrpc\":\"2.0\",\"id\":\"\x80\",\"result\":[[91,34,240,172,34,93],[\"".to_vec();
+    want.extend_from_slice("\u{fffd}\u{fffd}\"]]}\n".as_bytes());
+    assert_eq!(line, want, "{}", line.escape_ascii());
+    run.cancel();
+    run.wait(Duration::from_secs(5)).expect("stop");
 }

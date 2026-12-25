@@ -1,0 +1,14 @@
+{
+  "schema": {
+    "name": "spectra.inspect",
+    "version": 1
+  },
+  "spectra_version": "1",
+  "data": {
+    "s": "ð¬|€|í €\u003c",
+    "ð¬|€|í €": [
+      1,
+      {}
+    ]
+  }
+}
