@@ -208,10 +208,21 @@ pub fn nproc_rlimit() -> std::io::Result<(u64, u64)> {
 /// summed).
 #[cfg(unix)]
 pub fn self_cpu_nanos() -> std::io::Result<i64> {
+    cpu_nanos(libc::RUSAGE_SELF)
+}
+
+/// The same for the children this process has waited for.
+#[cfg(unix)]
+pub fn children_cpu_nanos() -> std::io::Result<i64> {
+    cpu_nanos(libc::RUSAGE_CHILDREN)
+}
+
+#[cfg(unix)]
+fn cpu_nanos(who: libc::c_int) -> std::io::Result<i64> {
     // SAFETY: an all-zero rusage is a valid value to overwrite.
     let mut ru: libc::rusage = unsafe { std::mem::zeroed() };
     // SAFETY: `ru` is a valid, writable rusage for the call.
-    if unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut ru) } != 0 {
+    if unsafe { libc::getrusage(who, &mut ru) } != 0 {
         return Err(std::io::Error::last_os_error());
     }
     // `time_t` is 64-bit on both hosts; `suseconds_t` is 32-bit on macOS and 64-bit on Linux.

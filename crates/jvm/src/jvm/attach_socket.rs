@@ -1,5 +1,5 @@
-//! HotSpot's attach protocol on Linux, as `jcmd` and `jattach` speak it: a Unix socket the JVM
-//! opens at `/tmp/.java_pid<pid>` when it gets `SIGQUIT` and finds `.attach_pid<pid>`. One
+//! HotSpot's attach protocol, as `jcmd` and `jattach` speak it: a Unix socket the JVM opens at
+//! `<tmp>/.java_pid<pid>` when it gets `SIGQUIT` and finds `.attach_pid<pid>` there. One
 //! connection carries one command: `1\0jcmd\0<command>\0\0\0`, answered by a status line and the
 //! command's output.
 
@@ -57,10 +57,14 @@ impl<'a> Deadline<'a> {
 /// Runs commands in JVMs of this user.
 pub(super) struct Attach<'a> {
     pub fs: &'a dyn Fs,
+    /// The JVM's own temporary directory, as this process reaches it.
+    pub tmp: String,
     pub clock: &'a dyn Clock,
     pub sleeper: &'a dyn Sleeper,
     /// This process's effective uid.
     pub euid: u32,
+    /// Whether the process has HotSpot loaded.
+    pub hotspot: &'a dyn Fn() -> bool,
     /// Whether the JVM's counters say it serves attach requests ([`super::perfdata::Counters::attachable`]);
     /// asked only before signalling it.
     pub attachable: &'a dyn Fn() -> bool,
@@ -74,12 +78,10 @@ impl Attach<'_> {
         if proc.euid != self.euid || command.contains('\0') {
             return None;
         }
-        // The JVM's own view of /tmp: a container's or a private one differs from this process's.
-        let tmp = format!("/proc/{pid}/root/tmp");
-        let socket = PathBuf::from(format!("{tmp}/.java_pid{}", proc.ns_pid));
+        let socket = PathBuf::from(format!("{}/.java_pid{}", self.tmp, proc.ns_pid));
         let deadline = Deadline::new(self.clock, limit);
         if !self.is_open(&socket)? {
-            match self.open(pid, proc, &tmp, &socket, &deadline)? {
+            match self.open(pid, proc, &socket, &deadline)? {
                 Ok(()) => {}
                 Err(e) => return Some(Err(e)),
             }
@@ -101,14 +103,14 @@ impl Attach<'_> {
     }
 
     /// Asks the JVM to open its socket and waits for it.
-    fn open(&self, pid: i64, proc: &ProcStatus, tmp: &str, socket: &Path, deadline: &Deadline<'_>) -> Option<Result<(), AttachError>> {
+    fn open(&self, pid: i64, proc: &ProcStatus, socket: &Path, deadline: &Deadline<'_>) -> Option<Result<(), AttachError>> {
         // SIGQUIT ends a process that does not catch it, and a Go program that does: only a
         // process that catches it and has HotSpot loaded gets one. A JVM with attach turned off
         // would print a thread dump into its own output; jcmd refuses it without a signal.
-        if !proc.catches(SIGQUIT) || !maps_libjvm(self.fs, pid) || !(self.attachable)() {
+        if !proc.catches(SIGQUIT) || !(self.hotspot)() || !(self.attachable)() {
             return None;
         }
-        let trigger = self.fs.host_path(Path::new(&format!("{tmp}/.attach_pid{}", proc.ns_pid)))?;
+        let trigger = self.fs.host_path(Path::new(&format!("{}/.attach_pid{}", self.tmp, proc.ns_pid)))?;
         let _trigger = match spectra_base::fsutil::create_new(&trigger, 0o600) {
             Ok(()) => Some(Trigger(trigger)),
             // Another client is attaching, and removes its own file.
@@ -133,7 +135,7 @@ impl Attach<'_> {
             match spectra_sys::peercred::connect_unix(&path) {
                 Ok(s) => break s,
                 // The JVM is not accepting (stopped, or at a long safepoint) and its queue is
-                // full: a blocking connect would hang here.
+                // full: a blocking connect would hang here. macOS refuses instead, below.
                 Err(e) if e.kind() == ErrorKind::WouldBlock => {}
                 Err(_) => return None,
             }
@@ -154,16 +156,6 @@ impl Drop for Trigger {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
     }
-}
-
-/// Whether `pid` has HotSpot's library loaded.
-fn maps_libjvm(fs: &dyn Fs, pid: i64) -> bool {
-    fs.read(Path::new(&format!("/proc/{pid}/maps"))).is_ok_and(|m| {
-        m.split(|b| *b == b'\n').any(|l| {
-            let l = l.strip_suffix(b" (deleted)").unwrap_or(l);
-            l.ends_with(b"/libjvm.so")
-        })
-    })
 }
 
 /// Protocol version 1: the version, the operation and its three arguments, each NUL-terminated.
@@ -197,6 +189,6 @@ fn parse_reply(answer: &[u8]) -> io::Result<Reply> {
     Ok(Reply { ok: status == 0, text: output.to_vec() })
 }
 
-// Off Linux nothing connects.
-#[cfg(all(test, target_os = "linux"))]
+// Elsewhere nothing connects.
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod tests;

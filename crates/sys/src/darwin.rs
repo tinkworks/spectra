@@ -2,6 +2,7 @@
 //! `internal/process`).
 
 pub mod ioreport;
+pub mod jvm;
 pub mod mounts;
 
 pub use mounts::{MountEntry, getfsstat};

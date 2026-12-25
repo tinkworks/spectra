@@ -281,6 +281,7 @@ pub(crate) mod fixed {
             env: Arc::new(MapEnv::new([("HOME", HOME), ("USER", "me")])),
             fs: Arc::new(RootedFs::new(root)),
             runner,
+            jvm_source: Arc::new(spectra_jvm::jvm::ToolsOnly),
             ..Ctx::system("test")
         })
     }

@@ -12,6 +12,7 @@ pub mod capability;
 pub mod classpath;
 pub mod codesource;
 pub mod collect;
+mod darwin;
 pub mod finder;
 pub mod jcmd;
 pub mod jdk_gone;

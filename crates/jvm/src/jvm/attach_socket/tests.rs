@@ -7,25 +7,26 @@ use spectra_base::fs::RootedFs;
 
 const PID: i64 = 4242;
 
-/// A host tree holding one process, removed when dropped.
+/// A host tree holding one JVM's temporary directory, `/t`, removed when dropped. Its path is
+/// short: macOS allows a socket's 103 bytes.
 struct Tree(PathBuf);
 
 impl Tree {
     fn new() -> Tree {
         static N: AtomicU32 = AtomicU32::new(0);
         let n = N.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("spectra-attach-{}-{n}", std::process::id()));
-        std::fs::create_dir_all(dir.join(format!("proc/{PID}/root/tmp"))).expect("tree");
+        let dir = std::env::temp_dir().join(format!("spa-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(dir.join("t")).expect("tree");
         Tree(dir)
     }
 
     fn tmp(&self) -> PathBuf {
-        self.0.join(format!("proc/{PID}/root/tmp"))
+        self.0.join("t")
     }
 
     fn command(&self, euid: u32, limit: &Limit) -> Option<Result<Reply, AttachError>> {
         let fs = RootedFs::new(&self.0);
-        let attach = Attach { fs: &fs, clock: &SystemClock, sleeper: &SystemSleeper, euid: me(), attachable: &|| true };
+        let attach = attach(&fs, &|| true, &|| true);
         attach.command(PID, &status(euid), "VM.native_memory summary", limit)
     }
 
@@ -46,6 +47,10 @@ impl Drop for Tree {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+fn attach<'a>(fs: &'a RootedFs, hotspot: &'a dyn Fn() -> bool, attachable: &'a dyn Fn() -> bool) -> Attach<'a> {
+    Attach { fs, tmp: "/t".to_string(), clock: &SystemClock, sleeper: &SystemSleeper, euid: me(), hotspot, attachable }
 }
 
 fn me() -> u32 {
@@ -111,40 +116,42 @@ fn leaves_to_jcmd_what_it_cannot_reach_safely() {
     assert!(t.command(me(), &Limit::default()).is_none());
 }
 
-/// A JVM started with `-XX:+DisableAttachMechanism` passes every other check. The process is this
-/// one, which ignores nothing: a signal would end the test run.
+/// This process, as one that handles `SIGQUIT`. It does not: a signal would end the test run.
+fn catching() -> (i64, ProcStatus) {
+    let pid = i64::from(std::process::id());
+    let status = ProcStatus::of_darwin(pid, me(), 1 << (SIGQUIT - 1));
+    assert!(status.catches(SIGQUIT));
+    (pid, status)
+}
+
+/// A Go program, say, that dumps its goroutines and ends.
+#[test]
+fn a_process_without_hotspot_is_not_signalled() {
+    let t = Tree::new();
+    let (pid, status) = catching();
+    let fs = RootedFs::new(&t.0);
+    let attach = attach(&fs, &|| false, &|| true);
+    assert!(attach.command(pid, &status, "VM.version", &Limit::default()).is_none());
+    let left = RootedFs::new(t.tmp()).read_dir(Path::new("/")).expect("tmp");
+    assert!(left.is_empty(), "no trigger file: {left:?}");
+}
+
+/// A JVM started with `-XX:+DisableAttachMechanism` passes every other check.
 #[test]
 fn a_jvm_with_attach_turned_off_is_not_signalled() {
     let t = Tree::new();
-    let pid = i64::from(std::process::id());
-    let tmp = t.0.join(format!("proc/{pid}/root/tmp"));
-    std::fs::create_dir_all(&tmp).expect("tmp");
-    let maps = b"7f00-7f01 r-xp 0 08:01 9  /usr/lib/jvm/lib/server/libjvm.so\n";
-    spectra_base::fsutil::write_file_atomic(&t.0.join(format!("proc/{pid}/maps")), maps, 0o644).expect("maps");
-    let text = format!("Uid:\t{0}\t{0}\t{0}\t{0}\nSigCgt:\t2000000181005ccf\n", me());
-    let path = format!("/proc/{pid}/status");
-    let status = ProcStatus::read(&crate::testfs::MapFs::new([(path.as_str(), text.as_bytes())]), pid).expect("status");
-    assert!(status.catches(SIGQUIT));
-
+    let (pid, status) = catching();
     let fs = RootedFs::new(&t.0);
     let asked = AtomicU32::new(0);
     let refuses = || {
         asked.fetch_add(1, Ordering::Relaxed);
         false
     };
-    let attach = Attach { fs: &fs, clock: &SystemClock, sleeper: &SystemSleeper, euid: me(), attachable: &refuses };
+    let attach = attach(&fs, &|| true, &refuses);
     assert!(attach.command(pid, &status, "VM.version", &Limit::default()).is_none());
     assert_eq!(asked.load(Ordering::Relaxed), 1, "the other checks passed");
-    let left = RootedFs::new(&tmp).read_dir(Path::new("/")).expect("tmp");
+    let left = RootedFs::new(t.tmp()).read_dir(Path::new("/")).expect("tmp");
     assert!(left.is_empty(), "no trigger file: {left:?}");
-}
-
-#[test]
-fn only_a_process_with_hotspot_loaded_is_a_jvm() {
-    let maps = |text: &str| maps_libjvm(&crate::testfs::MapFs::new([("/proc/1/maps", text.as_bytes())]), 1);
-    assert!(maps("7f00-7f01 r-xp 0 08:01 9  /usr/lib/jvm/lib/server/libjvm.so\n7f02-7f03 rw-p 0 0 0\n"));
-    assert!(maps("7f00-7f01 r-xp 0 08:01 9  /usr/lib/jvm/lib/server/libjvm.so (deleted)\n"));
-    assert!(!maps("7f00-7f01 r-xp 0 08:01 9  /usr/bin/go-server\n"));
 }
 
 #[test]

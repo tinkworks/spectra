@@ -435,7 +435,7 @@ it goes in prose with its issue in [the Rust port design](../design/rust-port.md
 
 | Job | What it runs |
 | --- | --- |
-| `test` | macOS: `cargo clippy -D warnings`, `cargo nextest run` with its JUnit report published as `JUnit Test Report`, then `spectra` against `/System/Applications/Calculator.app` and `Chess.app`; then, when `scripts/rust-ci-scope.sh` says a change reaches them, the desktop workspace's clippy and tests, the iOS `cargo check`s and the iOS bindings (`spectra-mobile-ios` artifact) |
+| `test` | macOS: `cargo clippy -D warnings`, `cargo nextest run` with its JUnit report published as `JUnit Test Report`, the direct JVM reads against the JDK's tools (`scripts/with-idle-jvms.sh`), then `spectra` against `/System/Applications/Calculator.app` and `Chess.app`; then, when `scripts/rust-ci-scope.sh` says a change reaches them, the desktop workspace's clippy and tests, the iOS `cargo check`s and the iOS bindings (`spectra-mobile-ios` artifact) |
 | `test-linux` | Linux: `cargo nextest run`, then the OS-aware commands against the runner's host |
 | `linux-distros (<image>)` | Static musl `spectra` and the Linux-backend crates' test binaries (built once by `linux-distros-build`) run inside each distro as an unprivileged user (`scripts/linux-distro-ci.sh`) |
 | `linux-systemd` | The per-user daemon as a systemd `--user` unit and the privileged helper as a system unit; `spectra startup` listing and changing user and system units (`scripts/startup-systemd-check.sh`, whose `container` mode runs the same checks on an older systemd in Docker) |
