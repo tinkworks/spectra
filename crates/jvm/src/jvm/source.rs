@@ -137,18 +137,22 @@ impl HostJvms {
     }
 
     /// Whether the running process `c.pid` keeps `c.path` mapped. A killed JVM leaves its file
-    /// behind, and its pid may since belong to another program.
-    fn is_live(&self, c: &Candidate) -> bool {
-        let Ok(meta) = self.fs.symlink_metadata(Path::new(&c.path)) else { return false };
+    /// behind, and its pid may since belong to another program. `None` when the kernel keeps the
+    /// mappings from this process: another user's JVM, or one with a capability Spectra lacks.
+    fn is_live(&self, c: &Candidate) -> Option<bool> {
+        let Ok(meta) = self.fs.symlink_metadata(Path::new(&c.path)) else { return Some(false) };
         if meta.file_type != FileType::File || meta.uid != c.proc.euid {
-            return false;
+            return Some(false);
         }
         // The directory is part of the match, not all of the path: a container's differs.
-        let Some(start) = c.path.rfind("/hsperfdata_") else { return false };
+        let Some(start) = c.path.rfind("/hsperfdata_") else { return Some(false) };
         let mapped = &c.path.as_bytes()[start..];
-        self.fs
-            .read(Path::new(&format!("/proc/{}/maps", c.pid)))
-            .is_ok_and(|maps| maps.split(|b| *b == b'\n').any(|line| line.ends_with(mapped)))
+        match self.fs.read(Path::new(&format!("/proc/{}/maps", c.pid))) {
+            Ok(maps) => Some(maps.split(|b| *b == b'\n').any(|line| line.ends_with(mapped))),
+            // It exited since its status was read.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Some(false),
+            Err(_) => None,
+        }
     }
 
     fn read(&self, c: &Candidate) -> io::Result<Result<Counters, PerfError>> {
@@ -168,11 +172,17 @@ impl JvmSource for HostJvms {
         let mut found = BTreeMap::new();
         let mut seen = BTreeSet::new();
         for c in self.candidates()? {
-            if seen.contains(&c.pid) || !self.is_live(&c) {
+            if seen.contains(&c.pid) {
+                continue;
+            }
+            let live = self.is_live(&c);
+            if live == Some(false) {
                 continue;
             }
             // A file this user may not read is one jps does not list either.
             let Ok(counters) = self.read(&c) else { continue };
+            // jps lists a readable file without looking at the mappings, so it decides.
+            live?;
             // A JVM that is still starting, or an unknown format: jps waits for the one and has
             // its own words for the other.
             found.insert(c.pid, counters.ok()?.main_class());
@@ -191,7 +201,7 @@ impl JvmSource for HostJvms {
             .into_iter()
             .filter(|(n, _)| *n == proc.ns_pid)
             .map(|(_, path)| Candidate { pid, proc, path })
-            .find(|c| self.is_live(c))
+            .find(|c| self.is_live(c) == Some(true))
             .and_then(|c| self.read(&c).ok()?.ok())
     }
 

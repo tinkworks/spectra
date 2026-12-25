@@ -248,6 +248,8 @@ own. `jps` and `jstat` data comes from the counters file every JVM keeps at
 Only a process that has `libjvm.so` loaded and handles `SIGQUIT` is signalled. The tool still runs
 when the direct path cannot answer: another user's JVM, a JVM without a counters file
 (`-XX:-UsePerfData`, `-XX:+PerfDisableSharedMem`), or an unreadable `/proc/<pid>/root`.
+If a JVM of yours has an unreadable `/proc/<pid>/maps` (a service with `AmbientCapabilities=`, say),
+`jps` lists the JVMs.
 Commands that write files or change the JVM (heap dumps, JFR, `ManagementAgent.start_local`)
 always use `jcmd`, and macOS uses the tools for everything. When `jps` is not on `PATH`, JVMs are
 found by scanning `/proc` instead.

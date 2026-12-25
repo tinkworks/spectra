@@ -75,6 +75,38 @@ fn a_starting_jvm_leaves_the_list_to_jps() {
     assert_eq!(h.jvms(), None);
 }
 
+/// Two JVMs, of which 11 keeps its `maps` from this process.
+fn one_without_maps(unreadable: &[&str]) -> HostJvms {
+    let (st10, st11) = (status(0, "10"), status(0, "11"));
+    let (mp10, mp11) = (maps("/tmp/hsperfdata_ana/10"), maps("/tmp/hsperfdata_ana/11"));
+    let files = [
+        ("/tmp/hsperfdata_ana/10", G1),
+        ("/proc/10/status", st10.as_slice()),
+        ("/proc/10/maps", mp10.as_slice()),
+        ("/tmp/hsperfdata_ana/11", G1),
+        ("/proc/11/status", st11.as_slice()),
+        ("/proc/11/maps", mp11.as_slice()),
+        ("/proc/11/root/tmp/hsperfdata_ana/11", G1),
+    ];
+    host(MapFs::new(files).with_unreadable(unreadable.iter().copied()))
+}
+
+/// This user's JVM with a capability Spectra lacks (systemd's `AmbientCapabilities=`): the kernel
+/// refuses its `maps`, and jps still lists it.
+#[test]
+fn a_jvm_with_unreadable_maps_leaves_the_list_to_jps() {
+    let h = one_without_maps(&["/proc/11/maps"]);
+    assert_eq!(h.jvms(), None);
+    assert_eq!(h.counters(11), None);
+}
+
+/// Another user's JVM: its counters file is unreadable too, and jps leaves it out as well.
+#[test]
+fn another_users_jvm_does_not_start_jps() {
+    let h = one_without_maps(&["/proc/11/maps", "/tmp/hsperfdata_ana/11"]);
+    assert_eq!(h.jvms(), Some(BTreeMap::from([(10, "Churn".to_string())])));
+}
+
 /// Answers every command with `reply`, logging it.
 struct Scripted {
     reply: fn() -> Option<Result<Reply, AttachError>>,

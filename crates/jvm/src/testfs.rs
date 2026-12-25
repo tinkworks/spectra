@@ -13,6 +13,7 @@ pub struct MapFs {
     links: BTreeMap<PathBuf, PathBuf>,
     owners: BTreeMap<PathBuf, (u32, u32)>,
     executables: BTreeSet<PathBuf>,
+    unreadable: BTreeSet<PathBuf>,
 }
 
 impl MapFs {
@@ -22,12 +23,19 @@ impl MapFs {
             links: BTreeMap::new(),
             owners: BTreeMap::new(),
             executables: BTreeSet::new(),
+            unreadable: BTreeSet::new(),
         }
     }
 
     /// Gives files mode `0755` instead of `0644` (`with_owners` still overrides it).
     pub fn with_executables<'a>(mut self, paths: impl IntoIterator<Item = &'a str>) -> MapFs {
         self.executables.extend(paths.into_iter().map(PathBuf::from));
+        self
+    }
+
+    /// Files that exist but whose contents this process may not read (`EACCES`).
+    pub fn with_unreadable<'a>(mut self, paths: impl IntoIterator<Item = &'a str>) -> MapFs {
+        self.unreadable.extend(paths.into_iter().map(PathBuf::from));
         self
     }
 
@@ -72,6 +80,9 @@ fn not_found() -> io::Error {
 
 impl Fs for MapFs {
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        if self.unreadable.contains(path) {
+            return Err(io::Error::from_raw_os_error(13));
+        }
         self.files.get(path).cloned().ok_or_else(not_found)
     }
 

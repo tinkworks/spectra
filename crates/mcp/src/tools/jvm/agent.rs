@@ -54,7 +54,7 @@ pub(super) fn agent_not_attached_result(pid: i64, auto_attach_attempted: bool) -
 fn attach_to(deps: &Deps, pid: i64, jar: &str) -> Result<spectra_jvm::jvm::agent::AgentStatus, String> {
     let cli = &deps.cli;
     let exe = cli.jvm_agent.executable();
-    let seams = AttachSeams { runner: cli.runner.as_ref(), env: cli.env.as_ref(), fs: cli.fs.as_ref(), executable: exe.as_deref() };
+    let seams = AttachSeams { runner: &cli.jvm_runner(), env: cli.env.as_ref(), fs: cli.fs.as_ref(), executable: exe.as_deref() };
     attach_agent(pid, &AttachOptions { jar_path: jar.to_string(), ..AttachOptions::default() }, &seams)
 }
 
@@ -96,7 +96,7 @@ pub(super) fn mbeans(deps: &Deps, p: &Params) -> ToolResult {
     if p.pid == 0 {
         return tool_error("jvm mbeans requires pid");
     }
-    let mbeans = match with_agent_attached(deps, p, || client(&deps.cli).mbeans(p.pid)) {
+    let mbeans = match with_agent_attached(deps, p, || client(&deps.cli, &deps.cli.jvm_runner()).mbeans(p.pid)) {
         Ok(m) => m,
         Err(res) => return res,
     };
@@ -109,7 +109,9 @@ pub(super) fn mbean_read(deps: &Deps, p: &Params) -> ToolResult {
     if p.pid == 0 || p.mbean_name.is_empty() || p.attribute.is_empty() {
         return tool_error("jvm mbean_read requires pid, mbean_name, and attribute");
     }
-    let value = match with_agent_attached(deps, p, || client(&deps.cli).read_mbean_attribute(p.pid, &p.mbean_name, &p.attribute)) {
+    let value = match with_agent_attached(deps, p, || {
+        client(&deps.cli, &deps.cli.jvm_runner()).read_mbean_attribute(p.pid, &p.mbean_name, &p.attribute)
+    }) {
         Ok(v) => v,
         Err(res) => return res,
     };
@@ -121,7 +123,9 @@ pub(super) fn mbean_invoke(deps: &Deps, p: &Params) -> ToolResult {
     if p.pid == 0 || p.mbean_name.is_empty() || p.mbean_operation.is_empty() {
         return tool_error("jvm mbean_invoke requires pid, mbean_name, and mbean_operation");
     }
-    let value = match with_agent_attached(deps, p, || client(&deps.cli).invoke_mbean_operation(p.pid, &p.mbean_name, &p.mbean_operation)) {
+    let value = match with_agent_attached(deps, p, || {
+        client(&deps.cli, &deps.cli.jvm_runner()).invoke_mbean_operation(p.pid, &p.mbean_name, &p.mbean_operation)
+    }) {
         Ok(v) => v,
         Err(res) => return res,
     };
@@ -133,7 +137,7 @@ pub(super) fn probe(deps: &Deps, p: &Params) -> ToolResult {
     if p.pid == 0 {
         return tool_error("jvm probe requires pid");
     }
-    let probes = match with_agent_attached(deps, p, || client(&deps.cli).probes(p.pid)) {
+    let probes = match with_agent_attached(deps, p, || client(&deps.cli, &deps.cli.jvm_runner()).probes(p.pid)) {
         Ok(v) => v,
         Err(res) => return res,
     };
