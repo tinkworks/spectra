@@ -43,10 +43,11 @@ pub fn peer_uid(_fd: RawFd) -> io::Result<u32> {
 
 /// Connects to the Unix stream socket at `path` without waiting for the listener: a full queue
 /// (its process is stopped or busy) is [`io::ErrorKind::WouldBlock`], where a plain connect blocks
-/// with no timeout. The stream itself is blocking.
-#[cfg(target_os = "linux")]
+/// with no timeout. macOS never waits there: it refuses the connection. The stream itself is
+/// blocking.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn connect_unix(path: &std::path::Path) -> io::Result<std::os::unix::net::UnixStream> {
-    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::fd::AsRawFd;
     use std::os::unix::ffi::OsStrExt;
     // SAFETY: an all-zero sockaddr_un is valid.
     let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
@@ -59,13 +60,7 @@ pub fn connect_unix(path: &std::path::Path) -> io::Result<std::os::unix::net::Un
     for (to, from) in addr.sun_path.iter_mut().zip(bytes) {
         *to = libc::c_char::from_ne_bytes([*from]);
     }
-    // SAFETY: socket has no memory preconditions.
-    let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC, 0) };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: `fd` is a socket just opened that nothing else owns.
-    let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+    let fd = nonblocking_socket()?;
     let len = libc::socklen_t::try_from(std::mem::size_of::<libc::sockaddr_un>()).unwrap_or(0);
     // SAFETY: `addr` is an initialised sockaddr_un and `len` its size.
     if unsafe { libc::connect(fd.as_raw_fd(), (&raw const addr).cast(), len) } != 0 {
@@ -76,8 +71,43 @@ pub fn connect_unix(path: &std::path::Path) -> io::Result<std::os::unix::net::Un
     Ok(stream)
 }
 
-/// Linux only so far.
-#[cfg(not(target_os = "linux"))]
+/// A new Unix stream socket, non-blocking and closed on exec.
+#[cfg(target_os = "linux")]
+fn nonblocking_socket() -> io::Result<std::os::fd::OwnedFd> {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    // SAFETY: socket has no memory preconditions.
+    let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC, 0) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `fd` is a socket just opened that nothing else owns.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+/// See the Linux variant; macOS's `socket` takes no flags.
+#[cfg(target_os = "macos")]
+fn nonblocking_socket() -> io::Result<std::os::fd::OwnedFd> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    // SAFETY: socket has no memory preconditions.
+    let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `fd` is a socket just opened that nothing else owns.
+    let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+    for (get, set, flag) in [(libc::F_GETFD, libc::F_SETFD, libc::FD_CLOEXEC), (libc::F_GETFL, libc::F_SETFL, libc::O_NONBLOCK)] {
+        // SAFETY: `fd` is open, and these commands take no pointer.
+        let old = unsafe { libc::fcntl(fd.as_raw_fd(), get) };
+        // SAFETY: as above.
+        if old < 0 || unsafe { libc::fcntl(fd.as_raw_fd(), set, old | flag) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(fd)
+}
+
+/// Linux and macOS only.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub fn connect_unix(_path: &std::path::Path) -> io::Result<std::os::unix::net::UnixStream> {
     Err(io::Error::new(io::ErrorKind::Unsupported, "connect_unix: unsupported platform"))
 }
@@ -205,7 +235,7 @@ mod tests {
         assert_eq!(super::peer_pid(a.as_raw_fd()).expect_err("unsupported").kind(), std::io::ErrorKind::Unsupported);
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn connect_unix_reports_a_full_queue_instead_of_blocking() {
         use std::io::{Read, Write};
@@ -219,8 +249,8 @@ mod tests {
         first.write_all(b"x").expect("write");
         let mut got = [0u8; 1];
         listener.accept().expect("accept").0.read_exact(&mut got).expect("read");
-        // SAFETY: listen on a socket this test owns only shortens its queue.
-        assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 0) }, 0);
+        // SAFETY: listen on a socket this test owns only shortens its queue (macOS takes 0 for the default).
+        assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 1) }, 0);
         let mut queued = Vec::new();
         let full = (0..8).find_map(|_| match super::connect_unix(&path) {
             Ok(s) => {
@@ -229,7 +259,8 @@ mod tests {
             }
             Err(e) => Some(e.kind()),
         });
-        assert_eq!(full, Some(std::io::ErrorKind::WouldBlock));
+        let want = if cfg!(target_os = "macos") { std::io::ErrorKind::ConnectionRefused } else { std::io::ErrorKind::WouldBlock };
+        assert_eq!(full, Some(want));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

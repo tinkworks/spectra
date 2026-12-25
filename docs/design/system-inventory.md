@@ -107,7 +107,8 @@ JVMInfo {
 }
 ```
 
-Source: `jps`, `jcmd`, and `jstat`.
+Source: each JVM's counters file and attach socket, or `jps`, `jcmd` and `jstat`
+where those cannot be read ([JVM inspection](../inspection/jvm.md)).
 
 ## RuntimeTelemetry
 

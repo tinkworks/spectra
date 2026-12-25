@@ -124,8 +124,11 @@ helper is installed and reachable. See
 | `jfr summary <path>` | JFR recording metadata + event counts | user | low | `jvm.jfr.summary` |
 | `jstat -gc <pid>` | GC counters snapshot | same UID | low | `jvm.gc_stats` |
 
-All require a JDK in `$PATH` — see [toolchains.md](toolchains.md) for
-JDK discovery. Running JVM inspection records each process's `java.home`,
+Spectra reads the `jps`, `jstat` and read-only `jcmd` rows from the JVM's counters
+file and attach socket where it can, with no JDK tool started; the costs above are
+the tools'. See [jvm.md](jvm.md) for when the tools still run. Heap dumps, JFR and
+`ManagementAgent.start_local` always need a JDK: see [toolchains.md](toolchains.md)
+for JDK discovery. Running JVM inspection records each process's `java.home`,
 `java.vendor`, and `java.version`. When `java.home` matches a discovered
 JDK path, Spectra also records `jdk_install_id`, `jdk_source`, and
 `jdk_path`.

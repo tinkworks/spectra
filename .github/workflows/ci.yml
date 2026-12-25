@@ -95,6 +95,12 @@ jobs:
       - name: Keep the workspace JUnit report
         if: always()
         run: if [ -f target/nextest/ci/junit.xml ]; then mv target/nextest/ci/junit.xml target/nextest/ci/junit-workspace.xml; fi
+      # Reading JVMs directly against the JDK's own jps, jstat and jcmd, with the runner's JDKs.
+      # The same build as the run above: only these ignored tests are left to run.
+      - name: Live JVMs against the JDK tools
+        run: |
+          JDK_HOMES="$JAVA_HOME_21_arm64 $JAVA_HOME_17_arm64" ./scripts/with-idle-jvms.sh \
+            cargo nextest run --locked --cargo-profile ci --profile ci --run-ignored only --no-capture -E 'test(live_jvms)'
       - name: mobile-core features (tier-developer,full)
         run: ./scripts/cargo-cold-retry.sh cargo nextest run --locked --cargo-profile ci --profile ci --hide-progress-bar --no-tests=warn -p kae-spectra-mobile-core --no-default-features --features tier-developer,full
       - name: Keep the mobile-core-developer JUnit report

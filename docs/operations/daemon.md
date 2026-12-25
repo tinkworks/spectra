@@ -276,7 +276,7 @@ Trend rules (JVM heap trend, `jvm-native-memory-growth`) need several samples of
 the same JVM over time. `spectra rules` and MCP `evaluateRules` record one per
 run, so without a daemon the history only builds when someone reruns them. The
 daemon can build it in the background. It is **off by default**: sampling
-attaches to every JVM of the user (with `jps`, `jcmd` and `jstat` where Linux
+attaches to every JVM of the user (with `jps`, `jcmd` and `jstat` where Spectra
 cannot read it directly), so an operator opts in through `watch.yml`:
 
 ```yaml
@@ -299,10 +299,10 @@ expires, child processes are killed and the pass is abandoned, and daemon
 shutdown cancels a pass in flight. The first pass runs 10 seconds after the
 daemon starts. Passes never overlap.
 
-A failed pass (`jps` missing, collection or database error) is logged at debug.
+A failed pass (JVMs cannot be listed, collection or database error) is logged at debug.
 After three consecutive failures the daemon logs one warning, and another every
 three further failures, and stretches the interval to four times the
-configured value until a pass succeeds, which logs an info line. A host with no `jps` (no JDK) logs a single warning the first time and debug lines after that, with the same backoff, and an info line when `jps` appears. Shutdown waits for a pass in flight (up to the pass timeout plus 5 seconds) so no sample is written after the daemon closes its database. Persistence honors the pass context: a write or commit waiting on a SQLite lock is abandoned and rolled back within about 50 ms of cancellation. A write stalled in disk I/O cannot be interrupted, so the wait is a cap, not a guarantee: after it elapses the daemon logs a warning and continues shutdown, and closing the database then waits for that write. Per-JVM
+configured value until a pass succeeds, which logs an info line. A host where JVMs can be listed neither directly nor with `jps` logs a single warning the first time and debug lines after that, with the same backoff, and an info line when listing works again. Shutdown waits for a pass in flight (up to the pass timeout plus 5 seconds) so no sample is written after the daemon closes its database. Persistence honors the pass context: a write or commit waiting on a SQLite lock is abandoned and rolled back within about 50 ms of cancellation. A write stalled in disk I/O cannot be interrupted, so the wait is a cap, not a guarantee: after it elapses the daemon logs a warning and continues shutdown, and closing the database then waits for that write. Per-JVM
 failures (a `jcmd` that cannot attach) are absorbed by the collector and leave
 that JVM without a sample for the pass.
 
@@ -397,9 +397,11 @@ and a caller that disconnects or times out does not cancel it for the others.
 `refresh: true` skips the cache; it joins a collection that is already in
 flight rather than starting a second one. A collection is capped at 30 seconds:
 `jps` and `jcmd` children are killed at the deadline, waiting callers get an
-error, and the next call starts a new collection. When `jps` is not on `PATH`
-the call fails with `jps not found in PATH; JVM discovery unavailable` instead
-of returning an empty list. Failed collections are never cached. A caller whose
+error, and the next call starts a new collection. Listing JVMs needs no `jps`
+where Spectra can read them directly ([JVM inspection](../inspection/jvm.md)).
+When it cannot and `jps` does not run either, the call fails with
+`jps not found in PATH; JVM discovery unavailable` instead of returning an empty
+list. Failed collections are never cached. A caller whose
 connection closes stops waiting.
 
 `jvm.findings` takes `pid` (required, positive) and returns
@@ -412,7 +414,7 @@ process: `PID N` on its own or followed by a space (the per-JVM rules and
 `fd-pressure`), or ending in ` pid N` (`process-memory-hog`). A `pid` of zero or
 less is an invalid-params error. A pid that is not among the running JVMs fails
 with `pid N is not a running JVM`, followed by the snapshot's warnings in
-parentheses when there are any (for example, `jps` missing). A successful result
+parentheses when there are any (for example, JVMs could not be listed). A successful result
 carries those warnings in `warnings`. Each call is capped at 60 seconds, JVM
 tool children are killed at the deadline, and the call stops early when the
 client's connection closes.
@@ -481,7 +483,7 @@ is capped at 60 seconds; `jvm.explain` gets its trend window on top of that.
 JDK tool children are killed at the deadline or when the client's connection
 closes. The error is then `<method>: timed out after <d>: context deadline
 exceeded` or `<method>: context canceled`. The methods behave the same on
-Linux and macOS. Linux reads the JVM directly where it can
+Linux and macOS: Spectra reads the JVM directly where it can
 ([JVM inspection](../inspection/jvm.md)); otherwise `jcmd` and `jstat` run. They are
 looked up on the daemon's `PATH`, which can differ from your shell's.
 

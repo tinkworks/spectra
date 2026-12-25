@@ -52,7 +52,8 @@ pub fn discover(fs: &dyn Fs) -> Option<BTreeMap<i64, ProcJvm>> {
     Some(found)
 }
 
-/// What `/proc/<pid>/status` says that finding and attaching to a JVM needs.
+/// What finding and attaching to a JVM needs to know of its process: on Linux, from
+/// `/proc/<pid>/status`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ProcStatus {
     pub euid: u32,
@@ -77,6 +78,11 @@ impl ProcStatus {
             nested: ns.len() > 1,
             caught: field("SigCgt").and_then(|s| u64::from_str_radix(s.trim(), 16).ok()).unwrap_or(0),
         })
+    }
+
+    /// The same from macOS, which has no pid namespaces.
+    pub fn of_darwin(pid: i64, euid: u32, caught: u32) -> ProcStatus {
+        ProcStatus { euid, ns_pid: pid, nested: false, caught: u64::from(caught) }
     }
 
     /// Whether the process handles `signal` rather than taking its default action.
