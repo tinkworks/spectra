@@ -6,6 +6,7 @@ use serde::Serialize;
 
 use crate::capabilities::SchemaRef;
 use crate::errors::{ErrorCode, ProtocolError};
+use crate::host::HostInfo;
 use crate::message::Operation;
 use crate::result::{result_schema_name, supported_result_schema_version};
 
@@ -38,6 +39,10 @@ pub struct SpectraCapabilities {
     pub spectra_version: String,
     pub os: String,
     pub arch: String,
+    /// The phone this document describes. Absent: the computer `os` and `arch` name, which stay
+    /// the platform of the Spectra build that wrote the document.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<HostInfo>,
     pub interfaces: Option<Vec<SpectraInterface>>,
 }
 
@@ -66,6 +71,9 @@ impl SpectraCapabilities {
         }
         if self.spectra_version.is_empty() || self.os.is_empty() || self.arch.is_empty() {
             return Err(incompatible("spectra_version, os, and arch are required"));
+        }
+        if let Some(host) = &self.host {
+            host.check().map_err(incompatible)?;
         }
         let interfaces = self.interfaces.as_deref().unwrap_or_default();
         if interfaces.is_empty() {

@@ -43,6 +43,7 @@ pub fn build(spectra_version: &str, os: Kind, arch: &str) -> SpectraCapabilities
         spectra_version: spectra_version.to_string(),
         os: os.as_str().to_string(),
         arch: arch.to_string(),
+        host: None,
         interfaces: Some(interfaces),
     }
 }

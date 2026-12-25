@@ -7,8 +7,8 @@ use std::io::{BufReader, Cursor};
 use bolero::{TypeGenerator, check};
 use serde_json::value::RawValue;
 use spectra_protocol::{
-    FramingError, Operation, decode_request, decode_response, decode_result, decode_spectra_capabilities, read_message, write_encoded,
-    write_message,
+    FramingError, Operation, decode_flow_report, decode_request, decode_response, decode_result, decode_spectra_capabilities, read_message,
+    write_encoded, write_message,
 };
 
 const MAX_INPUT: usize = 64 * 1024;
@@ -56,6 +56,9 @@ fn envelopes(data: &[u8]) {
         }
     }
     let _ = decode_spectra_capabilities(data);
+    if let Ok(report) = decode_flow_report(data) {
+        assert_eq!(decode_flow_report(&reframe(&report)), Ok(report));
+    }
 }
 
 /// `value` written as one frame and read back, without its newline.

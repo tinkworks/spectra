@@ -22,9 +22,19 @@ fn iface() -> Gen<SpectraInterface> {
     })
 }
 
+fn host() -> Gen<HostInfo> {
+    gens::tuple((
+        gens::constant_from(["mobile", "mobile", "mobile", "toaster", ""]),
+        gens::constant_from(["android", "ios", "darwin", ""]),
+        gens::constant_from(["Pixel 9", "iPhone17,1", ""]),
+        gens::constant_from(["tethered", "app", "wifi", ""]),
+    ))
+    .map(|(kind, os, model, attachment)| HostInfo { kind: kind.into(), ..HostInfo::mobile(os, model, attachment) })
+}
+
 fn doc() -> Gen<SpectraCapabilities> {
-    gens::tuple((gens::vec(iface(), 0..=4), gens::bool(), gens::constant_from(["1.0", ""]), gens::i64_range(0..=2))).map(
-        |(mut ifaces, with_caps, ver, schema_version)| {
+    gens::tuple((gens::vec(iface(), 0..=4), gens::bool(), gens::constant_from(["1.0", ""]), gens::i64_range(0..=2), gens::option(host())))
+        .map(|(mut ifaces, with_caps, ver, schema_version, host)| {
             if with_caps {
                 ifaces.push(SpectraInterface {
                     name: INTERFACE_CAPABILITIES.into(),
@@ -38,10 +48,10 @@ fn doc() -> Gen<SpectraCapabilities> {
                 spectra_version: ver.into(),
                 os: "linux".into(),
                 arch: "amd64".into(),
+                host,
                 interfaces: Some(ifaces),
             }
-        },
-    )
+        })
 }
 
 #[tear_pbt::test]

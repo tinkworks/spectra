@@ -4,6 +4,7 @@ use serde::Serialize;
 
 use crate::capabilities::SchemaRef;
 use crate::errors::{ErrorCode, ProtocolError};
+use crate::flows::{FLOWS_SCHEMA_VERSION, SCHEMA_FLOWS};
 use crate::godecode;
 use crate::message::{HealthResult, Operation, Response};
 use crate::raw::RawJson;
@@ -33,6 +34,7 @@ pub fn result_schema_name(op: &Operation) -> Option<&'static str> {
 pub fn supported_result_schema_version(name: &str) -> Option<i64> {
     match name {
         SCHEMA_INSPECT | SCHEMA_SNAPSHOT | SCHEMA_CAPABILITIES => Some(1),
+        SCHEMA_FLOWS => Some(FLOWS_SCHEMA_VERSION),
         _ => None,
     }
 }

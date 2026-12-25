@@ -317,6 +317,52 @@ fn report_json_shape() {
     assert_eq!(v["intel"].is_null(), !cfg!(feature = "intel"));
 }
 
+/// The wire contract's flow record is this crate's, byte for byte.
+#[test]
+fn flow_records_match_the_wire_contract() {
+    let bare = FlowRecord {
+        protocol: 17,
+        initiator_addr: "10.0.0.2".into(),
+        initiator_port: 40000,
+        responder_addr: "192.0.2.1".into(),
+        responder_port: 443,
+        packets_sent: 1,
+        bytes_sent: 60,
+        packets_received: 2,
+        bytes_received: 1200,
+        first_seen_micros: T0,
+        last_seen_micros: T0 + 1,
+        display_name: None,
+        name_source: NameSource::Unknown,
+        dns_name: None,
+        sni: None,
+        alpn: Vec::new(),
+        ja4: None,
+        ech: false,
+        app_uid: None,
+        app_id: None,
+        trackers: Vec::new(),
+    };
+    let full = FlowRecord {
+        display_name: Some("t.example".into()),
+        name_source: NameSource::EchIpOnly,
+        dns_name: Some("t.example".into()),
+        sni: Some("outer.example".into()),
+        alpn: vec!["h3".into()],
+        ja4: Some("q13d0310h3_55b375c5d22e_cd85d2d88918".into()),
+        ech: true,
+        app_uid: Some(APP_UID),
+        app_id: Some("com.example.app".into()),
+        trackers: vec![TrackerRef { id: 1, name: "Example".into(), categories: vec!["Analytics".into()] }],
+        ..bare.clone()
+    };
+    for flow in [bare, full] {
+        let ours = serde_json::to_string(&flow).expect("json");
+        let wire: spectra_protocol::FlowRecord = serde_json::from_str(&ours).expect("the wire type decodes it");
+        assert_eq!(serde_json::to_string(&wire).expect("json"), ours);
+    }
+}
+
 #[test]
 fn declared_permissions_and_hosts_reach_the_app_summary_sorted() {
     let e = engine();

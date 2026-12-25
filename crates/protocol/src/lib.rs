@@ -5,9 +5,11 @@
 
 mod capabilities;
 mod errors;
+mod flows;
 mod framing;
 mod godecode;
 mod goquote_print;
+mod host;
 mod limits;
 mod message;
 mod raw;
@@ -18,8 +20,10 @@ mod wire;
 
 pub use capabilities::{CapabilityManifest, Limits, OperationCapability, SchemaRef, negotiate};
 pub use errors::{ErrorCode, ProtocolError, WireError, code_of, request_error_code};
+pub use flows::{AppTraffic, FLOWS_SCHEMA_VERSION, FlowRecord, FlowReport, FlowTracker, SCHEMA_FLOWS, decode_flow_report};
 pub use framing::{FramingError, decode_request, decode_response, read_message, write_encoded, write_message};
 pub use godecode::lossy_per_byte;
+pub use host::{ATTACHMENT_APP, ATTACHMENT_TETHERED, HOST_KIND_MOBILE, HostInfo, MOBILE_OS_ANDROID, MOBILE_OS_IOS};
 pub use limits::*;
 pub use message::{HealthResult, InspectParams, Operation, Request, Response, SnapshotCreateParams, VERSION};
 pub use raw::{RawJson, raw_member};

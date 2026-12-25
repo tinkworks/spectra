@@ -1,0 +1,1 @@
+{"schema":{"name":"spectra.capabilities","version":1},"spectra_version":"1.2.3","os":"darwin","arch":"arm64","host":{"kind":"mobile","os":"android","model":"Pixel 9","attachment":"tethered"},"interfaces":[{"name":"capabilities","argv":["capabilities","--json"],"output":"json","result_schema":{"name":"spectra.capabilities","version":1}}]}
