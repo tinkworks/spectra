@@ -31,13 +31,25 @@ so that ruleset is the gate on who can release.
 
 ## Cutting a release
 
-Run the CI checks, then push a version tag:
+The tag must be `v` plus the version in `Cargo.toml`, so first, in a pull request, raise it to
+the version to release:
+
+- `[workspace.package]` and the `spectra-*` entries in `[workspace.dependencies]` in `Cargo.toml`,
+  except `spectra-protocol`, whose version is the protocol contract's;
+- `[package]` in `desktop/Cargo.toml`;
+- both lockfiles: `cargo update --workspace` in the root and in `desktop/`.
+
+Once it is merged, run the CI checks, then push the tag:
 
 ```bash
 make ci
 git tag vX.Y.Z
 git push origin vX.Y.Z
 ```
+
+The workflow's `version` job compares the pushed tag with `Cargo.toml` and the desktop's version
+(`scripts/release-tag-check.sh`, with a pinned [release-plan](https://github.com/tinkworks/release-plan))
+and fails before anything is built when they differ.
 
 The release workflow builds macOS and Linux archives without access to the
 signing key. A separate `sign` job, which runs only for tag pushes inside the
@@ -153,9 +165,8 @@ workspace version, then runs `cargo publish --workspace --locked` through
 A `workflow_dispatch` run of the release workflow rehearses this in the
 `publish-crates-dry-run` job: the same version check, then
 `cargo publish --workspace --dry-run --locked`, with no environment and no
-token. The crates' version is the workspace version, so a release bumps
-`[workspace.package]` and the `spectra-*` entries in
-`[workspace.dependencies]` together.
+token. The crates' version is the workspace version, except `kae-spectra-protocol`'s
+([Cutting a release](#cutting-a-release) lists what a release bumps).
 
 ## Verifying a release
 

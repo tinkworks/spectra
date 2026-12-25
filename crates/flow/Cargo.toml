@@ -1,7 +1,7 @@
 [package]
 name = "kae-spectra-flow"
 description = "Raw IP packets to flows: IPv4/IPv6, TCP/UDP, DNS names, TLS ClientHello SNI/ALPN/JA4 (over TCP and QUIC Initial packets) and a pcap reader. No I/O."
-version = "0.3.0"
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
