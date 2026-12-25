@@ -5,7 +5,7 @@ running-process discovery, structured per-PID metadata, thread dumps,
 heap histograms, heap dumps, one-shot GC stats, VM-internal memory
 diagnostics, local JMX management-agent control, and JFR start/dump/stop.
 The JVM snapshot includes one-shot `jstat -gc` counters for each running
-JVM when `jstat` is available. It also parses `jfr summary` output into
+JVM, read from its counters file or, where that cannot be read, with `jstat`. It also parses `jfr summary` output into
 structured event counts and attributes running JVMs back to the
 installed-JDK inventory when `java.home` matches a discovered JDK path.
 The optional in-process `spectra-agent.jar` adds direct MBean enumeration

@@ -95,8 +95,8 @@ cgroups, `ip`/`ss` and `df`: load and its cause
 (`spectra load --json --root <worktrees>`), memory pressure and swap
 (`memory`), processes and their trees (`process`, `lineage`), leftover
 processes (`orphans`, `idle`), who holds a port or directory (`owner`),
-short-lived spawns (`spawns`), JVMs and Gradle daemons (`jvm`, needs a JDK's
-`jcmd`/`jps` on PATH), emulators and adb devices (`devices`), PSI and cgroup
+short-lived spawns (`spawns`), JVMs and Gradle daemons (`jvm`; heap dumps
+and JFR need a JDK's `jcmd` on PATH), emulators and adb devices (`devices`), PSI and cgroup
 limits (`pressure`), network, storage and kernel limits. Process sampling,
 flamegraphs and energy impact (`sample`, `flamegraph`, `power` `impact`) are
 macOS-only. `spectra capabilities
