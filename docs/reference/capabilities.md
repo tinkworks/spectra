@@ -39,6 +39,31 @@ Interface names are unique, so a command with several output shapes has one entr
 
 The `argv` values describe supported invocation shapes, not every flag. Angle brackets mark a value supplied by the caller (for `inspect`, an absolute app path); the ellipsis permits repeating it. Square brackets mark an optional flag, and `a|b` inside one marks alternatives. A snapshot caller may also pass `--no-store` to avoid local persistence.
 
+## Phones
+
+A document that describes a phone carries `host` between `arch` and `interfaces`. Without it, which is
+what `spectra capabilities` prints, the document describes the computer itself.
+
+```json
+"host": {"kind": "mobile", "os": "ios", "model": "iPhone17,1", "attachment": "tethered"}
+```
+
+| Field | Value |
+| --- | --- |
+| `kind` | `mobile` |
+| `os` | The phone's OS: `android` or `ios`. The document's own `os` and `arch` stay the platform of the Spectra build that wrote it. |
+| `model` | The model as the phone reports it; required |
+| `attachment` | `tethered` (attached to the computer running Spectra, nothing installed) or `app` (the phone's Spectra app reports) |
+
+A decoder rejects any other value as `incompatible_spectra`. `host` has no serial number or UDID.
+
+A phone's traffic is a `spectra.flows` version 1 document (`FlowReport` in `kae-spectra-protocol`): `schema`,
+the same `host`, `generated_at_micros`, `apps` (totals per app) and `flows`. Times are microseconds since the
+Unix epoch. An unknown value is `null`: `apps[].flows` is `null` when the source counts only bytes, and
+`app_uid` and `app_id` are both `null` for traffic no app was found for. A flow has the fields of
+[`FlowRecord` in the mobile core](../design/mobile-core-api.md#types), written the same way. No command
+advertises `spectra.flows` yet. `contract/cases/protocol-mobile` records both documents for both platforms.
+
 ## Stability
 
-Proxy consumers must check each JSON interface's `result_schema` name and version before decoding its result. Fields may be added within a major schema version. Removing or renaming a field, or changing its JSON type, requires a result schema version bump. This rule applies independently to each schema. The protocol module owns the inspect, snapshot and capabilities schemas; Spectra owns the rest, and a test fails when one of their Go result types drifts from its documented field list. A new capability can add an interface entry without changing an existing result schema.
+Proxy consumers must check each JSON interface's `result_schema` name and version before decoding its result. Fields may be added within a major schema version. Removing or renaming a field, or changing its JSON type, requires a result schema version bump. This rule applies independently to each schema. The protocol module owns the inspect, snapshot, capabilities and flows schemas; Spectra owns the rest, and a test fails when one of their Go result types drifts from its documented field list. A new capability can add an interface entry without changing an existing result schema.

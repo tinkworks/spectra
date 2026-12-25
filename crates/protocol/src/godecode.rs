@@ -170,6 +170,22 @@ impl Decoder {
         }
     }
 
+    /// A `*string`: `null` clears it.
+    pub fn string_pointer(&mut self, v: &Node<'_>, at: At<'_>, dst: &mut Option<String>) {
+        match &v.value {
+            Value::Null => *dst = None,
+            _ => self.string(v, at, "string", dst.get_or_insert_with(String::new)),
+        }
+    }
+
+    /// A `*int64`: `null` clears it.
+    pub fn int_pointer(&mut self, v: &Node<'_>, at: At<'_>, dst: &mut Option<i64>) {
+        match &v.value {
+            Value::Null => *dst = None,
+            _ => self.int(v, at, "int64", dst.get_or_insert(0)),
+        }
+    }
+
     /// A `json.RawMessage`: any value, `null` included, kept as written.
     pub fn raw(&mut self, v: &Node<'_>, dst: &mut Option<RawJson>) {
         *dst = RawJson::from_slice(v.raw).ok();
