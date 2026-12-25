@@ -75,8 +75,8 @@ fn state(d: &mut Decoder, entries: &Entries<'_>, s: &mut State) -> Result<(), St
         match name {
             "volumes" => slice(d, v, &at, "[]storagestate.Volume", &mut s.volumes, volume),
             "largest_apps" => slice(d, v, &at, "[]storagestate.AppSize", &mut s.largest_apps, app),
-            "user_library_bytes" => d.int(v, &at, "int64", &mut s.user_library_bytes),
-            "app_caches_bytes" => d.int(v, &at, "int64", &mut s.app_caches_bytes),
+            "user_library_bytes" => optional_int(d, v, &at, &mut s.user_library_bytes),
+            "app_caches_bytes" => optional_int(d, v, &at, &mut s.app_caches_bytes),
             "user_footprint_as_of" => gojsondecode::time(v, &mut s.user_footprint_as_of)?,
             "user_footprint_stale" => d.bool(v, &at, &mut s.user_footprint_stale),
             "user_footprint_skipped_dirs" => d.int(v, &at, "int", &mut s.user_footprint_skipped_dirs),
@@ -84,6 +84,13 @@ fn state(d: &mut Decoder, entries: &Entries<'_>, s: &mut State) -> Result<(), St
         }
     }
     Ok(())
+}
+
+/// An `int64` that may be absent; `null` leaves it as it was.
+fn optional_int(d: &mut Decoder, v: &Value<'_>, at: &Field<'_>, dst: &mut Option<i64>) {
+    if !matches!(v, Value::Null) {
+        d.int(v, at, "int64", dst.get_or_insert_default());
+    }
 }
 
 /// Go's slice decode: each element decodes into the one already at its index (a `null` element

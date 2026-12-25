@@ -101,10 +101,11 @@ pub fn write_state(out: &mut dyn Write, s: &State, tz: &TimeZone, opts: Options)
     if opts.include_spotlight {
         write_spotlight(out, &s.spotlight)?;
     }
-    if s.user_library_bytes > 0 {
-        writeln!(out, "\n~/Library:       {} total", human_size(s.user_library_bytes))?;
-        if s.app_caches_bytes > 0 {
-            writeln!(out, "  ~/Library/Caches: {}", human_size(s.app_caches_bytes))?;
+    let (library, caches) = (s.user_library_bytes.unwrap_or(0), s.app_caches_bytes.unwrap_or(0));
+    if library > 0 {
+        writeln!(out, "\n~/Library:       {} total", human_size(library))?;
+        if caches > 0 {
+            writeln!(out, "  ~/Library/Caches: {}", human_size(caches))?;
         }
         write_footprint_age(out, s, tz)?;
         write_library_breakdown(out, s)?;

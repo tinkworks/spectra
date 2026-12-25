@@ -270,8 +270,8 @@ fn install_history_added() {
         install_date: ts("2026-05-20T10:00:00Z"),
         package_ids: vec!["com.example.tool.pkg".into()],
     };
-    a.updates.history.entries = Some(vec![old.clone()]);
-    b.updates.history.entries = Some(vec![old, new]);
+    a.updates.get_or_insert_default().history.entries = Some(vec![old.clone()]);
+    b.updates.get_or_insert_default().history.entries = Some(vec![old, new]);
     let r = compare(&a, &b);
     let sec = section(&r, "install_history");
     assert_eq!(keys(sec), [(ChangeKind::Added, "ExampleTool")]);
@@ -284,11 +284,11 @@ fn install_history_label_uses_the_entry_zone_and_key_uses_utc() {
     let at = |s: &str| GoTime::parse_rfc3339(s).expect("test value");
     let entry = |date: GoTime| InstallEntry { name: "Tool".into(), install_date: date, ..Default::default() };
     // The same instant written in two zones is the same install.
-    a.updates.history.entries = Some(vec![entry(at("2026-05-20T10:00:00Z"))]);
-    b.updates.history.entries = Some(vec![entry(at("2026-05-20T05:00:00-05:00"))]);
+    a.updates.get_or_insert_default().history.entries = Some(vec![entry(at("2026-05-20T10:00:00Z"))]);
+    b.updates.get_or_insert_default().history.entries = Some(vec![entry(at("2026-05-20T05:00:00-05:00"))]);
     assert!(!compare(&a, &b).has_changes());
     // A new one prints its own wall clock.
-    a.updates.history.entries = None;
+    a.updates.get_or_insert_default().history.entries = None;
     let r = compare(&a, &b);
     assert_eq!(section(&r, "install_history").changes[0].after, "2026-05-20 05:00:00");
 }

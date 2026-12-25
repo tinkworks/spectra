@@ -360,7 +360,7 @@ fn diff_system_limits(a: &Snapshot, b: &Snapshot) -> Section {
 }
 
 fn install_entries(s: &Snapshot) -> &[InstallEntry] {
-    s.updates.history.entries.as_deref().unwrap_or_default()
+    s.updates.as_ref().and_then(|u| u.history.entries.as_deref()).unwrap_or_default()
 }
 
 /// Go's `time.Time.Format` of `t` with `2006-01-02 15:04:05`, in its own offset.

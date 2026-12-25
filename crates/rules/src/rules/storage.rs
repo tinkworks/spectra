@@ -156,7 +156,7 @@ pub(crate) fn updates_stale_major_prepared(clock: Arc<dyn Clock>) -> Rule {
 }
 
 fn stale_major_prepared_findings(s: &Snapshot, now: jiff::Timestamp) -> Vec<Finding> {
-    let entries: &[InstallLogEntry] = s.updates.entries.as_deref().unwrap_or(&[]);
+    let entries: &[InstallLogEntry] = s.updates.as_ref().and_then(|u| u.entries.as_deref()).unwrap_or(&[]);
     let transitions: Vec<String> = entries
         .iter()
         .filter_map(|e| parse_os_controller_transition(&e.message))
@@ -263,11 +263,11 @@ fn storage_offenders(st: &State) -> Vec<(String, i64, &'static str)> {
     // wins, and an entry named "" replaces the caches size.
     let size_of = |area: &str| -> i64 {
         let found = st.user_library_reclaimable.iter().rev().find(|r| r.name == area).map(|r| r.bytes);
-        found.unwrap_or(if area.is_empty() { st.app_caches_bytes } else { 0 })
+        found.unwrap_or(if area.is_empty() { st.app_caches_bytes.unwrap_or(0) } else { 0 })
     };
     let mut out = Vec::new();
     for a in footprint_areas() {
-        if a.area.is_empty() && st.user_library_bytes == 0 {
+        if a.area.is_empty() && st.user_library_bytes.unwrap_or(0) == 0 {
             continue;
         }
         let b = size_of(a.area);

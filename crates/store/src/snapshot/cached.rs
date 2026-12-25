@@ -94,7 +94,7 @@ pub fn collect_storage_cached(
         let walk = scope.spawn(|| fp.footprint(key.os, &key.home, policy));
         let mut s = ttl_cached(ttl, &storage_cache_key(key), STORAGE_CACHE_TTL, &decode_state, &encode_state, &|| live(true));
         let (footprint, stale) = walk.join().unwrap_or_default();
-        s.apply_footprint(footprint, stale);
+        s.apply_footprint(key.os, footprint, stale);
         s
     })
 }

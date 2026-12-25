@@ -50,8 +50,13 @@ pub struct State {
     pub mounts: Vec<Mount>,
     #[serde(skip_serializing_if = "gojson::is_empty")]
     pub spotlight: Vec<SpotlightVolume>,
-    pub user_library_bytes: i64,
-    pub app_caches_bytes: i64,
+    /// macOS only: `None`, and left out of the JSON, on other hosts. A record written before that
+    /// (#1103) still reads back with what it carries.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_library_bytes: Option<i64>,
+    /// See `user_library_bytes`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app_caches_bytes: Option<i64>,
     /// When `user_library_bytes` and `app_caches_bytes` were measured. The footprint walk is cached
     /// far longer than the df data in the Go build, so consumers use this to judge its age.
     #[serde(skip_serializing_if = "GoTime::is_zero")]
@@ -140,15 +145,21 @@ pub struct AppSize {
 }
 
 impl State {
-    /// Go's `ApplyFootprint`: copies `fp` into the state, marking it stale when requested.
-    pub fn apply_footprint(&mut self, fp: Footprint, stale: bool) {
-        self.user_library_bytes = fp.library_bytes;
-        self.app_caches_bytes = fp.caches_bytes;
+    /// Go's `ApplyFootprint`: copies `fp`, measured on an `os` host, into the state, marking it
+    /// stale when requested. The `~/Library` sizes stay unset off macOS.
+    pub fn apply_footprint(&mut self, os: Kind, fp: Footprint, stale: bool) {
+        self.set_library_sizes(os, fp.library_bytes, fp.caches_bytes);
         self.user_footprint_skipped_dirs = fp.skipped_dirs;
         self.user_footprint_as_of = fp.as_of;
         self.user_footprint_stale = stale;
         self.user_library_top = fp.top;
         self.user_library_reclaimable = fp.reclaimable;
+    }
+
+    fn set_library_sizes(&mut self, os: Kind, library: i64, caches: i64) {
+        let macos = os.resolve() == Kind::Darwin;
+        self.user_library_bytes = macos.then_some(library);
+        self.app_caches_bytes = macos.then_some(caches);
     }
 }
 
@@ -208,9 +219,11 @@ pub fn collect(seams: &Seams<'_>, opts: &Options) -> State {
             s.spotlight = spotlight::collect_spotlight(&run, &s.mounts);
         }
     }
-    if !opts.skip_user_footprint {
+    if opts.skip_user_footprint {
+        s.set_library_sizes(os, 0, 0);
+    } else {
         let now = GoTime::utc(seams.clock.now());
-        s.apply_footprint(collect_footprint(seams.fs, seams.env, os, &home, now), false);
+        s.apply_footprint(os, collect_footprint(seams.fs, seams.env, os, &home, now), false);
     }
     if !opts.app_paths.is_empty() {
         s.largest_apps = top_apps(seams.fs, &opts.app_paths, largest_n);

@@ -11,8 +11,8 @@ fn at(day: i128) -> GoTime {
 
 fn state(vols: &[(&str, i64)], lib: i64, caches: i64, apps: &[(&str, i64)]) -> State {
     State {
-        user_library_bytes: lib,
-        app_caches_bytes: caches,
+        user_library_bytes: Some(lib),
+        app_caches_bytes: Some(caches),
         volumes: vols.iter().map(|(m, u)| Volume { mount_point: (*m).into(), used_bytes: *u, ..Volume::default() }).collect(),
         largest_apps: apps.iter().map(|(p, b)| AppSize { path: (*p).into(), on_disk_bytes: *b }).collect(),
         ..State::default()
@@ -43,6 +43,13 @@ fn shrinkers_are_unranked_but_counted() {
     let rep = compute(&state(&[("/", 2000)], 0, 0, &[]), &state(&[("/", 1500)], 0, 0, &[]), at(0), at(1), 0);
     assert!(rep.deltas.is_empty(), "{:?}", rep.deltas);
     assert_eq!(rep.total_growth_bytes, -500);
+}
+
+#[test]
+fn a_library_size_the_later_capture_lacks_did_not_shrink() {
+    let old = state(&[("/", 100)], 0, 5000, &[]);
+    let new = State { user_library_bytes: None, app_caches_bytes: None, ..state(&[("/", 300)], 0, 0, &[]) };
+    assert_eq!(compute(&old, &new, at(0), at(1), 0).total_growth_bytes, 200);
 }
 
 // Go: TestComputeTopN.
