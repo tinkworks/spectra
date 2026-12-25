@@ -13,9 +13,10 @@ at = [
 [[agree]]
 id = "internal-pins"
 why = "pin it to the workspace version"
+# Except crates/protocol, the one crate named p...: its version is the spectra-protocol contract's.
 at = [
     { file = "Cargo.toml", pattern = '^version = "(.+)"' },
-    { file = "Cargo.toml", pattern = '^\S+ = \{ .*path = "crates/.*version = "=?([^"]+)"' },
+    { file = "Cargo.toml", pattern = '^\S+ = \{ .*path = "crates/[^p].*version = "=?([^"]+)"' },
 ]
 
 [[forbid]]

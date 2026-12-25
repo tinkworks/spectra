@@ -5,7 +5,7 @@
 name = "spectra-desktop"
 # Equals the root workspace version: scripts/release-desktop-version.sh checks it, because this
 # workspace cannot inherit it.
-version = "0.3.0"
+version = "0.3.3"
 edition = "2024"
 license = "FSL-1.1-ALv2"
 description = "Diagnosis-first JVM desktop app for Spectra, built with Rune"

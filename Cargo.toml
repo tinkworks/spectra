@@ -7,7 +7,7 @@ members = ["crates/*", "crates/daemon/tear", "crates/mcp/tear"]
 exclude = ["desktop"]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.3.3"
 edition = "2024"
 rust-version = "1.99"
 license = "FSL-1.1-ALv2"
@@ -23,23 +23,23 @@ publish = false
 # which `-p` subset you build. Crates refer to each other by their `spectra-*` alias; the package
 # names carry the crates.io prefix, so renaming it touches only this table and the package names.
 [workspace.dependencies]
-spectra-base = { package = "kae-spectra-base", path = "crates/base", version = "0.3.0" }
-spectra-cli = { package = "kae-spectra", path = "crates/cli", version = "0.3.0" }
+spectra-base = { package = "kae-spectra-base", path = "crates/base", version = "0.3.3" }
+spectra-cli = { package = "kae-spectra", path = "crates/cli", version = "0.3.3" }
 spectra-contract = { path = "crates/contract" }
-spectra-daemon = { package = "kae-spectra-daemon", path = "crates/daemon", version = "0.3.0" }
-spectra-flow = { package = "kae-spectra-flow", path = "crates/flow", version = "0.3.0" }
-spectra-helper = { package = "kae-spectra-helper", path = "crates/helper", version = "0.3.0" }
-spectra-host = { path = "crates/host", version = "0.3.0" }
-spectra-intel = { package = "kae-spectra-intel", path = "crates/intel", version = "0.3.0" }
-spectra-jvm = { package = "kae-spectra-jvm", path = "crates/jvm", version = "0.3.0" }
-spectra-macos = { package = "kae-spectra-macos", path = "crates/macos", version = "0.3.0" }
-spectra-mcp = { package = "kae-spectra-mcp", path = "crates/mcp", version = "0.3.0" }
-spectra-netcore = { package = "kae-spectra-netcore", path = "crates/netcore", version = "0.3.0" }
+spectra-daemon = { package = "kae-spectra-daemon", path = "crates/daemon", version = "0.3.3" }
+spectra-flow = { package = "kae-spectra-flow", path = "crates/flow", version = "0.3.3" }
+spectra-helper = { package = "kae-spectra-helper", path = "crates/helper", version = "0.3.3" }
+spectra-host = { path = "crates/host", version = "0.3.3" }
+spectra-intel = { package = "kae-spectra-intel", path = "crates/intel", version = "0.3.3" }
+spectra-jvm = { package = "kae-spectra-jvm", path = "crates/jvm", version = "0.3.3" }
+spectra-macos = { package = "kae-spectra-macos", path = "crates/macos", version = "0.3.3" }
+spectra-mcp = { package = "kae-spectra-mcp", path = "crates/mcp", version = "0.3.3" }
+spectra-netcore = { package = "kae-spectra-netcore", path = "crates/netcore", version = "0.3.3" }
 spectra-protocol = { package = "kae-spectra-protocol", path = "crates/protocol", version = "0.3.0" }
 # Without default features: members that need the rule catalog, fleet and issues ask for `rules`.
-spectra-rules = { package = "kae-spectra-rules", path = "crates/rules", version = "0.3.0", default-features = false }
-spectra-store = { package = "kae-spectra-store", path = "crates/store", version = "0.3.0", default-features = false }
-spectra-sys = { path = "crates/sys", version = "0.3.0" }
+spectra-rules = { package = "kae-spectra-rules", path = "crates/rules", version = "0.3.3", default-features = false }
+spectra-store = { package = "kae-spectra-store", path = "crates/store", version = "0.3.3", default-features = false }
+spectra-sys = { path = "crates/sys", version = "0.3.3" }
 
 base64 = { version = "0.23", default-features = false, features = ["std"] }
 # Fuzz targets (dev-dependency of crates/flow and crates/protocol): property tests on stable,
