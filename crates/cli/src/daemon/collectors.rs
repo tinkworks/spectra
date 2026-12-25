@@ -11,7 +11,7 @@ use serde_json::value::RawValue;
 use spectra_base::gojson::GoTime;
 use spectra_base::proc::CancelToken;
 use spectra_daemon::cache::CollectFn;
-use spectra_daemon::cancel::{CancelRunner, CancelSleeper};
+use spectra_daemon::cancel::{CancelJvms, CancelRunner, CancelSleeper};
 use spectra_daemon::daemonhost::{Collectors, IdleFn, LoadFn};
 use spectra_daemon::daemonprocess;
 use spectra_daemon::hostwatch;
@@ -29,6 +29,7 @@ use crate::api::Ctx;
 pub fn bound(ctx: &Ctx, token: &CancelToken) -> Ctx {
     let mut c = ctx.clone();
     c.runner = Arc::new(CancelRunner { inner: Arc::clone(&ctx.runner), token: token.clone() });
+    c.jvm_source = Arc::new(CancelJvms { inner: Arc::clone(&ctx.jvm_source), token: token.clone() });
     c.sleeper = Arc::new(CancelSleeper { inner: Arc::clone(&ctx.sleeper), clock: Arc::clone(&ctx.clock), token: token.clone() });
     c.cancel = Some(token.clone());
     c

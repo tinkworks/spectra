@@ -52,7 +52,7 @@ fn state(name: &str, args: &[String]) -> Answer {
 static NO_ENV: MapEnv = MapEnv(std::collections::BTreeMap::new());
 
 fn seams<'a>(runner: &'a dyn spectra_base::proc::Runner, fs: &'a MapFs) -> Seams<'a> {
-    Seams { os: Kind::Darwin, runner, fs, env: &NO_ENV }
+    Seams { os: Kind::Darwin, runner, source: &crate::jvm::ToolsOnly, fs, env: &NO_ENV }
 }
 
 #[test]

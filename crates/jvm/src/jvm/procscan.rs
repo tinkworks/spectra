@@ -44,12 +44,45 @@ pub fn discover(fs: &dyn Fs) -> Option<BTreeMap<i64, ProcJvm>> {
         }
         let argv = fs.read(Path::new(&format!("/proc/{pid}/cmdline"))).map(|b| split_cmdline(&b)).unwrap_or_default();
         let main_class = main_class(&argv);
-        if main_class.starts_with("sun.tools.") || main_class.contains("/sun.tools.") {
+        if super::jps::is_jdk_tool(&main_class) {
             continue;
         }
         found.insert(pid, ProcJvm { main_class, exe_dir: dir.to_string(), uid: status_uid(fs, &pid.to_string()) });
     }
     Some(found)
+}
+
+/// What `/proc/<pid>/status` says that finding and attaching to a JVM needs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProcStatus {
+    pub euid: u32,
+    /// The pid in the process's own pid namespace, which names its `hsperfdata` and attach files.
+    pub ns_pid: i64,
+    /// Whether that namespace is below this process's (a container).
+    pub nested: bool,
+    /// The signals it has handlers for, bit `n - 1` for signal `n`.
+    caught: u64,
+}
+
+impl ProcStatus {
+    /// `None` when the process is gone or its status is unreadable.
+    pub fn read(fs: &dyn Fs, pid: i64) -> Option<ProcStatus> {
+        let status = fs.read_to_string(Path::new(&format!("/proc/{pid}/status"))).ok()?;
+        let field = |name: &str| status.lines().find_map(|l| l.strip_prefix(name)?.strip_prefix(':'));
+        // Kernels before 4.1 have no NSpid line.
+        let ns: Vec<i64> = field("NSpid").unwrap_or_default().split_whitespace().filter_map(|p| p.parse().ok()).collect();
+        Some(ProcStatus {
+            euid: field("Uid")?.split_whitespace().nth(1)?.parse().ok()?,
+            ns_pid: ns.last().copied().unwrap_or(pid),
+            nested: ns.len() > 1,
+            caught: field("SigCgt").and_then(|s| u64::from_str_radix(s.trim(), 16).ok()).unwrap_or(0),
+        })
+    }
+
+    /// Whether the process handles `signal` rather than taking its default action.
+    pub fn catches(&self, signal: i32) -> bool {
+        u32::try_from(signal).ok().and_then(|s| s.checked_sub(1)).and_then(|bit| self.caught.checked_shr(bit)).is_some_and(|b| b & 1 == 1)
+    }
 }
 
 /// The single uid on the `Uid:` line of `/proc/<who>/status` (`who` is a pid or `self`); `None`

@@ -55,6 +55,7 @@ fn triage(name: &str, jvm: bool, args: &str) -> Vec<(CollectOptions, Extras)> {
         fs: Arc::new(RootedFs::new(home.join("no-root"))),
         runner: Arc::new(runner),
         live_snapshot: Arc::new(Capture(asked.clone())),
+        jvm_source: Arc::new(spectra_jvm::jvm::ToolsOnly),
         ..Ctx::system("dev")
     };
     let raw = RawValue::from_string(args.to_string()).expect("arguments");

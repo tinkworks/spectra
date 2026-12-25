@@ -1740,6 +1740,7 @@ dependencies = [
  "serde",
  "serde_json",
  "spectra-host",
+ "spectra-sys",
 ]
 
 [[package]]

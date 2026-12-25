@@ -133,7 +133,7 @@ pub enum PathsError {
 
 /// Go's `ReadHeapHistogram`; `Err` is the text Go prints.
 pub fn histogram(ctx: &Ctx, opts: HistogramOptions) -> Result<HeapHistogramReport, String> {
-    reads::read_heap_histogram(opts.pid, opts.suspects, ctx.runner.as_ref())
+    reads::read_heap_histogram(opts.pid, opts.suspects, &ctx.jvm_runner())
 }
 
 /// Go's `readHistogramFile`: a saved capture, a binary `.hprof` (magic `JAVA PROFILE`, streamed)
@@ -363,7 +363,7 @@ pub fn run_histogram(cli: &mut Cli<'_>, args: &[String]) -> i32 {
         let _ = write_suspects(cli.stdout, &format!("PID {pid}"), &report.suspects, &report.histogram.total);
         return 0;
     }
-    match spectra_jvm::jvm::jcmd::heap_histogram(pid, cli.ctx.runner.as_ref()) {
+    match spectra_jvm::jvm::jcmd::heap_histogram(pid, &cli.ctx.jvm_runner()) {
         Ok(raw) => {
             let _ = cli.stdout.write_all(&raw);
             0

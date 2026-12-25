@@ -47,7 +47,7 @@ impl std::fmt::Display for NotInspectable {
 impl std::error::Error for NotInspectable {}
 
 fn seams(ctx: &Ctx) -> Seams<'_> {
-    Seams { os: ctx.os, runner: ctx.runner.as_ref(), fs: ctx.fs.as_ref(), env: ctx.env.as_ref() }
+    ctx.jvm_seams()
 }
 
 /// Go's `jvmOptions`: the installed JDKs each JVM is attributed to.
@@ -108,7 +108,7 @@ pub fn thread_dump(ctx: &Ctx, opts: &ThreadDumpOptions) -> Result<ThreadDump, St
 /// [`thread_dump`] over a resolver the caller keeps, so a long-lived holder (the daemon) reuses the
 /// jar indexes it has built.
 pub fn thread_dump_with(ctx: &Ctx, opts: &ThreadDumpOptions, resolver: &Resolver) -> Result<ThreadDump, String> {
-    let raw = reads::capture_thread_dump(opts.pid, ctx.runner.as_ref())?;
+    let raw = reads::capture_thread_dump(opts.pid, &ctx.jvm_runner())?;
     if opts.mode == DumpMode::Raw {
         return Ok(ThreadDump { raw, report: None });
     }

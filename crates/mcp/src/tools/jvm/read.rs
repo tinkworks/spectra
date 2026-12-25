@@ -7,7 +7,7 @@ use serde::Serialize;
 use spectra_cli::jvm::Options;
 use spectra_jvm::goio::go_string;
 use spectra_jvm::jvm::explain::{self, ExplainOptions};
-use spectra_jvm::jvm::{Info, Seams, jcmd, jstat, vm_memory};
+use spectra_jvm::jvm::{Info, jcmd, jstat, vm_memory};
 
 use super::{NilIfEmpty, Params, envelope};
 use crate::result::{ToolResult, tool_error};
@@ -57,7 +57,7 @@ pub(super) fn explain(deps: &Deps, p: &Params) -> ToolResult {
         return tool_error("jvm explain requires pid");
     }
     let cli = &deps.cli;
-    let seams = Seams { os: cli.os, runner: cli.runner.as_ref(), fs: cli.fs.as_ref(), env: cli.env.as_ref() };
+    let seams = cli.jvm_seams();
     let opts = ExplainOptions {
         samples: p.samples,
         interval: Duration::from_millis(u64::try_from(p.interval_millis).unwrap_or(0)),
@@ -75,7 +75,7 @@ pub(super) fn gc_stats(deps: &Deps, p: &Params) -> ToolResult {
     if p.pid == 0 {
         return tool_error("jvm gc_stats requires pid");
     }
-    match jstat::collect_gc_stats(p.pid, deps.cli.runner.as_ref()) {
+    match jstat::collect_gc_stats(p.pid, deps.cli.jvm_source.as_ref(), deps.cli.runner.as_ref()) {
         Ok(stats) => envelope(deps, format!("collected GC stats for pid {}", p.pid), Vec::new(), Vec::new(), Some(&stats)),
         Err(e) => tool_error(e),
     }
@@ -86,7 +86,7 @@ pub(super) fn vm_memory(deps: &Deps, p: &Params) -> ToolResult {
     if p.pid == 0 {
         return tool_error("jvm vm_memory requires pid");
     }
-    let diag = vm_memory::collect_vm_memory_diagnostics(p.pid, deps.cli.runner.as_ref());
+    let diag = vm_memory::collect_vm_memory_diagnostics(p.pid, &deps.cli.jvm_runner());
     envelope(deps, format!("collected VM memory diagnostics for pid {}", p.pid), Vec::new(), Vec::new(), Some(&diag))
 }
 
@@ -112,7 +112,7 @@ fn jcmd_text(deps: &Deps, pid: i64, label: &str, run: fn(i64, &dyn spectra_base:
     if pid == 0 {
         return tool_error(format!("jvm {label} requires pid"));
     }
-    match run(pid, deps.cli.runner.as_ref()) {
+    match run(pid, &deps.cli.jvm_runner()) {
         Ok(out) => envelope(
             deps,
             format!("collected {label} for pid {pid}"),

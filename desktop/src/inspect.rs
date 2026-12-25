@@ -2603,6 +2603,7 @@ pub(crate) mod tests {
             processes: Arc::new(FixedProcesses::default()),
             clock: clock.clone(),
             sleeper: Arc::new(Ticking(clock)),
+            jvm_source: Arc::new(spectra_jvm::jvm::ToolsOnly),
             ..Ctx::system("test")
         }
     }

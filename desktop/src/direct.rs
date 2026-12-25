@@ -2,7 +2,8 @@
 //! `spectra` run is: by a deadline and by the reader's cancel flag.
 //!
 //! There is no process group to kill. Instead every command the call runs gets a
-//! [`CancelToken`] through its [`Cmd`] (so [`Runner`] kills that child), and every wait it makes
+//! [`CancelToken`] through its [`Cmd`] (so [`Runner`] kills that child), every JVM read in-process
+//! gets it through [`CancelJvms`], and every wait it makes
 //! on its sleeper or interrupt (a sample window, a watch) ends once the token is cancelled. A
 //! watcher on its own thread cancels the token when the flag is set or the deadline passes.
 //! Pure computation between those points runs to its end; what it then returns is dropped.
@@ -17,6 +18,7 @@ use spectra_base::env::Env;
 use spectra_base::proc::{CancelToken, Cmd, Output, RunError, Runner};
 use spectra_cli::Ctx;
 use spectra_cli::api::Interrupt;
+use spectra_daemon::cancel::CancelJvms;
 
 use crate::run::{Ended, RunError as Failed};
 
@@ -155,12 +157,16 @@ pub fn ended(e: Ended) -> String {
     }
 }
 
-/// `ctx` with every command, sleep and interrupt it makes bounded by `tokens`.
+/// `ctx` with every command, JVM read, sleep and interrupt it makes bounded by `tokens`.
 fn bounded(ctx: &Ctx, tokens: &Arc<Tokens>) -> Ctx {
     Ctx {
         runner: Arc::new(Bounded {
             inner: Arc::clone(&ctx.runner),
             tokens: Arc::clone(tokens),
+        }),
+        jvm_source: Arc::new(CancelJvms {
+            inner: Arc::clone(&ctx.jvm_source),
+            token: tokens.call.clone(),
         }),
         sleeper: Arc::new(Sliced {
             inner: Arc::clone(&ctx.sleeper),
@@ -287,8 +293,13 @@ pub(crate) mod fixed {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
     use spectra_base::proc::OsRunner;
+    use spectra_jvm::jvm::JvmSource;
+    use spectra_jvm::jvm::perfdata::Counters;
+    use spectra_jvm::jvm::source::{AttachError, Limit, Reply};
 
     fn ctx() -> Ctx {
         Ctx {
@@ -380,6 +391,54 @@ mod tests {
             assert_eq!(out.map(|_| ()), Err(Ended::Cancelled));
         });
         assert!(own.is_cancelled());
+    }
+
+    /// A stopped JVM: it takes the command and answers only the token.
+    struct StoppedJvm;
+
+    impl JvmSource for StoppedJvm {
+        fn jvms(&self) -> Option<BTreeMap<i64, String>> {
+            None
+        }
+
+        fn counters(&self, _: i64) -> Option<Counters> {
+            None
+        }
+
+        fn command(&self, _: i64, _: &str, limit: &Limit) -> Option<Result<Reply, AttachError>> {
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_secs(10) {
+                if limit.cancel.as_ref().is_some_and(|t| t.is_cancelled()) {
+                    return Some(Err(AttachError::Cancelled));
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            // The token never came: not a `None`, which would run jcmd instead.
+            Some(Err(AttachError::TimedOut))
+        }
+    }
+
+    #[test]
+    fn a_jvm_that_does_not_answer_is_given_up_at_the_deadline() {
+        let ctx = Ctx {
+            jvm_source: Arc::new(StoppedJvm),
+            ..ctx()
+        };
+        let mut ran = None;
+        let out = call(
+            &ctx,
+            Duration::from_millis(200),
+            &AtomicBool::new(false),
+            |c| ran = Some(c.jvm_runner().run(&Cmd::new("jcmd", ["1", "Thread.print"]))),
+        );
+        assert_eq!(
+            out,
+            Err(Ended::Failed(Failed::Timeout(Duration::from_millis(200))))
+        );
+        assert!(
+            matches!(ran, Some(Err(RunError::Cancelled { .. }))),
+            "{ran:?}"
+        );
     }
 
     #[test]

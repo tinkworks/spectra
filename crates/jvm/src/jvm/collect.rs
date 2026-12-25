@@ -12,20 +12,29 @@ use spectra_host::toolchain::JdkInstall;
 
 use super::procscan::{self, ToolPaths, ToolRunner};
 use super::static_cache::{DEFAULT_STATIC_CACHE, StaticCache, collect_static, process_start_times};
-use super::{Info, capability, jcmd, jdk_gone, jps, jstat, nmt, pid_arg};
+use super::{AttachRunner, Info, JvmSource, capability, jcmd, jdk_gone, jps, jstat, nmt, pid_arg};
 
 /// What collection reads the host through.
 #[derive(Clone, Copy)]
 pub struct Seams<'a> {
     /// [`Kind::Unknown`] means the host; Linux adds the deleted-executable check.
     pub os: Kind,
-    /// Runs `jps`, `jcmd`, `jstat` and `ps`.
+    /// Runs `ps`, and `jps`, `jcmd` and `jstat` where `source` has no answer.
     pub runner: &'a dyn Runner,
+    /// Reads the JVMs themselves; [`super::ToolsOnly`] leaves everything to the tools.
+    pub source: &'a dyn JvmSource,
     /// Probes `java.home/bin/java` and, on Linux, `/proc/<pid>/exe`; lists `/proc` when jps is
     /// missing.
     pub fs: &'a dyn Fs,
     /// `JAVA_HOME`, where a `/proc`-discovered JVM's `jcmd` is looked for.
     pub env: &'a dyn Env,
+}
+
+impl<'a> Seams<'a> {
+    /// The runner for `jcmd`: `source` first.
+    pub fn attach_runner(&self) -> AttachRunner<'a> {
+        AttachRunner { inner: self.runner, source: self.source }
+    }
 }
 
 /// Go's `CollectOptions` without its seams.
@@ -63,7 +72,7 @@ pub fn collect_all(s: &Seams<'_>, opts: &CollectOptions<'_>) -> Vec<Info> {
 /// told apart from discovery that could not run. Each JVM is read on its own thread, as Go's
 /// goroutines do.
 ///
-/// `jps -l` lists the JVMs. On Linux, when jps is missing or fails (a JRE-only install), `/proc`
+/// `jps -l`, or [`Seams::source`] in its place, lists the JVMs. On Linux, when jps is missing or fails (a JRE-only install), `/proc`
 /// is scanned instead ([`procscan::discover`]) and each JVM's `jcmd`/`jstat` come from its own
 /// `bin` or `$JAVA_HOME/bin` before `$PATH`, where [`procscan::Trust`] allows it. Wherever jps
 /// runs, nothing about collection changes.
@@ -107,10 +116,25 @@ pub fn collect_all_status_tools(s: &Seams<'_>, opts: &CollectOptions<'_>) -> (Ve
     (infos, available, tool_map)
 }
 
+/// The JVMs `s.source` lists, where jps would have run. Without jps on `$PATH` the `/proc` scan
+/// finds more (JVMs that keep no counters file) and the JDK tools beside each JVM.
+fn live_jvms(s: &Seams<'_>) -> Option<BTreeMap<i64, String>> {
+    if s.os.resolve() != Kind::Linux {
+        return None;
+    }
+    spectra_host::devices::look_path(s.fs, s.env, "jps")?;
+    let mut pids = s.source.jvms()?;
+    pids.retain(|_, main| !jps::is_jdk_tool(main));
+    Some(pids)
+}
+
 /// pid → (main class, the JDK tools to run for it), and whether discovery ran. jps-discovered
 /// JVMs keep plain `$PATH` tool names.
 fn discover(s: &Seams<'_>) -> (BTreeMap<i64, (String, ToolPaths)>, bool) {
-    let (pids, available) = jps::discover_pids(s.runner);
+    let (pids, available) = match live_jvms(s) {
+        Some(pids) => (pids, true),
+        None => jps::discover_pids(s.runner),
+    };
     if available || s.os.resolve() != Kind::Linux {
         return (pids.into_iter().map(|(pid, main)| (pid, (main, ToolPaths::default()))).collect(), available);
     }
@@ -175,7 +199,7 @@ pub fn inspect_pid(s: &Seams<'_>, pid: i64, opts: &CollectOptions<'_>) -> Option
 
 /// [`inspect_pid`], with why the pid could not be inspected.
 pub fn inspect_pid_why(s: &Seams<'_>, pid: i64, opts: &CollectOptions<'_>) -> Result<Info, Unreachable> {
-    unreachable_of(s.runner, pid)?;
+    unreachable_of(&s.attach_runner(), pid)?;
     let mut opts = opts.clone();
     if opts.start_times.is_none() {
         opts.start_times = process_start_times(s.runner, &[pid]);
@@ -193,9 +217,10 @@ pub fn attribute_jdks(infos: &mut [Info], jdks: &[JdkInstall]) {
 /// Go's `collectOne`. NMT is sampled only when the caller opted in and the JVM runs with it on;
 /// it is never enabled.
 fn collect_one(s: &Seams<'_>, pid: i64, main: &str, opts: &CollectOptions<'_>) -> Info {
+    let runner = &s.attach_runner();
     let mut info = Info { pid, main_class: main.to_string(), ..Info::default() };
     let start = opts.start_times.as_ref().and_then(|m| m.get(&pid)).map_or("", String::as_str);
-    let facts = collect_static(pid, start, s.runner, opts.cache());
+    let facts = collect_static(pid, start, runner, opts.cache());
     if let Some(props) = &facts.sys_props {
         info.java_home = props.get("java.home").cloned().unwrap_or_default();
         info.jdk_vendor = props.get("java.vendor").cloned().unwrap_or_default();
@@ -206,12 +231,12 @@ fn collect_one(s: &Seams<'_>, pid: i64, main: &str, opts: &CollectOptions<'_>) -
     info.diagnostics = capability::diagnostics_matrix(&info.jdk_version);
     info.vm_flags = facts.vm_flags;
     info.vm_args = facts.vm_args;
-    info.thread_count = jcmd::collect_thread_count(pid, s.runner);
-    info.gc = jstat::collect_gc_stats(pid, s.runner).ok();
-    info.classes = jstat::collect_class_stats(pid, s.runner).ok();
+    info.thread_count = jcmd::collect_thread_count(pid, runner);
+    info.gc = jstat::collect_gc_stats(pid, s.source, s.runner).ok();
+    info.classes = jstat::collect_class_stats(pid, s.source, s.runner).ok();
     if opts.sample_nmt
         && nmt::enabled_in_args(&info.vm_args)
-        && let Ok(Some(cats)) = nmt::collect_committed(pid, s.runner, opts.nmt_timeout)
+        && let Ok(Some(cats)) = nmt::collect_committed(pid, runner, opts.nmt_timeout)
     {
         info.nmt_committed_kib = cats;
     }

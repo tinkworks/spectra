@@ -1,0 +1,2 @@
+    S0C         S1C         S0U         S1U          EC           EU           OC           OU          MC         MU       CCSC      CCSU     YGC     YGCT     FGC    FGCT     CGC    CGCT       GCT   
+        0.0      1024.0         0.0        63.5      22528.0       8192.0      14336.0       1315.6      320.0       71.6     128.0       3.7     24     0.018     1     0.005     0     0.000     0.023

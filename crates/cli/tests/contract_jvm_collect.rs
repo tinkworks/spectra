@@ -34,7 +34,7 @@ fn jvm_collect_matches_go() {
         let fs = RootedFs::new(&root);
         let cache = StaticCache::new();
         let env = spectra_base::env::MapEnv::default();
-        let seams = Seams { os: Kind::Darwin, runner: &runner, fs: &fs, env: &env };
+        let seams = Seams { os: Kind::Darwin, runner: &runner, source: &spectra_jvm::jvm::ToolsOnly, fs: &fs, env: &env };
         let opts = CollectOptions {
             static_cache: Some(&cache),
             sample_nmt: input.sample_nmt,

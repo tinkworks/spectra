@@ -140,12 +140,13 @@ pub fn collect_explanation(s: &Seams<'_>, sleeper: &dyn Sleeper, pid: i64, opts:
     }
     explain_vm_args(&mut e, &info.vm_args);
     explain_jdk_gone(&mut e, &info);
-    explain_memory_sections(&mut e, &collect_explain_memory(pid, s.runner));
+    let runner = s.attach_runner();
+    explain_memory_sections(&mut e, &collect_explain_memory(pid, &runner));
     if opts.soft_refs {
-        explain_soft_refs(&mut e, pid, s.runner);
+        explain_soft_refs(&mut e, pid, &runner);
     }
     if opts.samples > 1 {
-        let trend = collect_trend(s.runner, sleeper, pid, opts.samples, opts.interval);
+        let trend = collect_trend(s, sleeper, pid, opts.samples, opts.interval);
         explain_trend(&mut e, &trend);
         e.trend = Some(trend);
     } else {
@@ -407,18 +408,12 @@ fn explain_soft_refs(e: &mut Explanation, pid: i64, runner: &dyn spectra_base::p
 
 /// Go's `collectTrend`: `samples` `jstat -gc` reads `interval` apart (a second when not positive);
 /// the first and last that succeeded.
-fn collect_trend(
-    runner: &dyn spectra_base::proc::Runner,
-    sleeper: &dyn Sleeper,
-    pid: i64,
-    samples: i64,
-    interval: Duration,
-) -> ResourceTrend {
+fn collect_trend(s: &Seams<'_>, sleeper: &dyn Sleeper, pid: i64, samples: i64, interval: Duration) -> ResourceTrend {
     let interval = if interval.is_zero() { Duration::from_secs(1) } else { interval };
     let interval_millis = i64::try_from(interval.as_millis()).unwrap_or(i64::MAX);
     let (mut first, mut last): (Option<GcStats>, Option<GcStats>) = (None, None);
     for i in 0..samples {
-        if let Ok(gc) = jstat::collect_gc_stats(pid, runner) {
+        if let Ok(gc) = jstat::collect_gc_stats(pid, s.source, s.runner) {
             first.get_or_insert(gc);
             last = Some(gc);
         }

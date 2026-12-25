@@ -236,10 +236,6 @@ impl CtxCollectors<'_> {
         GoTime { instant: now, offset: self.ctx.tz.to_offset(now) }
     }
 
-    fn jvm_seams(&self) -> spectra_jvm::jvm::Seams<'_> {
-        spectra_jvm::jvm::Seams { os: self.ctx.os, runner: self.ctx.runner.as_ref(), fs: self.ctx.fs.as_ref(), env: self.ctx.env.as_ref() }
-    }
-
     fn storage_live(&self, skip_user_footprint: bool) -> StorageState {
         let ctx = self.ctx;
         let seams = storagestate::Seams {
@@ -378,17 +374,17 @@ impl Collectors for CtxCollectors<'_> {
 
     fn jvms(&self) -> (Vec<JvmInfo>, bool) {
         spectra_jvm::jvm::collect_all_status(
-            &self.jvm_seams(),
+            &self.ctx.jvm_seams(),
             &spectra_jvm::jvm::CollectOptions { sample_nmt: self.sample_nmt, ..spectra_jvm::jvm::CollectOptions::default() },
         )
     }
 
     fn jvm_telemetry(&self, info: &JvmInfo) -> TelemetryProcess {
         let opts = spectra_jvm::jvm::telemetry::TelemetryOptions::default();
-        spectra_jvm::jvm::telemetry::telemetry_for_info(info, self.ctx.runner.as_ref(), self.ctx.clock.as_ref(), &opts)
+        spectra_jvm::jvm::telemetry::telemetry_for_info(info, &self.ctx.jvm_runner(), self.ctx.clock.as_ref(), &opts)
     }
 
     fn thread_dump(&self, pid: i64) -> Result<ThreadSnapshot, String> {
-        spectra_jvm::jvm::threads::capture_threads(pid, self.ctx.runner.as_ref(), self.local_now())
+        spectra_jvm::jvm::threads::capture_threads(pid, &self.ctx.jvm_runner(), self.local_now())
     }
 }

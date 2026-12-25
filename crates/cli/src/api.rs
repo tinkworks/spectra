@@ -224,6 +224,10 @@ pub struct Ctx {
     /// agent (`spectra jvm mbeans`, `mbean-read`, `mbean-invoke`, `probe`); recorded cases replay
     /// a [`spectra_jvm::jvm::agent::FixedAgent`].
     pub jvm_agent: Arc<dyn spectra_jvm::jvm::agent::AgentSource>,
+    /// Reads running JVMs directly (their counters files and attach sockets) instead of starting
+    /// `jps`, `jstat` and `jcmd`; recorded cases replay [`spectra_jvm::jvm::ToolsOnly`], so
+    /// collectors run the tools.
+    pub jvm_source: Arc<dyn spectra_jvm::jvm::JvmSource>,
     /// Linux socket tables (netlink `sock_diag`) and filesystem sizes (`statvfs`); recorded cases
     /// replay [`spectra_sys::kernel::NoKernel`], so collectors take their `ss` and `df` path.
     pub kernel: Arc<dyn spectra_sys::kernel::Kernel>,
@@ -328,6 +332,7 @@ impl Ctx {
             ids: Arc::new(spectra_base::idgen::default_generator()),
             interrupt: Arc::clone(&interrupt),
             jvm_agent: Arc::new(spectra_jvm::jvm::agent::HostAgent),
+            jvm_source: Arc::new(spectra_jvm::jvm::HostJvms::default()),
             kernel: Arc::new(spectra_sys::kernel::HostKernel),
             live_snapshot: Arc::new(crate::snapshot::HostLive::default()),
             load: Arc::new(HostLoad),
@@ -354,6 +359,22 @@ impl Ctx {
             uninstall: Arc::new(spectra_macos::uninstall::HostUninstall),
             version: version.into(),
             whatswrong: Arc::new(crate::whatswrong::HostSource),
+        }
+    }
+
+    /// The runner for `jcmd`: the JVM's own attach socket first, then the tool.
+    pub fn jvm_runner(&self) -> spectra_jvm::jvm::AttachRunner<'_> {
+        spectra_jvm::jvm::AttachRunner { inner: self.runner.as_ref(), source: self.jvm_source.as_ref() }
+    }
+
+    /// The JVM-collection seams for this context.
+    pub fn jvm_seams(&self) -> spectra_jvm::jvm::Seams<'_> {
+        spectra_jvm::jvm::Seams {
+            os: self.os,
+            runner: self.runner.as_ref(),
+            source: self.jvm_source.as_ref(),
+            fs: self.fs.as_ref(),
+            env: self.env.as_ref(),
         }
     }
 

@@ -59,6 +59,8 @@ pub struct Host {
     pub sys: Arc<dyn HostSys>,
     /// The process table's kernel-side facts, for the JVM sampler's start times.
     pub processes: Arc<dyn ProcessSource>,
+    /// Reads running JVMs without the JDK's tools, for the JVM sampler.
+    pub jvms: Arc<dyn spectra_jvm::jvm::JvmSource>,
 }
 
 impl Host {
@@ -71,6 +73,7 @@ impl Host {
             env: Arc::new(SystemEnv),
             sys: Arc::new(RealSys),
             processes: Arc::new(HostProcesses),
+            jvms: Arc::new(spectra_jvm::jvm::HostJvms::default()),
         }
     }
 }

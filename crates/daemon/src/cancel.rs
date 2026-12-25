@@ -1,11 +1,15 @@
 //! Seams that end with a [`CancelToken`], for work the daemon bounds or abandons (Go's
 //! `context.Context` carried through `proc.Runner` and `time.Sleep`).
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use spectra_base::clock::{Clock, Sleeper, sleep_sliced};
 use spectra_base::proc::{CancelToken, Cmd, Output, RunError, Runner};
+use spectra_jvm::jvm::JvmSource;
+use spectra_jvm::jvm::perfdata::Counters;
+use spectra_jvm::jvm::source::{AttachError, Limit, Reply};
 
 /// Runs every command so that it is killed once `token` is cancelled.
 pub struct CancelRunner {
@@ -28,6 +32,29 @@ impl Runner for CancelRunner {
 
     fn run_streaming(&self, cmd: &Cmd, on_stdout: &mut dyn FnMut(&[u8])) -> Result<Output, RunError> {
         self.inner.run_streaming(&self.bound(cmd), on_stdout)
+    }
+}
+
+/// Gives up on a JVM's answer once `token` is cancelled, as [`CancelRunner`] kills the `jcmd` that
+/// would otherwise wait for it.
+pub struct CancelJvms {
+    pub inner: Arc<dyn JvmSource>,
+    pub token: CancelToken,
+}
+
+impl JvmSource for CancelJvms {
+    fn jvms(&self) -> Option<BTreeMap<i64, String>> {
+        self.inner.jvms()
+    }
+
+    fn counters(&self, pid: i64) -> Option<Counters> {
+        self.inner.counters(pid)
+    }
+
+    fn command(&self, pid: i64, command: &str, limit: &Limit) -> Option<Result<Reply, AttachError>> {
+        let mut limit = limit.clone();
+        limit.cancel.get_or_insert_with(|| self.token.clone());
+        self.inner.command(pid, command, &limit)
     }
 }
 
@@ -83,6 +110,29 @@ mod tests {
         let own = Cmd { cancel: Some(CancelToken::new()), ..Cmd::new("a", ["b"]) };
         r.run(&own).expect("run");
         assert_eq!(*seen.lock().expect("lock"), [false, true, false]);
+    }
+
+    #[test]
+    fn jvm_commands_carry_the_token_too() {
+        struct Waits;
+        impl JvmSource for Waits {
+            fn jvms(&self) -> Option<BTreeMap<i64, String>> {
+                None
+            }
+            fn counters(&self, _: i64) -> Option<Counters> {
+                None
+            }
+            fn command(&self, _: i64, _: &str, limit: &Limit) -> Option<Result<Reply, AttachError>> {
+                limit.cancel.as_ref().is_some_and(CancelToken::is_cancelled).then_some(Err(AttachError::Cancelled))
+            }
+        }
+        let token = CancelToken::new();
+        let jvms = CancelJvms { inner: Arc::new(Waits), token: token.clone() };
+        assert!(jvms.command(1, "VM.version", &Limit::default()).is_none());
+        token.cancel();
+        assert!(matches!(jvms.command(1, "VM.version", &Limit::default()), Some(Err(AttachError::Cancelled))));
+        let own = Limit { cancel: Some(CancelToken::new()), ..Limit::default() };
+        assert!(jvms.command(1, "VM.version", &own).is_none());
     }
 
     #[test]

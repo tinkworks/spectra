@@ -1176,6 +1176,7 @@ pub mod tests {
     fn ctx() -> Ctx {
         Ctx {
             kernel: Arc::new(spectra_sys::kernel::NoKernel),
+            jvm_source: Arc::new(spectra_jvm::jvm::ToolsOnly),
             ..Ctx::system("test")
         }
     }

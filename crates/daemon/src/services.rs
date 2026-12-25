@@ -271,6 +271,7 @@ mod tests {
                 env: Arc::new(MapEnv::new([("SPECTRA_WATCH_DB", db)])),
                 sys: Arc::new(hostwatch::FixedSys::default()),
                 processes: Arc::new(spectra_host::process::FixedProcesses::default()),
+                jvms: Arc::new(spectra_jvm::jvm::ToolsOnly),
             },
             clock: Arc::new(FakeClock::new(jiff::Timestamp::from_second(1000).expect("ts"))),
             collectors,

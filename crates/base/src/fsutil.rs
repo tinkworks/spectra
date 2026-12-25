@@ -24,6 +24,13 @@ pub fn write_file_atomic_with(path: &Path, mode: u32, write: impl FnOnce(&mut dy
     })
 }
 
+/// Creates the empty file `path`, failing when anything (a dangling symlink included) is there: a
+/// marker another program waits for, not data.
+#[allow(clippy::disallowed_methods)] // a real write, like the rest of this module's
+pub fn create_new(path: &Path, mode: u32) -> io::Result<()> {
+    OpenOptions::new().write(true).create_new(true).mode(mode).open(path).map(drop)
+}
+
 fn write_atomic(path: &Path, mode: u32, payload: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
     let (tmp_path, mut tmp) = create_temp(path, mode).map_err(|e| context("create tempfile", e))?;
     let result = (|| {
