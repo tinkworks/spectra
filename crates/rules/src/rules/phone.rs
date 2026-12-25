@@ -6,7 +6,8 @@
 //! finding's evidence ([`PhoneFinding::flows`]), so a finding links exactly the flows it counted.
 //!
 //! What the collector does not know never fires a rule: a flow without a background state, an app
-//! without declared hosts, an app the last session did not see.
+//! without declared hosts, an app the last session did not see or knew only by address, a flow
+//! whose real host Encrypted Client Hello hides.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -92,6 +93,11 @@ pub struct PhoneFlow {
     pub last_seen_micros: u64,
     /// The responder's hostname, when DNS or TLS gave one.
     pub display_name: Option<String>,
+    /// The name DNS answered for the responder's address, if seen.
+    pub dns_name: Option<String>,
+    /// The connection used Encrypted Client Hello: without a DNS name, `display_name` is the
+    /// provider's public name, not the host the app contacted.
+    pub ech: bool,
     pub app_uid: Option<u32>,
     pub app_id: Option<String>,
     /// Whether the app was in the background; `None` when the collector cannot tell.
@@ -121,12 +127,14 @@ pub struct PhoneFinding {
 
 impl PhoneSession {
     /// The hosts each app contacted, by app key (its id, else `uid:<n>`): the next session's
-    /// [`PhoneSession::previous_hosts`].
+    /// [`PhoneSession::previous_hosts`]. An app none of whose hosts are known is left out, or
+    /// every host it contacts next would look new.
     pub fn hosts_by_app(&self) -> BTreeMap<String, BTreeSet<String>> {
         let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for f in &self.flows {
-            // An app seen only by address still was in this session.
-            out.entry(self.app_key(f)).or_default().extend(host_of(f));
+            if let Some(host) = contacted_host(f) {
+                out.entry(self.app_key(f)).or_default().insert(host);
+            }
         }
         out
     }
@@ -162,9 +170,16 @@ impl PhoneSession {
     }
 }
 
-/// The flow's hostname, lowercased and without a trailing dot.
+/// The flow's hostname to show, lowercased and without a trailing dot.
 fn host_of(flow: &PhoneFlow) -> Option<String> {
     flow.display_name.as_deref().map(normalize_host).filter(|h| !h.is_empty())
+}
+
+/// The host the app contacted, when it is known: [`host_of`], unless that is only the public name
+/// of an Encrypted Client Hello provider.
+fn contacted_host(flow: &PhoneFlow) -> Option<String> {
+    let hidden = flow.ech && flow.dns_name.as_deref().is_none_or(|n| normalize_host(n).is_empty());
+    if hidden { None } else { host_of(flow) }
 }
 
 fn normalize_host(host: &str) -> String {
@@ -314,7 +329,8 @@ fn project_flows(session: &PhoneSession, flows: &[&PhoneFlow], dataset: &Dataset
         let facts =
             trackers.entry(host.clone()).or_insert_with(|| tracker_facts(dataset, host.as_deref(), std::iter::empty::<&str>())).clone();
         let previous = session.previous_hosts.get(&session.app_key(f));
-        let new_host = matches!((previous, &host), (Some(seen), Some(h)) if !seen.contains(h));
+        let contacted = contacted_host(f);
+        let new_host = matches!((previous, &contacted), (Some(seen), Some(h)) if !seen.contains(h));
         map([
             ("protocol", Data::Int(f.protocol.into())),
             ("host", Data::str(host.as_deref().unwrap_or(""))),
@@ -323,7 +339,7 @@ fn project_flows(session: &PhoneSession, flows: &[&PhoneFlow], dataset: &Dataset
             ("bytes_sent", int(f.bytes_sent)),
             ("bytes_received", int(f.bytes_received)),
             ("background", f.background.map_or(Data::Null, Data::Bool)),
-            ("undeclared", Data::Bool(session.undeclared(f, host.as_deref()))),
+            ("undeclared", Data::Bool(session.undeclared(f, contacted.as_deref()))),
             ("new_host", Data::Bool(new_host)),
             ("trackers", facts),
         ])

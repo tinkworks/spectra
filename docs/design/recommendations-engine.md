@@ -320,7 +320,9 @@ finding (`flows`: 5-tuple, start time and hostname), so a finding shows exactly 
 | `phone-unexpected-destination` | info | contacted a hostname its network policy (Android network security config, iOS App Transport Security) does not name, trackers aside |
 
 What the collector does not know never fires a rule: a flow with no background state, an app whose
-policy names no hosts, an app the last session did not see, a flow known only by address.
+policy names no hosts, an app the last session did not see or knew only by address, a flow known
+only by address. An Encrypted Client Hello flow counts as one unless DNS named its host: its other
+name is the provider's public one.
 `PhoneSession::hosts_by_app` gives the next session's baseline.
 
 `evaluate_phone` is a library call so far. The tethered collectors (#1178, #1180) will supply
