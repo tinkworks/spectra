@@ -88,8 +88,15 @@ pub fn compute(before: &State, after: &State, before_at: GoTime, after_at: GoTim
     } else {
         days
     };
-    add_over("user-library", "~/Library", before.user_library_bytes, after.user_library_bytes, footprint_days);
-    add_over("app-caches", "~/Library/Caches", before.app_caches_bytes, after.app_caches_bytes, footprint_days);
+    // A later capture with neither size is a Linux one, and Linux records carried them until #1103:
+    // they did not shrink to nothing. Otherwise an absent size counts as 0, as in Go.
+    if after.user_library_bytes.is_some() || after.app_caches_bytes.is_some() {
+        let mut add_library = |category: &str, label: &str, b: Option<i64>, a: Option<i64>| {
+            add_over(category, label, b.unwrap_or(0), a.unwrap_or(0), footprint_days);
+        };
+        add_library("user-library", "~/Library", before.user_library_bytes, after.user_library_bytes);
+        add_library("app-caches", "~/Library/Caches", before.app_caches_bytes, after.app_caches_bytes);
+    }
 
     let before_apps = index_apps(&before.largest_apps);
     for app in &after.largest_apps {

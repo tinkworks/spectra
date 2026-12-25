@@ -12,6 +12,5 @@
   "fd_limit": "$section:snapshot-collector/fd-limit-linux",
   "network": "$section:snapshot-collector/network-linux",
   "storage": "$section:snapshot-collector/storage-linux",
-  "services": "$section:snapshot-collector/services-linux",
-  "updates": "$section:snapshot-collector/updates-linux"
+  "services": "$section:snapshot-collector/services-linux"
 }

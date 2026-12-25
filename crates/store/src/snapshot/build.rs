@@ -59,7 +59,8 @@ pub trait Collectors: Sync {
     /// Go's `services.List`.
     fn services(&self) -> Result<LaunchInventory, String>;
     /// Go's `collectUpdates`: the install log plus the install history.
-    fn updates(&self) -> LogResult;
+    /// `None` off macOS.
+    fn updates(&self) -> Option<LogResult>;
     /// Go's `process.CollectAll` with `BundlePaths` defaulted to the snapshot's app paths.
     fn processes(&self, bundle_paths: &[String]) -> Vec<ProcessInfo>;
     /// Go's `jvm.CollectAllStatus`: the JVMs, and whether `jps` ran.

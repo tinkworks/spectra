@@ -227,8 +227,8 @@ StorageState {
     fs_type
     total_bytes, used_bytes, avail_bytes
   }
-  user_library_bytes
-  app_caches_bytes
+  user_library_bytes            # macOS only, left out elsewhere
+  app_caches_bytes              # macOS only, left out elsewhere
   user_footprint_as_of          # RFC 3339; when the two above were measured
   user_footprint_stale          # served past its 10m freshness window
   user_footprint_skipped_dirs   # unreadable dirs left out of the totals

@@ -222,8 +222,8 @@ impl super::Collectors for NoCollectors {
     fn services(&self) -> Result<spectra_macos::services::LaunchInventory, String> {
         Err("none".into())
     }
-    fn updates(&self) -> spectra_macos::updates::LogResult {
-        Default::default()
+    fn updates(&self) -> Option<spectra_macos::updates::LogResult> {
+        Some(Default::default())
     }
     fn processes(&self, _: &[String]) -> Vec<ProcessInfo> {
         Vec::new()
@@ -456,11 +456,11 @@ fn collect_storage_footprint_ttl_independent_of_df() {
     };
     let key = StorageKey { os: Kind::Darwin, home: "/h".into(), ..StorageKey::default() };
     let s = collect_storage_cached(&key, &live, Some(&store), Some(&fpc), FootprintPolicy::FreshOnly);
-    assert!(s.user_library_bytes == 1000 && s.user_footprint_as_of.instant == t0() && s.volumes.len() == 1);
+    assert!(s.user_library_bytes == Some(1000) && s.user_footprint_as_of.instant == t0() && s.volumes.len() == 1);
     clock.advance(Duration::from_secs(60));
     let s = collect_storage_cached(&key, &live, Some(&store), Some(&fpc), FootprintPolicy::FreshOnly);
     assert_eq!(df_calls.load(Ordering::SeqCst), 2, "30s TTL");
-    assert!(walk.calls() == 1 && s.user_library_bytes == 1000);
+    assert!(walk.calls() == 1 && s.user_library_bytes == Some(1000));
     let json = String::from_utf8(spectra_base::gojson::to_vec(&s).expect("json")).expect("utf8");
     assert!(json.contains(r#""user_footprint_as_of":"2026-11-21T12:00:00Z""#), "{json}");
     assert!(!json.contains("user_footprint_stale"));
@@ -586,4 +586,21 @@ fn detect_with_cache_never_persists_a_spctl_verdict() {
     let stored = store.get(&detect_cache_key(&OsFs, &runner, &app).expect("key")).expect("get").expect("stored");
     let want = spectra_base::gojson::to_vec(&spectra_macos::detect::without_gatekeeper_assessment(r)).expect("json");
     assert_eq!(stored, want);
+}
+
+// #1103: Linux captures leave the macOS-only fields out; records stored before that keep theirs.
+#[test]
+fn macos_only_fields_are_optional_in_a_stored_record() {
+    let json = |s: &super::Snapshot| serde_json::to_value(s).expect("json");
+    let new = json(&super::Snapshot::default());
+    assert!(new.get("updates").is_none() && new["storage"].get("app_caches_bytes").is_none(), "{new}");
+    let back: super::Snapshot = serde_json::from_value(new.clone()).expect("new record");
+    assert_eq!(json(&back), new);
+
+    let mut old = new;
+    old["storage"] = serde_json::json!({"user_library_bytes": 0, "app_caches_bytes": 45056});
+    old["updates"] =
+        serde_json::json!({"entries": null, "history": {"entries": null, "collected_at": "0001-01-01T00:00:00Z"}, "files_read": null});
+    let back: super::Snapshot = serde_json::from_value(old.clone()).expect("old record");
+    assert_eq!(json(&back), old);
 }

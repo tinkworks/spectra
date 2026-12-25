@@ -204,7 +204,7 @@ fn collect_reads_volumes_and_the_library_footprint() {
     assert!(!st.volumes.is_empty());
     assert_eq!(st.volumes[0].fs_type, "apfs");
     assert!(st.volumes[0].read_only);
-    assert!(st.app_caches_bytes > 0 && st.user_library_bytes > 0, "{st:?}");
+    assert!(st.app_caches_bytes > Some(0) && st.user_library_bytes > Some(0), "{st:?}");
     assert!(!st.user_footprint_as_of.is_zero());
     std::fs::remove_dir_all(home).expect("cleanup");
 }
@@ -233,7 +233,7 @@ fn collect_skips_the_footprint_when_asked() {
     write_sized(&home.join("Library/a.bin"), 12_000);
     let st =
         Fixture::new(FakeRunner::new()).collect(Kind::Darwin, &Options { home: s(&home), skip_user_footprint: true, ..Options::default() });
-    assert_eq!(st.user_library_bytes, 0);
+    assert_eq!((st.user_library_bytes, st.app_caches_bytes), (Some(0), Some(0)), "still in the macOS JSON");
     assert!(st.user_footprint_as_of.is_zero());
     std::fs::remove_dir_all(home).expect("cleanup");
 }
@@ -261,6 +261,19 @@ fn linux_footprint_walks_only_the_cache_dir() {
     let fp = collect_footprint(&OsFs, &MapEnv::default(), Kind::Linux, &s(&home), GoTime::zero());
     assert_eq!(fp.library_bytes, 0);
     assert!(fp.caches_bytes > 0);
+    std::fs::remove_dir_all(home).expect("cleanup");
+}
+
+#[test]
+fn linux_state_leaves_the_library_sizes_out() {
+    let home = test_dir("ss-linux-state");
+    write_sized(&home.join(".cache/blob"), 4096);
+    for skip_user_footprint in [false, true] {
+        let st =
+            Fixture::new(FakeRunner::new()).collect(Kind::Linux, &Options { home: s(&home), skip_user_footprint, ..Options::default() });
+        let json = String::from_utf8(spectra_base::gojson::to_vec(&st).expect("json")).expect("utf8");
+        assert!(!json.contains("user_library_bytes") && !json.contains("app_caches_bytes"), "{json}");
+    }
     std::fs::remove_dir_all(home).expect("cleanup");
 }
 
@@ -766,9 +779,11 @@ fn diskutil_runs_concurrently_and_keeps_order() {
 
 #[test]
 fn state_json_omits_what_go_omits() {
-    let st = State { user_library_bytes: 5, ..State::default() };
+    let st = State { user_library_bytes: Some(5), app_caches_bytes: Some(0), ..State::default() };
     let json = String::from_utf8(spectra_base::gojson::to_vec(&st).expect("json")).expect("utf8");
     assert_eq!(json, r#"{"user_library_bytes":5,"app_caches_bytes":0}"#);
+    let st: State = serde_json::from_str(&json).expect("an older Linux record");
+    assert_eq!((st.user_library_bytes, st.app_caches_bytes), (Some(5), Some(0)));
 }
 
 // Go: TestStatusAndKindDecodeTheOlderIntegerForm.

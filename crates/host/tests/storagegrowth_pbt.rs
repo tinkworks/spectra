@@ -22,8 +22,8 @@ fn state_gen() -> Gen<State> {
     gens::tuple((vols, apps, bytes(), bytes())).map(|(v, a, lib, caches)| State {
         volumes: v.into_iter().map(|(m, u)| Volume { mount_point: m, used_bytes: u, ..Volume::default() }).collect(),
         largest_apps: a.into_iter().map(|(p, b)| AppSize { path: p, on_disk_bytes: b }).collect(),
-        user_library_bytes: lib,
-        app_caches_bytes: caches,
+        user_library_bytes: Some(lib),
+        app_caches_bytes: Some(caches),
         ..State::default()
     })
 }
@@ -40,7 +40,10 @@ fn total_growth_is_the_sum_over_all_areas() {
         let before_v: Vec<_> = b.volumes.iter().map(|v| (v.mount_point.clone(), v.used_bytes)).collect();
         let before_a: Vec<_> = b.largest_apps.iter().map(|v| (v.path.clone(), v.on_disk_bytes)).collect();
         let (bv, ba) = (last_wins(&before_v), last_wins(&before_a));
-        let mut want = (a.user_library_bytes - b.user_library_bytes) + (a.app_caches_bytes - b.app_caches_bytes);
+        let mut want = [(a.user_library_bytes, b.user_library_bytes), (a.app_caches_bytes, b.app_caches_bytes)]
+            .into_iter()
+            .map(|(a, b)| a.expect("set") - b.expect("set"))
+            .sum::<i64>();
         want += a.volumes.iter().map(|v| v.used_bytes - bv.get(v.mount_point.as_str()).copied().unwrap_or(0)).sum::<i64>();
         want += a.largest_apps.iter().map(|v| v.on_disk_bytes - ba.get(v.path.as_str()).copied().unwrap_or(0)).sum::<i64>();
         prop_assert_eq!(r.total_growth_bytes, want);

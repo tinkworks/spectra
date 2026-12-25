@@ -151,7 +151,7 @@ struct CollectorInput {
 #[test]
 fn snapshot_collectors_match_their_cases() {
     let cases = spectra_contract::cases("snapshot-collector");
-    assert_eq!(cases.len(), 11, "snapshot-collector cases");
+    assert_eq!(cases.len(), 10, "snapshot-collector cases");
     let failed: Vec<String> = cases
         .iter()
         .filter_map(|case| {

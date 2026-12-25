@@ -354,8 +354,11 @@ impl Collectors for CtxCollectors<'_> {
         Ok(services::list(&deps, &services::Options { os: ctx.os, ..services::Options::default() }))
     }
 
-    fn updates(&self) -> LogResult {
+    fn updates(&self) -> Option<LogResult> {
         let ctx = self.ctx;
+        if self.os() != Kind::Darwin {
+            return None;
+        }
         let mut result = updates::query_install_log(
             ctx.fs.as_ref(),
             &updates::Query { os: ctx.os, tz: Some(ctx.tz.clone()), ..updates::Query::default() },
@@ -364,7 +367,7 @@ impl Collectors for CtxCollectors<'_> {
         if let Ok(history) = updates::collect(ctx.os, ctx.runner.as_ref(), self.local_now()) {
             result.history = history;
         }
-        result
+        Some(result)
     }
 
     fn processes(&self, bundle_paths: &[String]) -> Vec<ProcessInfo> {

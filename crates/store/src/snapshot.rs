@@ -74,8 +74,10 @@ pub struct Snapshot {
     pub storage: spectra_host::storagestate::State,
     #[serde(deserialize_with = "gojson::null_as_zero")]
     pub services: spectra_macos::services::LaunchInventory,
-    #[serde(deserialize_with = "gojson::null_as_zero")]
-    pub updates: spectra_macos::updates::LogResult,
+    /// The macOS install log and history: `None`, and left out of the JSON, on other hosts. A
+    /// Linux record written before that (#1103) still reads back with what it carries.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub updates: Option<spectra_macos::updates::LogResult>,
     #[serde(skip_serializing_if = "gojson::is_empty", deserialize_with = "gojson::null_as_zero")]
     pub jvms: Vec<spectra_jvm::jvm::Info>,
     #[serde(skip_serializing_if = "gojson::is_empty", deserialize_with = "gojson::null_as_zero")]

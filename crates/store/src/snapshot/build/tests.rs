@@ -95,8 +95,8 @@ impl Collectors for Fake {
     fn services(&self) -> Result<LaunchInventory, String> {
         Err("unsupported".to_string())
     }
-    fn updates(&self) -> LogResult {
-        LogResult::default()
+    fn updates(&self) -> Option<LogResult> {
+        Some(LogResult::default())
     }
     fn processes(&self, bundle_paths: &[String]) -> Vec<ProcessInfo> {
         *self.bundle_paths.lock().expect("lock") = bundle_paths.to_vec();
