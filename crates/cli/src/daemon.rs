@@ -193,6 +193,7 @@ fn run_server(cli: &mut Cli<'_>, args: &[String], paths: &Paths) -> Result<(), S
             processes: Arc::clone(&ctx.processes),
             jvms: Arc::clone(&ctx.jvm_source),
         },
+        helper: Some(Arc::clone(&ctx.helper)),
         clock: Arc::clone(&ctx.clock),
         collectors: collectors::host_collectors(ctx),
         whatswrong: Some(collectors::watched_whatswrong(ctx)),

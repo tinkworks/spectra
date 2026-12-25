@@ -112,7 +112,7 @@ New assets:
 
 Remaining risk: argv is returned unredacted to the user who ran the
 process, so secrets passed on a command line reach the CLI's output and any
-file the user redirects it to. A process that drops its own uid to the
+file the user redirects it to. (The daemon redacts what it stores, see below.) A process that drops its own uid to the
 caller's (a root daemon spawning a worker as that user) produces events with
 the caller's uid, and the method returns them, as `ps` would show them. If
 the helper is killed with SIGKILL while a window runs, eslogger lingers until
@@ -121,6 +121,45 @@ launchd-started helper's Full Disk Access grant covers its eslogger child,
 and the event volume during a build on a developer machine, still need to be
 checked on a real Mac; without FDA the method fails with a clear error and no
 events.
+
+## Daemon eslogger history
+
+Status: implemented ([#1053](https://github.com/tinkworks/spectra/issues/1053)).
+On macOS with the privileged helper installed, the per-user daemon runs
+`helper.eslogger.sample` windows back to back. They feed the spawn origins and
+the spawn rate, and are stored in the watch database. It is on by default;
+`spawn.eslogger: false` in `watch.yml` turns it off. See
+[local daemon](../operations/daemon.md#eslogger-windows).
+
+New assets:
+
+- A history at rest of what the user ran: for each exec the time, pid, ppid,
+  executable path, signing and team id, and an outline of the arguments; for
+  each fork the child's pid; for each exit the status.
+- A root `eslogger` that runs almost all the time, not only when asked.
+- The whole argv and working directory of recent processes in the daemon's
+  memory, as the spawn probe already keeps them for parents.
+
+| Threat | Mitigation |
+|---|---|
+| Secrets in arguments reach the disk | No whole argv is stored. Patterns can't find every secret, so the outline names only what is safe: the program, a known program's subcommand, plain paths under known top folders, and how many arguments are left out. The working directory, the CDHash and the environment are not stored. `spawn.details: false` leaves the outline out too, and then no argv is kept in memory either |
+| Another user reads the history | The database, its write-ahead log and its index are set to mode 0600 whenever their owner opens them with Spectra, also when an earlier version made them readable by others; a folder Spectra creates for it is 0700. No daemon method returns the stored windows |
+| The history grows without end | Windows go after 7 days, and the oldest go first above 256 MiB of them, checked at each write. At most 2,000 events of a window are stored, with the count of all. Windows without events are not stored |
+| Another user's events are stored | The helper returns the caller's events only (above), and the daemon drops any event whose uid is not its own |
+| A process storm keeps root `eslogger` and the daemon busy | A window ends at 10,000 events or 3 MiB, and the next starts no sooner than one window length after it, so a storm costs no more windows than a quiet time |
+| A failing `eslogger` is started over and over as root | After an error, or without a helper, the daemon waits 5 minutes |
+| `eslogger` outlives the daemon | The daemon's exit closes the connection, and the helper then kills `eslogger` |
+
+Remaining risk: a path given as an argument, and the path of an executable, are
+stored as they are, so a secret in a file name is too. Anything that runs as the
+user can read the database, as it can read the user's shell history. Deleted rows
+stay in the file's free pages until SQLite reuses them. The helper
+writes two lines to its log for each window, about 5,700 a day at the default
+length, so its rotated log (7 files of 1 MB) reaches back a shorter time, also
+for the audit lines of the launchd methods. The helper runs two windows at
+once, so with the daemons of three users some windows are refused and retried.
+The CPU cost and the event volume on a Mac in use are still to be measured
+([#1054](https://github.com/tinkworks/spectra/issues/1054)).
 
 ## Helper root process terminate (proposed)
 

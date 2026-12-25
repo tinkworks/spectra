@@ -235,9 +235,10 @@ fn run_eslogger(cli: &mut Cli<'_>, ctx: &Ctx, opts: &Options, as_json: bool) -> 
 /// eslogger.
 fn await_sample(ctx: &Ctx, duration_ms: i64) -> Result<EsSample, Option<HelperError>> {
     let helper = std::sync::Arc::clone(&ctx.helper);
+    let (clock, sleeper) = (std::sync::Arc::clone(&ctx.clock), std::sync::Arc::clone(&ctx.sleeper));
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = tx.send(helper.eslogger_sample(duration_ms, 0));
+        let _ = tx.send(sample_in_turn(helper.as_ref(), clock.as_ref(), sleeper.as_ref(), duration_ms));
     });
     loop {
         match rx.recv_timeout(Duration::from_millis(100)) {
@@ -247,6 +248,31 @@ fn await_sample(ctx: &Ctx, duration_ms: i64) -> Result<EsSample, Option<HelperEr
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                 return Err(Some(HelperError::Other("helper call ended without an answer".into())));
             }
+        }
+    }
+}
+
+/// How often to ask for a window while another runs: more often than the pause the daemon leaves
+/// between two of its own (500ms), and within the helper's 120 requests a minute.
+const TURN_POLL: Duration = Duration::from_millis(400);
+/// How long to ask: the daemon's longest window (30s) and its pause, with some to spare.
+const TURN_WAIT: Duration = Duration::from_secs(35);
+
+/// One window from the helper, after the one the daemon has running: the helper gives each user
+/// one at a time.
+fn sample_in_turn(
+    helper: &dyn spectra_host::helperclient::HelperSource,
+    clock: &dyn spectra_base::clock::Clock,
+    sleeper: &dyn spectra_base::clock::Sleeper,
+    duration_ms: i64,
+) -> Result<EsSample, HelperError> {
+    let started = clock.now();
+    loop {
+        match helper.eslogger_sample(duration_ms, 0) {
+            Err(e) if e.is_window_busy() && spectra_base::clock::elapsed(clock.now(), started).is_some_and(|d| d < TURN_WAIT) => {
+                sleeper.sleep(TURN_POLL);
+            }
+            answer => return answer,
         }
     }
 }

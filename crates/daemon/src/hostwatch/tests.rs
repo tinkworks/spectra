@@ -3,6 +3,7 @@ mod clock_back;
 mod common;
 mod config;
 mod engine;
+mod eslogger;
 mod evaluate;
 mod jvm;
 mod notify;

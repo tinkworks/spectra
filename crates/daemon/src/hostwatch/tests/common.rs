@@ -10,7 +10,7 @@ use std::time::Duration;
 use spectra_base::clock::FakeClock;
 use spectra_base::gojson::GoTime;
 use spectra_base::proc::CancelToken;
-use spectra_store::store::{AlertMarkRow, AlertRow, Db, HostSampleRow, Options, ProcessMetricRow, PruneStep};
+use spectra_store::store::{AlertMarkRow, AlertRow, Db, EsloggerWindowRow, HostSampleRow, Options, ProcessMetricRow, PruneStep};
 
 use super::at;
 use crate::hostwatch::{
@@ -214,6 +214,14 @@ impl SampleStore for TestStore {
 
     fn alert_window_samples(&self, alert: &AlertRow) -> StoreResult<Vec<HostSampleRow>> {
         SampleStore::alert_window_samples(&*self.db, alert)
+    }
+
+    fn save_eslogger_window(&self, row: &EsloggerWindowRow) -> StoreResult<()> {
+        SampleStore::save_eslogger_window(&*self.db, row)
+    }
+
+    fn prune_eslogger_windows(&self, keep_days: i64) -> StoreResult<i64> {
+        SampleStore::prune_eslogger_windows(&*self.db, keep_days)
     }
 
     fn jvm_history(&self) -> Option<&dyn JvmHistoryStore> {

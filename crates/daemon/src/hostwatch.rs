@@ -6,6 +6,7 @@
 mod classify;
 mod config;
 mod engine;
+mod eslogger;
 mod evaluate;
 mod jvmsampler;
 mod jvmsource;

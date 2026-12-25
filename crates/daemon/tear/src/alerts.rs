@@ -29,7 +29,7 @@ use spectra_base::proc::CancelToken;
 use spectra_daemon::hostwatch::{
     Alert, Config, JvmHistoryStore, Notifier, Sample, SampleStore, Sampler, Service, ServiceOptions, StoreResult,
 };
-use spectra_store::store::{AlertMarkRow, AlertRow, HostSampleRow, ProcessMetricRow, PruneStep};
+use spectra_store::store::{AlertMarkRow, AlertRow, EsloggerWindowRow, HostSampleRow, ProcessMetricRow, PruneStep};
 use tear_host::{Choice, Failure, Host, HostCtx, Hosts, Sent, Test, TestInfo, World};
 
 pub const BUG: &str = "no-debounce";
@@ -157,6 +157,12 @@ impl SampleStore for Recorder {
     }
     fn alert_window_samples(&self, _alert: &AlertRow) -> StoreResult<Vec<HostSampleRow>> {
         Ok(Vec::new())
+    }
+    fn save_eslogger_window(&self, _row: &EsloggerWindowRow) -> StoreResult<()> {
+        Ok(())
+    }
+    fn prune_eslogger_windows(&self, _keep_days: i64) -> StoreResult<i64> {
+        Ok(0)
     }
     fn jvm_history(&self) -> Option<&dyn JvmHistoryStore> {
         None

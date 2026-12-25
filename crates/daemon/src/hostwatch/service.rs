@@ -15,14 +15,18 @@ use spectra_base::hostos::Kind;
 use spectra_base::idgen::IdGen;
 use spectra_base::logger::{self, Logger, Value};
 use spectra_base::proc::{CancelToken, OsRunner, Runner};
+use spectra_host::helperclient::HelperSource;
 use spectra_host::hostload::FiringAlert;
 use spectra_host::process::{HostProcesses, ProcessSource};
 use spectra_host::procstorm::Storm;
 use spectra_host::spawnorigin;
-use spectra_store::store::{AlertMarkRow, AlertRow, PROCESS_METRICS_KEEP_DAYS, RESOLVED_ALERTS_KEEP_DAYS, SAMPLES_KEEP_DAYS};
+use spectra_store::store::{
+    AlertMarkRow, AlertRow, ESLOGGER_KEEP_DAYS, PROCESS_METRICS_KEEP_DAYS, RESOLVED_ALERTS_KEEP_DAYS, SAMPLES_KEEP_DAYS,
+};
 
 use super::config::Config;
 use super::engine::Engine;
+use super::eslogger::EsloggerFeed;
 use super::evaluate::evaluate;
 use super::jvmsampler::{JvmSampler, JvmSource};
 use super::model::{Alert, Event, Sample, usage};
@@ -107,6 +111,8 @@ pub struct ServiceOptions {
     pub origin_max_records: usize,
     /// How the tick loop waits out its interval and a tick's deadline; the real clock when `None`.
     pub timer: Option<Arc<dyn Timer>>,
+    /// The privileged helper, whose `eslogger` windows feed the spawn probe; none without it.
+    pub helper: Option<Arc<dyn HelperSource>>,
 }
 
 /// A notification sent to a subscriber.
@@ -194,7 +200,8 @@ pub struct Service {
     pub(super) jvm: Option<JvmSampler>,
     pub(super) spawn: SpawnRuntime,
     pub(super) origins: spawnorigin::Store,
-    timer: Arc<dyn Timer>,
+    pub(super) timer: Arc<dyn Timer>,
+    pub(super) eslogger: EsloggerFeed,
 }
 
 pub(super) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -302,6 +309,7 @@ impl Service {
                 ..spawnorigin::Options::default()
             }),
             timer: opts.timer.unwrap_or_else(|| Arc::new(RealTimer)),
+            eslogger: EsloggerFeed::new(opts.helper),
         };
         svc.init_sustained(host.as_ref());
         svc.jvm = JvmSampler::init(&svc.cfg.jvm_history, host.as_ref(), &clock, opts.jvm_source, jvm_history, store.as_ref(), &svc_logger);
@@ -342,10 +350,14 @@ impl Service {
             let s = spawn_stop.clone();
             std::thread::spawn(move || svc.run_spawn(&s))
         };
+        let eslogger = self.start_eslogger(&spawn_stop);
         let jvm_stop = self.start_jvm_sampler(stop);
         super::ticker::tick_loop(self, stop, self.timer.as_ref());
         spawn_stop.stop();
         self.wait_for_spawn(spawn_thread);
+        if let Some(thread) = eslogger {
+            self.wait_for_spawn(thread);
+        }
         self.stop_spawn_persister();
         if let Some(f) = jvm_stop {
             f();
@@ -478,11 +490,12 @@ impl Service {
     }
 
     fn prune_samples(&self, store: &dyn SampleStore) {
-        let prunes: [(&str, StoreResult<i64>); 4] = [
+        let prunes: [(&str, StoreResult<i64>); 5] = [
             ("host samples", store.prune_host_samples(SAMPLES_KEEP_DAYS)),
             ("resolved alerts", store.prune_resolved_alerts(RESOLVED_ALERTS_KEEP_DAYS)),
             ("jvm samples", store.prune_jvm_samples(SAMPLES_KEEP_DAYS)),
             ("fd samples", store.prune_fd_samples(SAMPLES_KEEP_DAYS)),
+            ("eslogger windows", store.prune_eslogger_windows(ESLOGGER_KEEP_DAYS)),
         ];
         for (_, res) in prunes {
             if let Err(e) = res {
