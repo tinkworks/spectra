@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Fails when a workflow or composite action can save an Actions cache from a ref other than main
-# or a tag, the way a Cacheract-style poisoned entry gets in (#1076).
+# or a tag, the way a Cacheract-style poisoned entry gets in (#1076), or when a job of the release
+# workflow can read one (#1003).
 #
 #   check-cache-save.sh [dir]     (default: the repository's .github)
 #
@@ -11,6 +12,8 @@
 #                         actions/cache/restore plus a gated actions/cache/save.
 # "Limited" means every `||` branch of the expression requires github.ref == 'refs/heads/main',
 # startsWith(github.ref, 'refs/tags/') or github.ref_type == 'tag'; extra `&&` terms are fine.
+# In workflows/release.yml every job must also be `cache-mode: none`, set on the job or for the
+# workflow, and have no cache step: what ships is built cold (owner decision on #1003).
 # Needs python3 with PyYAML (the ubuntu runner image has it).
 set -euo pipefail
 
@@ -76,6 +79,12 @@ for path in files:
     with open(path) as fh:
         doc = yaml.safe_load(fh) or {}
     rel = os.path.relpath(path, os.path.dirname(root))
+    release = os.path.basename(path) in ("release.yml", "release.yaml")
+    if release:
+        for job_name, job in (doc.get("jobs") or {}).items():
+            mode = job.get("cache-mode", doc.get("cache-mode"))
+            if mode != "none":
+                failures.append(f"{rel}: job {job_name}: cache-mode is {mode or 'unset'}, release jobs need none")
     for job_name, job, step in steps_of(doc):
         if not isinstance(step, dict):
             continue
@@ -84,6 +93,8 @@ for path in files:
         action = uses.split("@", 1)[0].lower()
         with_ = step.get("with") or {}
         where = f"{rel}: job {job_name}, step {step.get('name') or uses}"
+        if release and (action == "swatinem/rust-cache" or re.match(r"actions/cache(/|$)", action)):
+            failures.append(f"{where}: cache step in the release workflow, which builds cold")
         if action == "swatinem/rust-cache":
             checked += 1
             if "save-if" not in with_:

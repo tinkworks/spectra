@@ -1,0 +1,10 @@
+on: push
+cache-mode: none
+jobs:
+  build:
+    steps:
+      - run: cargo build
+  sign:
+    cache-mode: none
+    steps:
+      - run: cargo build

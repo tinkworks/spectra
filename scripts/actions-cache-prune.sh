@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Deletes Actions cache entries that a newer entry of the same key prefix on the same ref has
-# superseded (#1075), so old copies stop pushing the release-dist-* keys out of the 10 GB quota.
+# superseded (#1075), so old copies stop pushing live keys out of the 10 GB quota.
 #
 #   scripts/actions-cache-prune.sh [--apply] [--repo OWNER/NAME]
 #

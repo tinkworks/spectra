@@ -13,10 +13,9 @@ on:
 permissions:
   contents: read
 
-# Actions cache access is set per job (#1076), with no workflow-level cache-mode: build and
-# desktop keep the trigger default and their release-dist-* caches until #1003 decides between a
-# cold build (`none`) and reading keys only a main warm-up job writes (`read`). package reads the
-# macOS toolchain cache; every other job, signing and publishing included, gets `none`.
+# Every job is `cache-mode: none` (owner decision on #1003): what ships is built cold, so no
+# Actions cache entry another workflow wrote can reach a signed or published archive.
+# scripts/check-cache-save.sh fails on a job here that can read a cache.
 
 concurrency:
   group: release-${{ github.ref }}
@@ -82,6 +81,7 @@ jobs:
             platform: linux_arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
+    cache-mode: none
     timeout-minutes: 60
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -96,14 +96,6 @@ jobs:
           set -euo pipefail
           rustup show active-toolchain || rustup toolchain install
           rustup target add "$TARGET"
-      # Restores only what this workflow saved under a release-only key from a
-      # tag or main (a tag can read its own ref's caches and main's, never a
-      # pull request's), and saves only on tag pushes and main. dist/ is not
-      # cached: dist.sh writes it fresh after the build.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: release-dist-${{ matrix.target }}
-          save-if: ${{ startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main' }}
       # musl-gcc compiles the C in bundled SQLite and ring against musl's
       # headers; rustc links the static musl libc itself.
       - name: Install musl-tools
@@ -175,6 +167,7 @@ jobs:
             platform: darwin_amd64
             runner: macos-26-intel
     runs-on: ${{ matrix.runner }}
+    cache-mode: none
     timeout-minutes: 90
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -191,13 +184,6 @@ jobs:
           set -euo pipefail
           rustup show active-toolchain || rustup toolchain install
           rustup target add "$TARGET"
-      # Cached as in the build job, under its own key: desktop/ is a separate
-      # workspace with its own lockfile and target directory.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: desktop
-          shared-key: release-desktop-dist-${{ matrix.target }}
-          save-if: ${{ startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-cyclonedx@0.5.10
@@ -237,7 +223,7 @@ jobs:
   package:
     needs: [version, build, desktop]
     runs-on: macos-26
-    cache-mode: read
+    cache-mode: none
     timeout-minutes: 30
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -246,8 +232,10 @@ jobs:
         with:
           persist-credentials: false
       # The manifest tool (scripts/spectra-release.sh) is crates/release, built from this
-      # checkout with the pinned toolchain.
-      - uses: ./.github/actions/rust-toolchain
+      # checkout with the pinned toolchain. Installed directly: on macOS the rust-toolchain action
+      # restores it from a cache, and the archives this job hands to codesign must not meet one.
+      - name: Install the pinned Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
       - name: Build the release manifest tool
         run: |
           cargo build --locked --release -p kae-spectra-release --bin spectra-release

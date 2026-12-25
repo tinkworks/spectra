@@ -1,0 +1,6 @@
+on: push
+jobs:
+  build:
+    cache-mode: none
+    steps:
+      - uses: actions/cache/restore@0000000000000000000000000000000000000000
