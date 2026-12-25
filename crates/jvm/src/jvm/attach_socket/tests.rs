@@ -25,7 +25,7 @@ impl Tree {
 
     fn command(&self, euid: u32, limit: &Limit) -> Option<Result<Reply, AttachError>> {
         let fs = RootedFs::new(&self.0);
-        let attach = Attach { fs: &fs, clock: &SystemClock, sleeper: &SystemSleeper, euid: me() };
+        let attach = Attach { fs: &fs, clock: &SystemClock, sleeper: &SystemSleeper, euid: me(), attachable: &|| true };
         attach.command(PID, &status(euid), "VM.native_memory summary", limit)
     }
 
@@ -109,6 +109,34 @@ fn leaves_to_jcmd_what_it_cannot_reach_safely() {
     let t = Tree::new();
     std::fs::create_dir(t.tmp().join(".java_pid7")).expect("dir");
     assert!(t.command(me(), &Limit::default()).is_none());
+}
+
+/// A JVM started with `-XX:+DisableAttachMechanism` passes every other check. The process is this
+/// one, which ignores nothing: a signal would end the test run.
+#[test]
+fn a_jvm_with_attach_turned_off_is_not_signalled() {
+    let t = Tree::new();
+    let pid = i64::from(std::process::id());
+    let tmp = t.0.join(format!("proc/{pid}/root/tmp"));
+    std::fs::create_dir_all(&tmp).expect("tmp");
+    let maps = b"7f00-7f01 r-xp 0 08:01 9  /usr/lib/jvm/lib/server/libjvm.so\n";
+    spectra_base::fsutil::write_file_atomic(&t.0.join(format!("proc/{pid}/maps")), maps, 0o644).expect("maps");
+    let text = format!("Uid:\t{0}\t{0}\t{0}\t{0}\nSigCgt:\t2000000181005ccf\n", me());
+    let path = format!("/proc/{pid}/status");
+    let status = ProcStatus::read(&crate::testfs::MapFs::new([(path.as_str(), text.as_bytes())]), pid).expect("status");
+    assert!(status.catches(SIGQUIT));
+
+    let fs = RootedFs::new(&t.0);
+    let asked = AtomicU32::new(0);
+    let refuses = || {
+        asked.fetch_add(1, Ordering::Relaxed);
+        false
+    };
+    let attach = Attach { fs: &fs, clock: &SystemClock, sleeper: &SystemSleeper, euid: me(), attachable: &refuses };
+    assert!(attach.command(pid, &status, "VM.version", &Limit::default()).is_none());
+    assert_eq!(asked.load(Ordering::Relaxed), 1, "the other checks passed");
+    let left = RootedFs::new(&tmp).read_dir(Path::new("/")).expect("tmp");
+    assert!(left.is_empty(), "no trigger file: {left:?}");
 }
 
 #[test]

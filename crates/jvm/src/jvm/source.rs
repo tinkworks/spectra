@@ -210,8 +210,13 @@ impl JvmSource for HostJvms {
             return None;
         }
         let fs = self.fs.as_ref();
-        let attach =
-            super::attach_socket::Attach { fs, clock: self.clock.as_ref(), sleeper: self.sleeper.as_ref(), euid: procscan::self_euid(fs)? };
+        let attach = super::attach_socket::Attach {
+            fs,
+            clock: self.clock.as_ref(),
+            sleeper: self.sleeper.as_ref(),
+            euid: procscan::self_euid(fs)?,
+            attachable: &|| self.counters(pid).is_some_and(|c| c.attachable()),
+        };
         attach.command(pid, &ProcStatus::read(fs, pid)?, command, limit)
     }
 }

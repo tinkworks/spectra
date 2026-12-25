@@ -175,6 +175,13 @@ impl Counters {
         })
     }
 
+    /// Whether the JVM says it serves attach requests. One started with
+    /// `-XX:+DisableAttachMechanism` does not, and answers `SIGQUIT` with a thread dump on its own
+    /// stdout.
+    pub fn attachable(&self) -> bool {
+        matches!(self.0.get("sun.rt.jvmCapabilities"), Some(Value::Text(c)) if c.starts_with('1'))
+    }
+
     /// What `jps -l` prints after the pid: the Java command line up to its first space.
     pub fn main_class(&self) -> String {
         match self.0.get("sun.rt.javaCommand") {

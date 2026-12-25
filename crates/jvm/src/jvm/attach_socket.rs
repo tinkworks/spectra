@@ -61,6 +61,9 @@ pub(super) struct Attach<'a> {
     pub sleeper: &'a dyn Sleeper,
     /// This process's effective uid.
     pub euid: u32,
+    /// Whether the JVM's counters say it serves attach requests ([`super::perfdata::Counters::attachable`]);
+    /// asked only before signalling it.
+    pub attachable: &'a dyn Fn() -> bool,
 }
 
 impl Attach<'_> {
@@ -100,8 +103,9 @@ impl Attach<'_> {
     /// Asks the JVM to open its socket and waits for it.
     fn open(&self, pid: i64, proc: &ProcStatus, tmp: &str, socket: &Path, deadline: &Deadline<'_>) -> Option<Result<(), AttachError>> {
         // SIGQUIT ends a process that does not catch it, and a Go program that does: only a
-        // process that catches it and has HotSpot loaded gets one.
-        if !proc.catches(SIGQUIT) || !maps_libjvm(self.fs, pid) {
+        // process that catches it and has HotSpot loaded gets one. A JVM with attach turned off
+        // would print a thread dump into its own output; jcmd refuses it without a signal.
+        if !proc.catches(SIGQUIT) || !maps_libjvm(self.fs, pid) || !(self.attachable)() {
             return None;
         }
         let trigger = self.fs.host_path(Path::new(&format!("{tmp}/.attach_pid{}", proc.ns_pid)))?;

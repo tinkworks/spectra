@@ -20,6 +20,7 @@ fn counters_equal_what_jstat_printed() {
         assert_eq!(c.gc_stats(), Some(parse_gc_stats(gc).expect(name)), "{name}");
         assert_eq!(c.class_stats(), Some(parse_class_stats(class).expect(name)), "{name}");
         assert_eq!(c.main_class(), "Churn", "{name}");
+        assert!(c.attachable(), "{name}");
     }
 }
 
@@ -58,6 +59,7 @@ fn reads_the_jvms_byte_order_and_skips_unknown_types() {
     // No tick frequency: times cannot be told, so jstat is asked.
     assert_eq!(c.gc_stats(), None);
     assert_eq!(Counters::default().main_class(), "Unknown");
+    assert!(!c.attachable(), "a JVM that does not say so");
 }
 
 #[test]
