@@ -5,7 +5,8 @@
 on or connected from that local port; paths list processes holding the file open
 (with fd mode), as their cwd, or as their executable; a pid shows its user,
 executable and start time. Every owner includes its parent chain up to pid 1.
-macOS uses `lsof`, Linux uses `ss` and `/proc`. Without root only your own
+macOS uses `lsof`, Linux uses netlink `sock_diag` (`ss` where netlink is
+blocked) and `/proc`. Without root only your own
 processes are visible, and the output says the result may be incomplete. Exit
 codes: 0 owner found, 1 error, 2 usage, 3 no owner found.
 

@@ -9,8 +9,10 @@ use std::time::Duration;
 use spectra_base::clock::{FakeClock, Sleeper};
 use spectra_base::hostos::Kind;
 use spectra_base::proc::{CancelToken, FakeRunner, match_exact, match_prefix};
+use spectra_sys::kernel::NoKernel;
 
 use super::*;
+use crate::testfs::MapFs;
 
 const MS: i64 = 1_000_000;
 const S: i64 = 1_000 * MS;
@@ -640,7 +642,7 @@ fn sampler_for_linux() {
     assert_eq!((src.basis, src.tool, src.measures, src.step, src.min_interval), (BASIS_SS_TCP, "ss", false, 0, MIN_SS_INTERVAL));
     let f = FakeRunner::new();
     f.on_stdout(match_exact("ss", &["-tinpeH"]), SS_SAMPLE);
-    let cs = ss_sample(&f, CancelToken::new()).expect("counters");
+    let cs = ss_sample(&NoKernel, &MapFs::default(), &f, CancelToken::new()).expect("counters");
     assert_eq!(cs.len(), 2, "loopback sockets dropped");
     assert_eq!(
         (cs[0].pid, cs[0].r#in, cs[0].out, cs[0].remote.as_str(), cs[0].socket.as_str()),
@@ -652,7 +654,7 @@ fn sampler_for_linux() {
     );
     let missing = FakeRunner::new();
     missing.on_error(match_prefix("ss", &[]), "exec: \"ss\": executable file not found in $PATH");
-    let e = ss_sample(&missing, CancelToken::new()).expect_err("missing");
+    let e = ss_sample(&NoKernel, &MapFs::default(), &missing, CancelToken::new()).expect_err("missing");
     assert!(e.missing && e.message.contains("ss"), "{e:?}");
 }
 
@@ -670,7 +672,7 @@ fn ss_cookie_identifies_socket() {
         .map(|o| {
             let f = FakeRunner::new();
             f.on_stdout(match_exact("ss", &["-tinpeH"]), o.clone());
-            at(ss_sample(&f, CancelToken::new()).expect("ss"))
+            at(ss_sample(&NoKernel, &MapFs::default(), &f, CancelToken::new()).expect("ss"))
         })
         .collect();
     let rep = summarize(&trace(steps, S, 2 * S), None, 0);

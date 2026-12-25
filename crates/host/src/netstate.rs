@@ -11,7 +11,7 @@
 mod connections;
 mod csv;
 mod linux;
-mod sockdiag;
+pub(crate) mod sockdiag;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;

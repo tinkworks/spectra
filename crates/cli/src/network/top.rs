@@ -212,11 +212,11 @@ pub fn collect(ctx: &Ctx, opts: &Options, mut progress: Progress<'_>) -> Result<
 fn run_window(ctx: &Ctx, src: &Source, opts: &Options, scope: &Scope, tick: Option<Emit<'_>>) -> Result<nettop::Trace, nettop::Error> {
     let interrupt = ctx.interrupt.as_ref();
     let cancelled = || interrupt.raised();
-    let runner = ctx.runner.as_ref();
+    let (kernel, fs, runner) = (ctx.kernel.as_ref(), ctx.fs.as_ref(), ctx.runner.as_ref());
     let collect = if src.measures {
         Collect::Measure(Box::new(move |d| nettop::with_cancel(&cancelled, |tok| nettop::nettop_measure(runner, d, tok))))
     } else {
-        Collect::Sample(Box::new(move || nettop::with_cancel(&cancelled, |tok| nettop::ss_sample(runner, tok))))
+        Collect::Sample(Box::new(move || nettop::with_cancel(&cancelled, |tok| nettop::ss_sample(kernel, fs, runner, tok))))
     };
     let start = scope.start.clone();
     let cfg = Config {

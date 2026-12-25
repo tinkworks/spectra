@@ -6,13 +6,14 @@ answers "who is using the network right now?". On macOS each interval is one
 what every flow moved in it, including flows that opened and closed inside it;
 nettop's delay is whole seconds, so `--interval` and `--duration` are rounded
 up to whole seconds, and an interval cut short by Ctrl-C is dropped. On Linux
-it diffs per-socket TCP counters from `ss -tinpeH` (`bytes_received` in,
-`bytes_acked` out, keyed by the socket's `sk:` cookie, or by local/remote
-address when ss prints none) sampled on fixed deadlines; a socket first seen
-after the baseline sample counts its whole counter, since ss counters start at
-0 when the socket opens. Each ss poll is bounded by 10s and ends at once on
-Ctrl-C, and `--interval` must be at least 100ms on Linux (exit 2 otherwise). It
-prints one line per interval with
+it diffs the kernel's per-socket TCP counters (`bytes_received` in,
+`bytes_acked` out, keyed by the socket's cookie) from netlink `sock_diag`,
+sampled on fixed deadlines; a socket first seen after the baseline sample
+counts its whole counter, since the counters start at 0 when the socket opens.
+Where netlink is blocked (a sandbox) it polls `ss -tinpeH` for the same
+counters, keyed by local/remote address when ss prints no `sk:` cookie; each ss
+poll is bounded by 10s and ends at once on Ctrl-C. `--interval` must
+be at least 100ms on Linux (exit 2 otherwise). It prints one line per interval with
 the total in/out rate, and ends with a table ranking processes by bytes moved:
 bytes in/out, average and peak rates, user, working directory, and up to 3
 remote endpoints (on Linux the remotes whose sockets moved the most bytes

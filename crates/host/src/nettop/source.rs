@@ -1,5 +1,6 @@
 //! Where a basis's counters come from (Go's `Source`, `SourceFor`, `nettopMeasurer` and
-//! `ssSampler`): `nettop` measuring each interval on macOS, `ss` polled on Linux. Each run of the
+//! `ssSampler`): `nettop` measuring each interval on macOS, the kernel's socket counters polled on
+//! Linux (netlink `sock_diag`, or `ss` where netlink is unavailable). Each run of the
 //! tool dies with the window: [`with_cancel`] turns the `cancelled` check into the run's
 //! [`CancelToken`].
 
@@ -7,8 +8,10 @@ use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use spectra_base::fs::Fs;
 use spectra_base::hostos::{Kind, Unsupported};
 use spectra_base::proc::{CancelToken, Cmd, Runner};
+use spectra_sys::kernel::Kernel;
 
 use super::{BASIS_NETTOP, BASIS_SS_TCP, Counter, SECOND, SampleError};
 use crate::netstate::{self, SocketBytes};
@@ -89,10 +92,11 @@ pub fn nettop_measure(runner: &dyn Runner, interval: i64, token: CancelToken) ->
         .collect())
 }
 
-/// Go's `ssSampler`: one `ss -tinpeH` poll under [`SS_TIMEOUT`], loopback sockets dropped.
-pub fn ss_sample(runner: &dyn Runner, token: CancelToken) -> Result<Vec<Counter>, SampleError> {
+/// Go's `ssSampler`: one poll of the socket counters, loopback sockets dropped. `ss` runs, under
+/// [`SS_TIMEOUT`], only when `kernel` cannot answer.
+pub fn ss_sample(kernel: &dyn Kernel, fs: &dyn Fs, runner: &dyn Runner, token: CancelToken) -> Result<Vec<Counter>, SampleError> {
     let template = Cmd::default().timeout(SS_TIMEOUT).cancel(token);
-    let socks = netstate::collect_socket_bytes(runner, &template).map_err(SampleError::from_tool)?;
+    let socks = netstate::collect_socket_bytes(kernel, fs, runner, &template).map_err(SampleError::from_tool)?;
     Ok(socks
         .into_iter()
         .filter(|s| !is_loopback(&s.remote_addr))

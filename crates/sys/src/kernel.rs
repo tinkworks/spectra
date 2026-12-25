@@ -31,6 +31,9 @@ impl Proto {
 pub const TCP_ESTABLISHED: u8 = 1;
 pub const TCP_CLOSE: u8 = 7;
 pub const TCP_LISTEN: u8 = 10;
+/// The state bits `ss` shows without `-l` or `-a`: every state but `SYN_RECV`, `TIME_WAIT`,
+/// `CLOSE` and `LISTEN`.
+pub const CONNECTED_STATES: u32 = 0xffe & !(1 << 3 | 1 << 6 | 1 << TCP_CLOSE | 1 << TCP_LISTEN);
 
 /// One IPv4 or IPv6 socket from an `inet_diag` dump.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,6 +52,13 @@ pub struct InetSocket {
     pub uid: u32,
     /// The socket inode, as `/proc/<pid>/fd/*` links name it (`socket:[<inode>]`).
     pub inode: u64,
+    /// The kernel's identity of the socket (`ss`'s `sk:`), never reused while the host is up.
+    pub cookie: u64,
+    /// `tcpi_bytes_acked`: bytes sent and acknowledged. Only [`Kernel::tcp_traffic`] fills it; 0
+    /// elsewhere and on a kernel without the counter.
+    pub bytes_acked: u64,
+    /// `tcpi_bytes_received`, as `bytes_acked`.
+    pub bytes_received: u64,
 }
 
 /// The `statvfs` fields a volume listing needs.
@@ -69,6 +79,8 @@ pub struct FsStat {
 pub trait Kernel: Send + Sync {
     /// Every IPv4 then IPv6 socket of `proto` whose state bit (`1 << state`) is set in `states`.
     fn inet_sockets(&self, proto: Proto, states: u32) -> io::Result<Vec<InetSocket>>;
+    /// [`Kernel::inet_sockets`] of TCP with each socket's byte counters.
+    fn tcp_traffic(&self, states: u32) -> io::Result<Vec<InetSocket>>;
     /// `statvfs(path)`.
     fn statvfs(&self, path: &str) -> io::Result<FsStat>;
 }
@@ -83,6 +95,10 @@ pub struct NoKernel;
 
 impl Kernel for NoKernel {
     fn inet_sockets(&self, _: Proto, _: u32) -> io::Result<Vec<InetSocket>> {
+        Err(unsupported("sock_diag"))
+    }
+
+    fn tcp_traffic(&self, _: u32) -> io::Result<Vec<InetSocket>> {
         Err(unsupported("sock_diag"))
     }
 
@@ -103,6 +119,10 @@ impl Kernel for FixedKernel {
     fn inet_sockets(&self, proto: Proto, states: u32) -> io::Result<Vec<InetSocket>> {
         let all = self.sockets.as_ref().ok_or_else(|| unsupported("sock_diag"))?;
         Ok(all.iter().filter(|s| s.proto == proto && states & (1 << s.state) != 0).cloned().collect())
+    }
+
+    fn tcp_traffic(&self, states: u32) -> io::Result<Vec<InetSocket>> {
+        self.inet_sockets(Proto::Tcp, states)
     }
 
     fn statvfs(&self, path: &str) -> io::Result<FsStat> {
@@ -143,13 +163,22 @@ impl Kernel for HostKernel {
     fn inet_sockets(&self, proto: Proto, states: u32) -> io::Result<Vec<InetSocket>> {
         #[cfg(target_os = "linux")]
         {
-            let mut out = linux::dump(libc::AF_INET as u8, proto, states)?;
-            out.extend(linux::dump(libc::AF_INET6 as u8, proto, states)?);
-            Ok(out)
+            linux::dump_both(proto, states, 0)
         }
         #[cfg(not(target_os = "linux"))]
         {
             NoKernel.inet_sockets(proto, states)
+        }
+    }
+
+    fn tcp_traffic(&self, states: u32) -> io::Result<Vec<InetSocket>> {
+        #[cfg(target_os = "linux")]
+        {
+            linux::dump_both(Proto::Tcp, states, EXT_TCP_INFO)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            NoKernel.tcp_traffic(states)
         }
     }
 
@@ -174,11 +203,17 @@ const NLM_F_DUMP: u16 = 0x300;
 const AF_INET: u8 = 2;
 const AF_INET6: u8 = 10;
 const INET_DIAG_MSG_LEN: usize = 72;
+const INET_DIAG_INFO: u16 = 2;
 const INET_DIAG_SKV6ONLY: u16 = 11;
+/// The `idiag_ext` bit asking for `tcp_info` ([`INET_DIAG_INFO`]).
+pub const EXT_TCP_INFO: u8 = 1 << (INET_DIAG_INFO - 1);
+/// Offsets in `struct tcp_info` (`include/uapi/linux/tcp.h`), which only ever grows at its end.
+const TCPI_BYTES_ACKED: usize = 120;
+const TCPI_BYTES_RECEIVED: usize = 128;
 
 /// A `SOCK_DIAG_BY_FAMILY` dump request (`nlmsghdr` + `inet_diag_req_v2`, all sockets of
-/// `family`/`proto` in `states`).
-pub fn sock_diag_request(family: u8, proto: Proto, states: u32, seq: u32) -> Vec<u8> {
+/// `family`/`proto` in `states`), with the attributes `ext` asks for.
+pub fn sock_diag_request(family: u8, proto: Proto, states: u32, ext: u8, seq: u32) -> Vec<u8> {
     let len = NLMSG_HDRLEN + 56;
     let mut b = Vec::with_capacity(len);
     b.extend_from_slice(&(len as u32).to_ne_bytes());
@@ -186,7 +221,7 @@ pub fn sock_diag_request(family: u8, proto: Proto, states: u32, seq: u32) -> Vec
     b.extend_from_slice(&(NLM_F_REQUEST | NLM_F_DUMP).to_ne_bytes());
     b.extend_from_slice(&seq.to_ne_bytes());
     b.extend_from_slice(&0u32.to_ne_bytes());
-    b.extend_from_slice(&[family, proto.ipproto(), 0, 0]);
+    b.extend_from_slice(&[family, proto.ipproto(), ext, 0]);
     b.extend_from_slice(&states.to_ne_bytes());
     b.resize(len, 0); // an all-zero inet_diag_sockid matches every socket
     b
@@ -255,6 +290,9 @@ fn parse_diag_msg(b: &[u8], proto: Proto) -> Option<InetSocket> {
         v6only: false,
         uid: u32_at(b, 64),
         inode: u64::from(u32_at(b, 68)),
+        cookie: u64::from(u32_at(b, 48)) << 32 | u64::from(u32_at(b, 44)),
+        bytes_acked: 0,
+        bytes_received: 0,
     };
     let mut off = INET_DIAG_MSG_LEN;
     while off + 4 <= b.len() {
@@ -265,6 +303,10 @@ fn parse_diag_msg(b: &[u8], proto: Proto) -> Option<InetSocket> {
         }
         if akind == INET_DIAG_SKV6ONLY && alen > 4 {
             s.v6only = b[off + 4] != 0;
+        } else if akind == INET_DIAG_INFO {
+            let info = &b[off + 4..off + alen];
+            s.bytes_acked = u64_at(info, TCPI_BYTES_ACKED).unwrap_or(0);
+            s.bytes_received = u64_at(info, TCPI_BYTES_RECEIVED).unwrap_or(0);
         }
         off += align4(alen);
     }
@@ -273,6 +315,11 @@ fn parse_diag_msg(b: &[u8], proto: Proto) -> Option<InetSocket> {
 
 fn u32_at(b: &[u8], at: usize) -> u32 {
     u32::from_ne_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
+}
+
+/// `None` past the end: an older kernel's `tcp_info` is shorter.
+fn u64_at(b: &[u8], at: usize) -> Option<u64> {
+    b.get(at..at + 8)?.try_into().ok().map(u64::from_ne_bytes)
 }
 
 fn align4(n: usize) -> usize {
@@ -286,8 +333,15 @@ mod linux {
 
     use super::{InetSocket, Proto, parse_sock_diag, sock_diag_request};
 
+    /// The IPv4 then the IPv6 sockets.
+    pub(super) fn dump_both(proto: Proto, states: u32, ext: u8) -> io::Result<Vec<InetSocket>> {
+        let mut out = dump(libc::AF_INET as u8, proto, states, ext)?;
+        out.extend(dump(libc::AF_INET6 as u8, proto, states, ext)?);
+        Ok(out)
+    }
+
     /// One family's dump over a fresh `NETLINK_SOCK_DIAG` socket.
-    pub(super) fn dump(family: u8, proto: Proto, states: u32) -> io::Result<Vec<InetSocket>> {
+    fn dump(family: u8, proto: Proto, states: u32, ext: u8) -> io::Result<Vec<InetSocket>> {
         // SAFETY: socket has no memory preconditions; the result is checked before use.
         let raw = unsafe { libc::socket(libc::AF_NETLINK, libc::SOCK_RAW | libc::SOCK_CLOEXEC, libc::NETLINK_SOCK_DIAG) };
         if raw < 0 {
@@ -295,7 +349,7 @@ mod linux {
         }
         // SAFETY: `raw` is a socket this function just opened and nothing else owns.
         let fd = unsafe { OwnedFd::from_raw_fd(raw) };
-        let req = sock_diag_request(family, proto, states, 1);
+        let req = sock_diag_request(family, proto, states, ext, 1);
         // SAFETY: an all-zero sockaddr_nl addresses the kernel (pid 0, no groups).
         let mut kernel: libc::sockaddr_nl = unsafe { std::mem::zeroed() };
         kernel.nl_family = libc::AF_NETLINK as libc::sa_family_t;

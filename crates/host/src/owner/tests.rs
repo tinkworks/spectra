@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
@@ -10,6 +11,7 @@ use spectra_base::fs::{DirEntry, FileInfo, FileType, Fs};
 use spectra_base::gojson::GoTime;
 use spectra_base::hostos::Kind;
 use spectra_base::proc::{FakeRunner, Output, match_exact, match_prefix};
+use spectra_sys::kernel::{FixedKernel, InetSocket, Proto, TCP_CLOSE, TCP_ESTABLISHED, TCP_LISTEN};
 
 use super::net::{lsof_name_spellings, lsof_path_holders, lsof_port_holders, parse_lsof_f, parse_ss};
 use super::procfs::{parse_unix_line, proc_path_holders, unix_socket_links};
@@ -198,11 +200,23 @@ struct Rig {
     self_pid: i64,
     exclude_pid: i64,
     procs: Vec<Info>,
+    /// Without sockets, port lookups run `ss`.
+    kernel: FixedKernel,
 }
 
 impl Rig {
     fn new(os: Kind, fs: FakeFs) -> Rig {
-        Rig { os, runner: FakeRunner::new(), fs, is_root: false, uid: 0, self_pid: 0, exclude_pid: 0, procs: fake_procs() }
+        Rig {
+            os,
+            runner: FakeRunner::new(),
+            fs,
+            is_root: false,
+            uid: 0,
+            self_pid: 0,
+            exclude_pid: 0,
+            procs: fake_procs(),
+            kernel: FixedKernel::default(),
+        }
     }
 
     fn root(mut self) -> Rig {
@@ -217,6 +231,7 @@ impl Rig {
             os: self.os,
             runner: &self.runner,
             fs: &self.fs,
+            kernel: &self.kernel,
             proc_fs: "",
             is_root: self.is_root,
             uid: self.uid,
@@ -389,6 +404,67 @@ fn find_linux_port_needs_root() {
     rig.is_root = true;
     let res = rig.find(&tgt).expect("find");
     assert!(!res.incomplete && res.hint.is_empty(), "root result is complete: {res:?}");
+}
+
+/// The sockets behind [`contract/cases/owner/json-linux-port`]'s recorded `ss` output, and the
+/// `/proc` that names their holders.
+#[test]
+fn linux_port_from_sock_diag_matches_the_recorded_ss_output() {
+    let sock = |proto, state, local: &str, remote: &str, inode, v6only| {
+        let (l, r): (SocketAddr, SocketAddr) = (local.parse().expect("local"), remote.parse().expect("remote"));
+        InetSocket {
+            proto,
+            state,
+            local: l.ip(),
+            local_port: l.port(),
+            remote: r.ip(),
+            remote_port: r.port(),
+            ifindex: 0,
+            v6only,
+            uid: 1000,
+            inode,
+            cookie: 1,
+            bytes_acked: 0,
+            bytes_received: 0,
+        }
+    };
+    let mut native = Rig::new(
+        Kind::Linux,
+        FakeFs {
+            dirs: dirs([("/proc", vec!["102", "101", "self"]), ("/proc/101/fd", vec!["6"]), ("/proc/102/fd", vec!["9", "6"])]),
+            links: map([("/proc/101/fd/6", "socket:[1]"), ("/proc/102/fd/6", "socket:[1]"), ("/proc/102/fd/9", "socket:[3]")]),
+            files: map([("/proc/101/comm", "python3\n"), ("/proc/102/comm", "node\n")]),
+            ..FakeFs::default()
+        },
+    );
+    native.kernel.sockets = Some(vec![
+        sock(Proto::Tcp, TCP_LISTEN, "0.0.0.0:8080", "0.0.0.0:0", 1, false),
+        sock(Proto::Tcp, TCP_ESTABLISHED, "10.0.0.2:8080", "10.0.0.9:4444", 3, false),
+        // Held by nobody visible, so the answer is incomplete.
+        sock(Proto::Tcp, TCP_LISTEN, "[::]:8080", "[::]:0", 2, true),
+        sock(Proto::Udp, TCP_CLOSE, "[::]:53", "[::]:0", 4, false),
+    ]);
+
+    #[derive(serde::Deserialize)]
+    struct Call {
+        args: Vec<String>,
+        stdout: String,
+    }
+    let calls: Vec<Call> =
+        serde_json::from_str(include_str!("../../../../contract/cases/owner/json-linux-port/calls.json")).expect("calls");
+    let old = Rig::new(Kind::Linux, FakeFs::default());
+    for c in &calls {
+        let args: Vec<&str> = c.args.iter().map(String::as_str).collect();
+        // The recording names pid 102 after argv; comm is what ss and /proc report.
+        old.runner.on(match_exact("ss", &args), ok(&c.stdout.replace("python3\",pid=102", "node\",pid=102")));
+    }
+    for t in [port_target(":8080", 8080), Target { proto: "udp".into(), ..port_target("udp:53", 53) }] {
+        let got = native.find(&t).expect("sock_diag");
+        assert_eq!(got, old.find(&t).expect("ss"), "{t:?}");
+        assert!(got.incomplete);
+    }
+    assert_eq!(native.find(&port_target(":8080", 8080)).expect("sock_diag").holders.len(), 3);
+    assert!(native.runner.calls().is_empty(), "no ss when netlink answers: {:?}", native.runner.calls());
 }
 
 // Go: TestFindDarwinPortAndPath.
@@ -886,6 +962,7 @@ fn under_deadline() {
         os: Kind::Linux,
         runner: &rig.runner,
         fs: &rig.fs,
+        kernel: &rig.kernel,
         proc_fs: "",
         is_root: false,
         uid: 501,

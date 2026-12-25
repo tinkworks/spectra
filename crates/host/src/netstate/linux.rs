@@ -8,6 +8,7 @@ use std::path::Path;
 use spectra_base::env::Env;
 use spectra_base::fs::Fs;
 use spectra_base::proc::{Cmd, Runner};
+use spectra_sys::kernel::Kernel;
 
 use super::{HOSTS_DEFAULTS_LINUX, Host, ListeningPort, ProxyConfig, State, ToolError, atoi_lossy, read_hosts_overrides, tool_output};
 
@@ -167,7 +168,7 @@ pub fn parse_ss_listen(out: &str, proto: &str) -> Vec<ListeningPort> {
     ports
 }
 
-/// One TCP socket's cumulative counters from `ss -tinpeH`.
+/// One TCP socket's cumulative counters, as `ss -tinpeH` prints them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SocketBytes {
     pub pid: i64,
@@ -186,9 +187,13 @@ pub struct SocketBytes {
 /// Go's `SocketBytesArgs`.
 pub const SOCKET_BYTES_ARGS: &[&str] = &["-tinpeH"];
 
-/// Go's `CollectSocketBytes`: per-socket TCP counters. `template` carries the timeout and
-/// cancel token; its name and arguments are replaced.
-pub fn collect_socket_bytes(runner: &dyn Runner, template: &Cmd) -> Result<Vec<SocketBytes>, ToolError> {
+/// Go's `CollectSocketBytes`: per-socket TCP counters from netlink `sock_diag`, or from `ss` when
+/// `kernel` has none. `template` carries `ss`'s timeout and cancel token; its name and arguments
+/// are replaced.
+pub fn collect_socket_bytes(kernel: &dyn Kernel, fs: &dyn Fs, runner: &dyn Runner, template: &Cmd) -> Result<Vec<SocketBytes>, ToolError> {
+    if let Ok(socks) = super::sockdiag::socket_bytes(kernel, fs, "/proc") {
+        return Ok(socks);
+    }
     let mut cmd = template.clone();
     cmd.name = "ss".to_string();
     cmd.args = SOCKET_BYTES_ARGS.iter().map(|s| (*s).to_string()).collect();
