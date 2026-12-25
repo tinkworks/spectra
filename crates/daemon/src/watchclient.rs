@@ -8,11 +8,11 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use serde_json::value::RawValue;
 use spectra_base::clock::{Clock, SystemClock, elapsed};
 use spectra_base::env::Env;
 use spectra_base::gojson::GoTime;
 use spectra_host::spawnorigin::{Query, Response};
+use spectra_protocol::RawJson;
 
 use crate::client::{CallError, Client, check_version};
 use crate::hostwatch::{Alert, Event, LabeledAlert, METHOD_PROCESS_ORIGINS, Sample};
@@ -198,10 +198,10 @@ impl WatchClient {
         mut on_event: impl FnMut(Event),
         mut on_sample: impl FnMut(Sample),
     ) -> Result<(), String> {
-        let (tx, rx) = mpsc::sync_channel::<(String, Option<Box<RawValue>>)>(32);
+        let (tx, rx) = mpsc::sync_channel::<(String, Option<RawJson>)>(32);
         let tx = Mutex::new(tx);
         self.c.on_notification(move |method, params| {
-            let msg = (method.to_string(), params.map(|p| p.to_owned()));
+            let msg = (method.to_string(), params.cloned());
             // Blocks while the consumer is behind; fails once it has gone.
             let _ = tx.lock().unwrap_or_else(PoisonError::into_inner).send(msg);
         });
@@ -214,7 +214,7 @@ impl WatchClient {
         &self,
         stop: &Stop,
         samples: bool,
-        rx: &mpsc::Receiver<(String, Option<Box<RawValue>>)>,
+        rx: &mpsc::Receiver<(String, Option<RawJson>)>,
         on_event: &mut dyn FnMut(Event),
         on_sample: &mut dyn FnMut(Sample),
     ) -> Result<(), String> {
@@ -234,7 +234,7 @@ impl WatchClient {
                 return Ok(());
             }
             match rx.recv_timeout(Duration::from_millis(50)) {
-                Ok((method, data)) => deliver(&method, data.as_deref(), on_event, on_sample)?,
+                Ok((method, data)) => deliver(&method, data.as_ref(), on_event, on_sample)?,
                 Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {}
             }
             let now = clock.now();
@@ -256,16 +256,11 @@ impl WatchClient {
     }
 }
 
-fn deliver(
-    method: &str,
-    data: Option<&RawValue>,
-    on_event: &mut dyn FnMut(Event),
-    on_sample: &mut dyn FnMut(Sample),
-) -> Result<(), String> {
-    let text = data.map_or("null", RawValue::get);
+fn deliver(method: &str, data: Option<&RawJson>, on_event: &mut dyn FnMut(Event), on_sample: &mut dyn FnMut(Sample)) -> Result<(), String> {
+    let text = data.map_or("null".into(), RawJson::text);
     match method {
-        "alerts.event" => on_event(serde_json::from_str::<Event>(text).map_err(|e| format!("decode alert event: {e}"))?),
-        "watch.sample" => on_sample(serde_json::from_str::<Sample>(text).map_err(|e| format!("decode watch sample: {e}"))?),
+        "alerts.event" => on_event(serde_json::from_str::<Event>(&text).map_err(|e| format!("decode alert event: {e}"))?),
+        "watch.sample" => on_sample(serde_json::from_str::<Sample>(&text).map_err(|e| format!("decode watch sample: {e}"))?),
         _ => {}
     }
     Ok(())

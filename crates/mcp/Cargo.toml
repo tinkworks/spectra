@@ -23,6 +23,7 @@ spectra-base = { workspace = true }
 spectra-cli = { workspace = true }
 # `process history` asks the running daemon.
 spectra-daemon = { workspace = true }
+spectra-protocol = { workspace = true }
 # The state tools read the collectors' own types (network state, launchd, install log).
 spectra-host = { workspace = true }
 # The jvm tool reads the JDK tools' own types (GC stats, agent client, flamegraph options).

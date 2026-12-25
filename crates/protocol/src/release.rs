@@ -371,8 +371,7 @@ fn decode_strict<T: GoStruct>(data: &[u8], check: SyntaxCheck<'_>) -> Result<T, 
         None => return Err(decode("EOF".to_string())),
     }
     let end = stream.byte_offset();
-    let text = crate::godecode::lossy_per_byte(&data[..end]);
-    let value = crate::godecode::from_valid_strict::<T>(&text).map_err(decode)?;
+    let value = crate::godecode::from_valid_strict::<T>(&data[..end]).map_err(decode)?;
     match stream.next() {
         None => Ok(value),
         Some(Ok(_)) => Err(ReleaseError::other("trailing JSON value")),
@@ -409,6 +408,7 @@ impl GoStruct for Manifest {
 /// an error, and a string must be RFC 3339 (escapes are not decoded).
 fn time_field(v: &Node<'_>, dst: &mut Timestamp) -> Result<(), String> {
     let raw = v.raw;
+    let raw = crate::godecode::lossy_per_byte(raw);
     if raw == "null" {
         return Ok(());
     }

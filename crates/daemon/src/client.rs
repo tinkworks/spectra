@@ -15,6 +15,7 @@ use std::time::Duration;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
+use spectra_protocol::{RawJson, raw_member};
 
 use crate::jsonrpc;
 use crate::paths::Paths;
@@ -29,7 +30,7 @@ pub struct RpcError {
     pub message: String,
     /// The error's optional structured detail.
     #[serde(default)]
-    pub data: Option<Box<RawValue>>,
+    pub data: Option<RawJson>,
 }
 
 impl fmt::Display for RpcError {
@@ -95,8 +96,8 @@ pub fn check_version(st: &StatusResult, client_version: &str) -> Result<(), Stri
     Ok(())
 }
 
-type Reply = Result<Option<Box<RawValue>>, RpcError>;
-type NotifyFn = Arc<dyn Fn(&str, Option<&RawValue>) + Send + Sync>;
+type Reply = Result<Option<RawJson>, RpcError>;
+type NotifyFn = Arc<dyn Fn(&str, Option<&RawJson>) + Send + Sync>;
 
 struct Shared {
     pending: Mutex<HashMap<u64, mpsc::Sender<Reply>>>,
@@ -146,12 +147,12 @@ impl Client {
         let write = stream.try_clone()?;
         let shared =
             Arc::new(Shared { pending: Mutex::new(HashMap::new()), closed: AtomicBool::new(false), on_notification: Mutex::new(None) });
-        let (notify_tx, notify_rx) = mpsc::channel::<(NotifyFn, String, Option<Box<RawValue>>)>();
+        let (notify_tx, notify_rx) = mpsc::channel::<(NotifyFn, String, Option<RawJson>)>();
         // Notifications are delivered in read order on their own thread, so a slow callback
         // never holds up replies; callbacks may still be running when a call returns.
         std::thread::spawn(move || {
             for (f, method, params) in notify_rx {
-                f(&method, params.as_deref());
+                f(&method, params.as_ref());
             }
         });
         let reader_shared = Arc::clone(&shared);
@@ -165,13 +166,13 @@ impl Client {
     }
 
     /// Sets the callback that receives server notifications (Go's `OnNotification`).
-    pub fn on_notification(&self, f: impl Fn(&str, Option<&RawValue>) + Send + Sync + 'static) {
+    pub fn on_notification(&self, f: impl Fn(&str, Option<&RawJson>) + Send + Sync + 'static) {
         *lock(&self.shared.on_notification) = Some(Arc::new(f));
     }
 
     /// Calls `method` with already-encoded `params` (omitted when `None`) and returns the raw
     /// result (`None` when the reply carried none), waiting at most `timeout`.
-    pub fn call_raw(&self, method: &str, params: Option<&RawValue>, timeout: Duration) -> Result<Option<Box<RawValue>>, CallError> {
+    pub fn call_raw(&self, method: &str, params: Option<&RawValue>, timeout: Duration) -> Result<Option<RawJson>, CallError> {
         if self.shared.closed.load(Ordering::SeqCst) {
             return Err(CallError::Closed);
         }
@@ -196,7 +197,7 @@ impl Client {
         params: Option<&RawValue>,
         timeout: Duration,
         rx: &mpsc::Receiver<Reply>,
-    ) -> Result<Option<Box<RawValue>>, CallError> {
+    ) -> Result<Option<RawJson>, CallError> {
         #[derive(Serialize)]
         struct Msg<'a> {
             jsonrpc: &'static str,
@@ -231,9 +232,7 @@ impl Client {
         let params = params.map(jsonrpc::to_raw).transpose().map_err(|e| CallError::Send(format!("daemon client marshal: {e}")))?;
         let raw = self.call_raw(method, params.as_deref(), timeout)?;
         match raw {
-            Some(r) if r.get() != "null" => {
-                serde_json::from_str(r.get()).map_err(|e| CallError::Decode(format!("daemon client decode: {e}")))
-            }
+            Some(r) if !r.is_null() => serde_json::from_str(&r.text()).map_err(|e| CallError::Decode(format!("daemon client decode: {e}"))),
             _ => Ok(T::default()),
         }
     }
@@ -270,17 +269,29 @@ struct Incoming {
     #[serde(default)]
     method: String,
     #[serde(default)]
-    params: Option<Box<RawValue>>,
+    params: Option<RawJson>,
     #[serde(default)]
-    result: Option<Box<RawValue>>,
+    result: Option<RawJson>,
     #[serde(default)]
     error: Option<RpcError>,
 }
 
-fn read_loop(stream: UnixStream, shared: &Shared, notify: &mpsc::Sender<(NotifyFn, String, Option<Box<RawValue>>)>) {
+impl Incoming {
+    /// A member that is absent or `null` stays `None`.
+    fn keep(&mut self, line: &[u8]) {
+        let kept = |was: &Option<RawJson>, object: &[u8], key| was.as_ref().and_then(|_| raw_member(object, key));
+        self.params = kept(&self.params, line, "params");
+        self.result = kept(&self.result, line, "result");
+        if let Some(e) = &mut self.error {
+            e.data = raw_member(line, "error").and_then(|error| kept(&e.data, error.as_bytes(), "data"));
+        }
+    }
+}
+
+fn read_loop(stream: UnixStream, shared: &Shared, notify: &mpsc::Sender<(NotifyFn, String, Option<RawJson>)>) {
     let mut r = BufReader::new(stream);
     while let Ok(Some(line)) = jsonrpc::read_message(&mut r) {
-        let Ok(msg) = serde_json::from_slice::<Incoming>(&line) else { continue };
+        let Ok(msg) = jsonrpc::decode::<Incoming>(&line, Incoming::keep) else { continue };
         if !msg.method.is_empty() {
             let f = lock(&shared.on_notification).clone();
             if let Some(f) = f {

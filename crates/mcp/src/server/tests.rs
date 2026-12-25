@@ -384,6 +384,24 @@ fn frames_over_the_limit_end_the_session() {
     assert_eq!(r.next_value().expect_err("cut short"), "unexpected EOF");
 }
 
+/// The Go SDK (v1.8.0) reads each byte of invalid UTF-8 as U+FFFD and goes on (#1287); here it
+/// ended the session.
+#[test]
+fn invalid_utf8_reads_as_the_sdk_reads_it() {
+    let mut r = FrameReader::new(b"{\"a\":\"\xf0\xac|\x80\"}\n[1]\n\x80\n".as_slice());
+    assert_eq!(r.next_value().expect("value").expect("some").get(), "{\"a\":\"\u{fffd}\u{fffd}|\u{fffd}\"}");
+    assert_eq!(r.next_value().expect("value").expect("some").get(), "[1]");
+    assert!(r.next_value().is_err(), "outside a string it is still a syntax error");
+    let mut w = start(Registry::new(), test_config());
+    let line =
+        b"{\"jsonrpc\":\"2.0\",\"id\":\"x\x80\",\"method\":\"tools/call\",\"params\":{\"name\":\"no\xf0\xacpe\",\"arguments\":{}}}\n";
+    w.input.as_mut().expect("input open").write_all(line).expect("write");
+    let reply = w.next(Duration::from_secs(5)).expect("reply");
+    assert_eq!(reply["id"], "x\u{fffd}");
+    assert_eq!(reply["error"]["message"], "unknown tool \"no\u{fffd}\u{fffd}pe\"");
+    w.close().expect("clean end");
+}
+
 /// A `notifications/cancelled` for a served tool kills the JDK command running under it.
 #[test]
 fn cancel_kills_the_command_under_a_served_tool() {

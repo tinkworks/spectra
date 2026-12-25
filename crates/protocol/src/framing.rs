@@ -82,14 +82,19 @@ pub fn write_message<W: Write, T: Serialize + ?Sized>(w: &mut W, value: &T, limi
 }
 
 /// `serde_json`'s compact layout, except that a raw value loses the whitespace between its
-/// tokens: a `RawValue` keeps its input bytes, and a newline there would split the frame.
+/// tokens: a `RawJson` keeps its input bytes, and a newline there would split the frame.
 struct RawCompact;
 
 impl Formatter for RawCompact {
     fn write_raw_fragment<W: ?Sized + Write>(&mut self, writer: &mut W, fragment: &str) -> io::Result<()> {
+        self.write_byte_array(writer, fragment.as_bytes())
+    }
+
+    /// Only a [`RawJson`](crate::RawJson) that isn't UTF-8 serializes as bytes: the value itself.
+    fn write_byte_array<W: ?Sized + Write>(&mut self, writer: &mut W, fragment: &[u8]) -> io::Result<()> {
         let mut out = Vec::with_capacity(fragment.len());
         let (mut in_string, mut escaped) = (false, false);
-        for &b in fragment.as_bytes() {
+        for &b in fragment {
             if in_string {
                 in_string = escaped || b != b'"';
                 escaped = !escaped && b == b'\\';
@@ -134,7 +139,7 @@ mod tests {
         assert!(matches!(read_message(&mut r, 4), Err(FramingError::TooLarge)));
     }
 
-    // Go's decoder reads each byte of invalid UTF-8 as U+FFFD, in a string and in a raw value.
+    // Go's decoder reads each byte of invalid UTF-8 as U+FFFD, in a string and in a raw value's string.
     #[test]
     fn invalid_utf8_decodes_one_replacement_per_byte() {
         let bad: &[u8] = b"\xf0\xac|\x80|\xed\xa0\x80";
@@ -146,19 +151,35 @@ mod tests {
         let line =
             [br#"{"protocol_version":"v1","request_id":"r","operation":"health","params":{"s":""#.as_slice(), bad, br#""}}"#].concat();
         let req = decode_request(&line).expect("request");
-        let params: std::collections::BTreeMap<String, String> = serde_json::from_str(req.params.expect("params").get()).expect("params");
+        let params: std::collections::BTreeMap<String, String> = serde_json::from_str(&req.params.expect("params").text()).expect("params");
         assert_eq!(params["s"], want);
     }
 
     #[test]
     fn raw_values_are_compacted_into_one_line() {
         let raw = serde_json::value::RawValue::from_string("{\n \"ok\" : true,\t\"s\": \"a \\\" b\\\\\" \r\n}".into()).expect("raw");
-        let resp = Response { protocol_version: "v1".into(), request_id: "r".into(), result: Some(raw), error: None };
+        let resp = Response { protocol_version: "v1".into(), request_id: "r".into(), result: Some(raw.into()), error: None };
         let mut out = Vec::new();
         write_message(&mut out, &resp, 1024).expect("write");
         assert_eq!(out, b"{\"protocol_version\":\"v1\",\"request_id\":\"r\",\"result\":{\"ok\":true,\"s\":\"a \\\" b\\\\\"}}\n");
         let line = read_message(&mut io::BufReader::new(&out[..]), 1024).expect("read").expect("line");
         assert!(decode_response(&line).is_ok());
+    }
+
+    // Go's json.Marshal copies a json.RawMessage's invalid UTF-8 (#1287).
+    #[test]
+    fn invalid_utf8_in_a_raw_value_is_written_back_unchanged() {
+        let bad: &[u8] = b"\xf0\xac|\x80|\xed\xa0\x80";
+        let around = |before: &str, after: &str| [before.as_bytes(), bad, after.as_bytes()].concat();
+        let head = r#"{"protocol_version":"v1","request_id":"r","#;
+        let mut out = Vec::new();
+        let req = decode_request(&around(&format!(r#"{head}"operation":"health","params":{{ "s" : ""#), "\" }}")).expect("request");
+        write_message(&mut out, &req, 1024).expect("write");
+        assert_eq!(out, around(&format!(r#"{head}"operation":"health","params":{{"s":""#), "\"}}\n"), "{}", out.escape_ascii());
+        out.clear();
+        let resp = decode_response(&around(&format!(r#"{head}"result":[ ""#), "\" ]}")).expect("response");
+        write_message(&mut out, &resp, 1024).expect("write");
+        assert_eq!(out, around(&format!(r#"{head}"result":[""#), "\"]}\n"), "{}", out.escape_ascii());
     }
 
     #[test]

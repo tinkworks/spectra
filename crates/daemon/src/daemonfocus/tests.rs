@@ -250,7 +250,7 @@ fn process_focus_answers_over_the_socket() {
     let running = RunningServer::start(dir, &server);
     let raw = running.client().call_raw(METHOD_PROCESS_FOCUS, None, Duration::from_secs(5)).expect("call").expect("result");
     assert_eq!(
-        raw.get(),
+        raw.text(),
         r#"{"focused":{"pid":10,"bundle_id":"com.example.10","name":"App10"},"processes":[{"pid":10,"start_time":"1970-01-01T00:00:01Z","last_focused_at":"1970-01-01T00:16:40Z"}]}"#
     );
 }

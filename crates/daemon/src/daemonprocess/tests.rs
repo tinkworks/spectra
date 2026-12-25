@@ -484,7 +484,7 @@ fn updates(client: &Client) -> std_mpsc::Receiver<Snapshot2> {
     client.on_notification(move |method, params| {
         if method == NOTIFY_UPDATE
             && let Some(p) = params
-            && let Ok(s) = serde_json::from_str::<Snapshot2>(p.get())
+            && let Ok(s) = serde_json::from_str::<Snapshot2>(&p.text())
         {
             let _ = tx.send(s);
         }

@@ -6,9 +6,8 @@ use std::borrow::Cow;
 use std::io::BufReader;
 
 use bolero::{TypeGenerator, check};
-use serde_json::value::RawValue;
 use spectra_protocol::{
-    FramingError, MAX_REQUEST_ID_LEN, MAX_TIMEOUT_MS, Operation, Request, VERSION, decode_request, read_message, write_encoded,
+    FramingError, MAX_REQUEST_ID_LEN, MAX_TIMEOUT_MS, Operation, RawJson, Request, VERSION, decode_request, read_message, write_encoded,
     write_message,
 };
 
@@ -61,7 +60,7 @@ impl Req {
         let params = self.params.as_ref().map(|members| {
             let body: Vec<String> = members.iter().map(|(k, v)| format!("\"k{k}\": {v}")).collect();
             let text = if body.is_empty() { "{ }".to_string() } else { format!("{{ {} }}", body.join(", ")) };
-            RawValue::from_string(text).expect("raw")
+            RawJson::from_slice(text.as_bytes()).expect("raw")
         });
         Request {
             protocol_version: VERSION.to_string(),
@@ -93,7 +92,7 @@ fn request_round_trips() {
             (&got.protocol_version, &got.request_id, &got.operation, got.timeout_ms),
             (&req.protocol_version, &req.request_id, &req.operation, req.timeout_ms)
         );
-        let compact = |r: &Request| r.params.as_ref().map(|p| p.get().split_whitespace().collect::<String>());
+        let compact = |r: &Request| r.params.as_ref().map(|p| p.text().split_whitespace().collect::<String>());
         assert_eq!(compact(&got), compact(&req));
     });
 }

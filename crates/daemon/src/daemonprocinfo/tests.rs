@@ -81,7 +81,7 @@ fn rpc_error(e: CallError) -> (i64, String) {
 
 fn call(c: &Client, method: &str, params: &str) -> Result<Value, CallError> {
     let p = raw(params);
-    c.call_raw(method, Some(&p), T).map(|r| r.map_or(Value::Null, |r| serde_json::from_str(r.get()).expect("json")))
+    c.call_raw(method, Some(&p), T).map(|r| r.map_or(Value::Null, |r| serde_json::from_str(&r.text()).expect("json")))
 }
 
 fn ok(text: &'static str) -> Collectors {
@@ -200,7 +200,7 @@ fn errors_take_their_prefix_and_their_kind() {
     match call(&c, METHOD_LOGS, "{}").expect_err("logs") {
         CallError::Rpc(e) => {
             assert_eq!(e.code, CODE_INTERNAL_ERROR);
-            assert_eq!(e.data.as_deref().map(RawValue::get), Some("{\"error\":\"unsupported_platform\"}"));
+            assert_eq!(e.data.as_ref().map(|d| d.text()).as_deref(), Some("{\"error\":\"unsupported_platform\"}"));
         }
         other => panic!("{other}"),
     }

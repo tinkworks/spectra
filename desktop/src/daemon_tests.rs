@@ -105,7 +105,7 @@ impl Fake {
                     let params = req
                         .params
                         .as_ref()
-                        .map_or(Value::Null, |p| serde_json::from_str(p.get()).unwrap());
+                        .map_or(Value::Null, |p| serde_json::from_str(&p.text()).unwrap());
                     lock(&calls).push((req.method.clone(), params.clone()));
                     let reply = if req.method == SUBSCRIBE {
                         lock(&subscribers).push(req.notifier.clone());

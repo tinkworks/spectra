@@ -10,6 +10,7 @@ mod godecode;
 mod goquote_print;
 mod limits;
 mod message;
+mod raw;
 pub mod release;
 mod result;
 mod spectra;
@@ -18,8 +19,10 @@ mod wire;
 pub use capabilities::{CapabilityManifest, Limits, OperationCapability, SchemaRef, negotiate};
 pub use errors::{ErrorCode, ProtocolError, WireError, code_of, request_error_code};
 pub use framing::{FramingError, decode_request, decode_response, read_message, write_encoded, write_message};
+pub use godecode::lossy_per_byte;
 pub use limits::*;
 pub use message::{HealthResult, InspectParams, Operation, Request, Response, SnapshotCreateParams, VERSION};
+pub use raw::{RawJson, raw_member};
 pub use result::{
     DiagnosticResult, SCHEMA_INSPECT, SCHEMA_SNAPSHOT, check_result_schema, decode_health, decode_result, result_schema_name,
     supported_result_schema_version,

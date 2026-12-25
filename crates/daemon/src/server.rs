@@ -23,11 +23,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::Duration;
 
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use spectra_base::clock::{Clock, SystemClock, elapsed};
 use spectra_base::gojson::GoTime;
 use spectra_base::logger::{self, Logger, Value};
+use spectra_protocol::{RawJson, raw_member};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use tokio::net::unix::OwnedWriteHalf;
@@ -196,7 +197,7 @@ impl Notifier {
 pub struct Request {
     pub method: String,
     /// The raw `params`, `None` when the request had none.
-    pub params: Option<Box<RawValue>>,
+    pub params: Option<RawJson>,
     /// The kernel-reported uid of the caller.
     pub peer_uid: u32,
     pub notifier: Notifier,
@@ -711,13 +712,13 @@ impl Server {
     /// Decodes one request line; protocol errors are answered here and yield `None`, as do
     /// notifications (no `id`), which get no reply.
     fn parse_call(&self, raw: &[u8], tx: &mpsc::UnboundedSender<Outgoing>) -> Option<Call> {
-        let Ok(msg) = serde_json::from_slice::<Incoming>(raw) else {
+        let Ok(msg) = jsonrpc::decode::<Incoming>(raw, Incoming::keep) else {
             let _ = tx.send(jsonrpc::error_line(None, &jsonrpc::Error::new(protocol::CODE_PARSE_ERROR, "parse error")).into());
             return None;
         };
         if msg.jsonrpc != "2.0" || msg.method.is_empty() {
             let err = jsonrpc::Error::new(protocol::CODE_INVALID_REQUEST, "invalid request");
-            let _ = tx.send(jsonrpc::error_line(msg.id.as_deref(), &err).into());
+            let _ = tx.send(jsonrpc::error_line(msg.id.as_ref(), &err).into());
             return None;
         }
         let id = msg.id?;
@@ -746,10 +747,12 @@ impl Server {
                 self.stop();
                 return None;
             }
-            protocol::METHOD_PROFILE => match protocol::parse_profile_params(params.as_deref().map(|p| p.get().as_bytes())) {
-                Ok(_) => Err(HandlerError::internal(protocol::PROFILE_UNAVAILABLE)),
-                Err(e) => Err(HandlerError::invalid_params(e)),
-            },
+            protocol::METHOD_PROFILE => {
+                match protocol::parse_profile_params(params.as_ref().map(RawJson::text).as_deref().map(str::as_bytes)) {
+                    Ok(_) => Err(HandlerError::internal(protocol::PROFILE_UNAVAILABLE)),
+                    Err(e) => Err(HandlerError::invalid_params(e)),
+                }
+            }
             _ => {
                 let h = inner.handlers.read().unwrap_or_else(PoisonError::into_inner).get(&method).cloned();
                 let Some(h) = h else {
@@ -797,9 +800,9 @@ impl Server {
 
 /// One request to answer.
 struct Call {
-    id: Box<RawValue>,
+    id: RawJson,
     method: String,
-    params: Option<Box<RawValue>>,
+    params: Option<RawJson>,
 }
 
 /// A request line. A present `id` or `params` is kept even when it is `null`, as Go's
@@ -808,16 +811,19 @@ struct Call {
 struct Incoming {
     #[serde(default)]
     jsonrpc: String,
-    #[serde(default, deserialize_with = "present")]
-    id: Option<Box<RawValue>>,
+    #[serde(default, deserialize_with = "jsonrpc::present")]
+    id: Option<RawJson>,
     #[serde(default)]
     method: String,
-    #[serde(default, deserialize_with = "present")]
-    params: Option<Box<RawValue>>,
+    #[serde(default, deserialize_with = "jsonrpc::present")]
+    params: Option<RawJson>,
 }
 
-fn present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Box<RawValue>>, D::Error> {
-    Box::<RawValue>::deserialize(d).map(Some)
+impl Incoming {
+    fn keep(&mut self, line: &[u8]) {
+        self.id = raw_member(line, "id");
+        self.params = raw_member(line, "params");
+    }
 }
 
 /// Writes queued lines in order until the connection is done, then flushes what is still
