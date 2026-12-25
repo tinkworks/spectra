@@ -75,6 +75,13 @@ impl JvmSource for ToolsOnly {
 /// The largest counters file read; HotSpot's default is 32 KiB (`-XX:PerfDataMemorySize`).
 const MAX_PERF_DATA: u64 = 4 << 20;
 
+/// Where OpenJ9 JVMs (IBM Semeru) announce themselves: `<id>/attachInfo`, `<id>` being the pid
+/// unless `-Dcom.ibm.tools.attach.id` names another.
+const OPENJ9_DIR: &str = "/tmp/.com_ibm_tools_attach";
+
+/// How much of an `attachInfo` is read; `processId` is among its first lines.
+const MAX_ATTACH_INFO: usize = 4096;
+
 /// This host's JVMs. Linux only so far: elsewhere it answers nothing.
 #[derive(Clone)]
 pub struct HostJvms {
@@ -136,6 +143,23 @@ impl HostJvms {
         Some(all)
     }
 
+    /// Whether an OpenJ9 JVM that its own `jps` would list is running. It keeps no counters file.
+    /// As for jps, an `attachInfo` this user may not read does not count.
+    fn openj9_running(&self) -> bool {
+        let entries = self.fs.read_dir(Path::new(OPENJ9_DIR)).unwrap_or_default();
+        entries.iter().filter(|e| e.file_type == FileType::Dir).any(|e| {
+            let mut buf = vec![0; MAX_ATTACH_INFO];
+            // Anyone can write here: `read_at` refuses a FIFO, which would block.
+            let Ok(n) = self.fs.read_at(Path::new(&format!("{OPENJ9_DIR}/{}/attachInfo", e.name)), 0, &mut buf) else {
+                return false;
+            };
+            let info = String::from_utf8_lossy(&buf[..n]);
+            let pid = info.lines().find_map(|l| l.strip_prefix("processId=")?.trim().parse().ok());
+            // A killed JVM leaves its entry behind.
+            pid.is_some_and(|pid| ProcStatus::read(self.fs.as_ref(), pid).is_some())
+        })
+    }
+
     /// Whether the running process `c.pid` keeps `c.path` mapped. A killed JVM leaves its file
     /// behind, and its pid may since belong to another program. `None` when the kernel keeps the
     /// mappings from this process: another user's JVM, or one with a capability Spectra lacks.
@@ -167,6 +191,10 @@ impl HostJvms {
 impl JvmSource for HostJvms {
     fn jvms(&self) -> Option<BTreeMap<i64, String>> {
         if self.os != Kind::Linux {
+            return None;
+        }
+        // Only OpenJ9's own jps can name those.
+        if self.openj9_running() {
             return None;
         }
         let mut found = BTreeMap::new();

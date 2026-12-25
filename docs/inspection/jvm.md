@@ -250,7 +250,8 @@ started with `-XX:+DisableAttachMechanism` is not: it would print a thread dump 
 output. The tool still runs when the direct path cannot answer: another user's JVM, a JVM without a counters file
 (`-XX:-UsePerfData`, `-XX:+PerfDisableSharedMem`), or an unreadable `/proc/<pid>/root`.
 If a JVM of yours has an unreadable `/proc/<pid>/maps` (a service with `AmbientCapabilities=`, say),
-`jps` lists the JVMs.
+`jps` lists the JVMs. It also does while an OpenJ9 JVM (IBM Semeru) of yours is running: those keep no
+counters file, and only OpenJ9's own `jps` lists them.
 Commands that write files or change the JVM (heap dumps, JFR, `ManagementAgent.start_local`)
 always use `jcmd`, and macOS uses the tools for everything. When `jps` is not on `PATH`, JVMs are
 found by scanning `/proc` instead.

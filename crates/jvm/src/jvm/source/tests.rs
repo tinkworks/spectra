@@ -107,6 +107,39 @@ fn another_users_jvm_does_not_start_jps() {
     assert_eq!(h.jvms(), Some(BTreeMap::from([(10, "Churn".to_string())])));
 }
 
+/// A HotSpot JVM, and an OpenJ9 one (pid 30) that announced itself as `id`.
+fn beside_openj9(id: &str, running: bool, unreadable: bool) -> HostJvms {
+    let info = format!("/tmp/.com_ibm_tools_attach/{id}/attachInfo");
+    let (st10, mp10, st30) = (status(0, "10"), maps("/tmp/hsperfdata_ana/10"), status(0, "30"));
+    let mut files = vec![
+        ("/tmp/hsperfdata_ana/10", G1),
+        ("/proc/10/status", st10.as_slice()),
+        ("/proc/10/maps", mp10.as_slice()),
+        ("/tmp/.com_ibm_tools_attach/_controller", b"".as_slice()),
+        // As Semeru 21.0.13 writes it.
+        (info.as_str(), b"version=0.1\nuserId=ana\nuserUid=0\nprocessId=30\nvmId=30\ndisplayName=Idle\n".as_slice()),
+    ];
+    if running {
+        files.push(("/proc/30/status", st30.as_slice()));
+    }
+    host(MapFs::new(files).with_unreadable(unreadable.then_some(info.as_str())))
+}
+
+/// OpenJ9 keeps no counters file, so its JVM would be missing from the list; its jps names it.
+#[test]
+fn a_running_openj9_jvm_leaves_the_list_to_jps() {
+    assert_eq!(beside_openj9("30", true, false).jvms(), None);
+    assert_eq!(beside_openj9("custom", true, false).jvms(), None, "-Dcom.ibm.tools.attach.id");
+}
+
+/// A killed JVM's entry, and another user's, which jps cannot read either.
+#[test]
+fn other_openj9_entries_do_not_start_jps() {
+    let want = Some(BTreeMap::from([(10, "Churn".to_string())]));
+    assert_eq!(beside_openj9("30", false, false).jvms(), want);
+    assert_eq!(beside_openj9("30", true, true).jvms(), want);
+}
+
 /// Answers every command with `reply`, logging it.
 struct Scripted {
     reply: fn() -> Option<Result<Reply, AttachError>>,
