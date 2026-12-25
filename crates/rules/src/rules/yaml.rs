@@ -210,6 +210,6 @@ fn eval_rule(s: &Snapshot, c: &Compiled) -> Vec<Finding> {
 }
 
 /// Go's `renderRuleTemplate`: "" for no template or an execution error, else trimmed.
-fn render(t: Option<&Template>, data: &Data) -> String {
+pub(crate) fn render(t: Option<&Template>, data: &Data) -> String {
     t.and_then(|t| t.execute(data)).map(|s| s.trim().to_string()).unwrap_or_default()
 }

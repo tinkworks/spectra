@@ -1,0 +1,92 @@
+[
+ {
+  "rule_id": "phone-background-traffic",
+  "severity": "low",
+  "message": "Example Weather moved 1.1 MiB in the background over 1 flow (api.weather.example.com).",
+  "fix": "If the app does not need it, turn off background data in the app's data usage settings.",
+  "subject": "com.example.weather",
+  "flows": [
+   {
+    "first_seen_micros": 1766600006000000,
+    "host": "api.weather.example.com",
+    "initiator_addr": "192.0.2.10",
+    "initiator_port": 50006,
+    "protocol": 17,
+    "responder_addr": "203.0.113.6",
+    "responder_port": 443
+   }
+  ]
+ },
+ {
+  "rule_id": "phone-app-trackers",
+  "severity": "info",
+  "message": "Example News contacted 4 trackers (Google DoubleClick, AppsFlyer, Unity3d Ads, Google AdMob), 2 of them for advertising (Exodus dataset_version DATASET_VERSION).",
+  "fix": "Check the app's privacy settings and whether this contact is expected; if it is not, consider removing the app.",
+  "subject": "com.example.news",
+  "flows": [
+   {
+    "first_seen_micros": 1766600002000000,
+    "host": "googleads.g.doubleclick.net",
+    "initiator_addr": "192.0.2.10",
+    "initiator_port": 50002,
+    "protocol": 6,
+    "responder_addr": "203.0.113.2",
+    "responder_port": 443
+   },
+   {
+    "first_seen_micros": 1766600003000000,
+    "host": "config.unityads.unity3d.com",
+    "initiator_addr": "192.0.2.10",
+    "initiator_port": 50003,
+    "protocol": 6,
+    "responder_addr": "203.0.113.3",
+    "responder_port": 443
+   },
+   {
+    "first_seen_micros": 1766600004000000,
+    "host": "launches.appsflyer.com",
+    "initiator_addr": "192.0.2.10",
+    "initiator_port": 50004,
+    "protocol": 6,
+    "responder_addr": "203.0.113.4",
+    "responder_port": 443
+   }
+  ]
+ },
+ {
+  "rule_id": "phone-new-domains",
+  "severity": "info",
+  "message": "Example News contacted 1 host it did not contact in the last session: config.unityads.unity3d.com.",
+  "fix": "Check whether an app update or a new feature explains them.",
+  "subject": "com.example.news",
+  "flows": [
+   {
+    "first_seen_micros": 1766600003000000,
+    "host": "config.unityads.unity3d.com",
+    "initiator_addr": "192.0.2.10",
+    "initiator_port": 50003,
+    "protocol": 6,
+    "responder_addr": "203.0.113.3",
+    "responder_port": 443
+   }
+  ]
+ },
+ {
+  "rule_id": "phone-unexpected-destination",
+  "severity": "info",
+  "message": "Example News contacted 1 host its network policy does not name: images.example.net.",
+  "fix": "Compare them with the domains in the app's network security config. An app may use hosts its policy does not name, so this is a lead, not a fault.",
+  "subject": "com.example.news",
+  "flows": [
+   {
+    "first_seen_micros": 1766600005000000,
+    "host": "images.example.net",
+    "initiator_addr": "192.0.2.10",
+    "initiator_port": 50005,
+    "protocol": 6,
+    "responder_addr": "203.0.113.5",
+    "responder_port": 443
+   }
+  ]
+ }
+]

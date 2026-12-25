@@ -1,0 +1,184 @@
+{
+ "platform": "ios",
+ "apps": [
+  {
+   "uid": 1,
+   "app_id": "com.example.mail",
+   "label": "Example Mail",
+   "declared_permissions": [],
+   "declared_hosts": [
+    {
+     "host": "mail.example.com",
+     "include_subdomains": false,
+     "cleartext_allowed": false
+    }
+   ]
+  },
+  {
+   "uid": 2,
+   "app_id": "com.example.photos",
+   "label": "Example Photos",
+   "declared_permissions": [],
+   "declared_hosts": []
+  }
+ ],
+ "flows": [
+  {
+   "protocol": 6,
+   "initiator_addr": "192.0.2.10",
+   "initiator_port": 51001,
+   "responder_addr": "203.0.113.21",
+   "responder_port": 443,
+   "packets_sent": 4,
+   "bytes_sent": 5000,
+   "packets_received": 6,
+   "bytes_received": 60000,
+   "first_seen_micros": 1766600001000000,
+   "last_seen_micros": 1766600001500000,
+   "display_name": "mail.example.com",
+   "name_source": "sni",
+   "dns_name": "mail.example.com",
+   "sni": "mail.example.com",
+   "alpn": [
+    "h2"
+   ],
+   "ja4": null,
+   "ech": false,
+   "app_uid": 1,
+   "app_id": "com.example.mail",
+   "trackers": []
+  },
+  {
+   "protocol": 6,
+   "initiator_addr": "192.0.2.10",
+   "initiator_port": 51002,
+   "responder_addr": "203.0.113.22",
+   "responder_port": 443,
+   "packets_sent": 4,
+   "bytes_sent": 1000,
+   "packets_received": 6,
+   "bytes_received": 3000,
+   "first_seen_micros": 1766600002000000,
+   "last_seen_micros": 1766600002500000,
+   "display_name": "eu.mail.example.com",
+   "name_source": "sni",
+   "dns_name": "eu.mail.example.com",
+   "sni": "eu.mail.example.com",
+   "alpn": [
+    "h2"
+   ],
+   "ja4": null,
+   "ech": false,
+   "app_uid": 1,
+   "app_id": "com.example.mail",
+   "trackers": []
+  },
+  {
+   "protocol": 17,
+   "initiator_addr": "2001:db8::10",
+   "initiator_port": 51003,
+   "responder_addr": "2001:db8::23",
+   "responder_port": 443,
+   "packets_sent": 4,
+   "bytes_sent": 2500000,
+   "packets_received": 6,
+   "bytes_received": 30000,
+   "first_seen_micros": 1766600003000000,
+   "last_seen_micros": 1766600003500000,
+   "display_name": "sync.photos.example.com",
+   "name_source": "sni",
+   "dns_name": "sync.photos.example.com",
+   "sni": "sync.photos.example.com",
+   "alpn": [
+    "h2"
+   ],
+   "ja4": null,
+   "ech": false,
+   "app_uid": 2,
+   "app_id": "com.example.photos",
+   "trackers": [],
+   "background": true
+  },
+  {
+   "protocol": 6,
+   "initiator_addr": "192.0.2.10",
+   "initiator_port": 51004,
+   "responder_addr": "203.0.113.24",
+   "responder_port": 443,
+   "packets_sent": 4,
+   "bytes_sent": 800,
+   "packets_received": 6,
+   "bytes_received": 1200,
+   "first_seen_micros": 1766600004000000,
+   "last_seen_micros": 1766600004500000,
+   "display_name": "firebase-settings.crashlytics.com",
+   "name_source": "sni",
+   "dns_name": "firebase-settings.crashlytics.com",
+   "sni": "firebase-settings.crashlytics.com",
+   "alpn": [
+    "h2"
+   ],
+   "ja4": null,
+   "ech": false,
+   "app_uid": 2,
+   "app_id": "com.example.photos",
+   "trackers": []
+  },
+  {
+   "protocol": 6,
+   "initiator_addr": "192.0.2.10",
+   "initiator_port": 51005,
+   "responder_addr": "203.0.113.25",
+   "responder_port": 443,
+   "packets_sent": 4,
+   "bytes_sent": 900,
+   "packets_received": 6,
+   "bytes_received": 1100,
+   "first_seen_micros": 1766600005000000,
+   "last_seen_micros": 1766600005500000,
+   "display_name": "api.mixpanel.com",
+   "name_source": "sni",
+   "dns_name": "api.mixpanel.com",
+   "sni": "api.mixpanel.com",
+   "alpn": [
+    "h2"
+   ],
+   "ja4": null,
+   "ech": false,
+   "app_uid": null,
+   "app_id": null,
+   "trackers": []
+  },
+  {
+   "protocol": 6,
+   "initiator_addr": "192.0.2.10",
+   "initiator_port": 51006,
+   "responder_addr": "203.0.113.26",
+   "responder_port": 443,
+   "packets_sent": 4,
+   "bytes_sent": 9000000,
+   "packets_received": 6,
+   "bytes_received": 1100,
+   "first_seen_micros": 1766600006000000,
+   "last_seen_micros": 1766600006500000,
+   "display_name": null,
+   "name_source": "unknown",
+   "dns_name": null,
+   "sni": null,
+   "alpn": [],
+   "ja4": null,
+   "ech": false,
+   "app_uid": null,
+   "app_id": null,
+   "trackers": []
+  }
+ ],
+ "previous_hosts": {
+  "com.example.mail": [
+   "mail.example.com"
+  ],
+  "com.example.photos": [
+   "sync.photos.example.com"
+  ]
+ }
+}

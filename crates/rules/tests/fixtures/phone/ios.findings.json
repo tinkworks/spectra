@@ -1,0 +1,110 @@
+[
+ {
+  "rule_id": "phone-background-traffic",
+  "severity": "low",
+  "message": "Example Photos moved 2.4 MiB in the background over 1 flow (sync.photos.example.com).",
+  "fix": "If the app does not need it, turn it off in Settings > General > Background App Refresh.",
+  "subject": "com.example.photos",
+  "flows": [
+   {
+    "first_seen_micros": 1766600003000000,
+    "host": "sync.photos.example.com",
+    "initiator_addr": "2001:db8::10",
+    "initiator_port": 51003,
+    "protocol": 17,
+    "responder_addr": "2001:db8::23",
+    "responder_port": 443
+   }
+  ]
+ },
+ {
+  "rule_id": "phone-app-trackers",
+  "severity": "info",
+  "message": "Example Photos contacted 1 tracker (Google CrashLytics), 0 of them for advertising (Exodus dataset_version DATASET_VERSION).",
+  "fix": "Check the app's privacy settings and whether this contact is expected; if it is not, consider removing the app.",
+  "subject": "com.example.photos",
+  "flows": [
+   {
+    "first_seen_micros": 1766600004000000,
+    "host": "firebase-settings.crashlytics.com",
+    "initiator_addr": "192.0.2.10",
+    "initiator_port": 51004,
+    "protocol": 6,
+    "responder_addr": "203.0.113.24",
+    "responder_port": 443
+   }
+  ]
+ },
+ {
+  "rule_id": "phone-app-trackers",
+  "severity": "info",
+  "message": "Unattributed traffic contacted 1 tracker (MixPanel), 0 of them for advertising (Exodus dataset_version DATASET_VERSION).",
+  "fix": "Check the app's privacy settings and whether this contact is expected; if it is not, consider removing the app.",
+  "subject": "unattributed",
+  "flows": [
+   {
+    "first_seen_micros": 1766600005000000,
+    "host": "api.mixpanel.com",
+    "initiator_addr": "192.0.2.10",
+    "initiator_port": 51005,
+    "protocol": 6,
+    "responder_addr": "203.0.113.25",
+    "responder_port": 443
+   }
+  ]
+ },
+ {
+  "rule_id": "phone-new-domains",
+  "severity": "info",
+  "message": "Example Mail contacted 1 host it did not contact in the last session: eu.mail.example.com.",
+  "fix": "Check whether an app update or a new feature explains them.",
+  "subject": "com.example.mail",
+  "flows": [
+   {
+    "first_seen_micros": 1766600002000000,
+    "host": "eu.mail.example.com",
+    "initiator_addr": "192.0.2.10",
+    "initiator_port": 51002,
+    "protocol": 6,
+    "responder_addr": "203.0.113.22",
+    "responder_port": 443
+   }
+  ]
+ },
+ {
+  "rule_id": "phone-new-domains",
+  "severity": "info",
+  "message": "Example Photos contacted 1 host it did not contact in the last session: firebase-settings.crashlytics.com.",
+  "fix": "Check whether an app update or a new feature explains them.",
+  "subject": "com.example.photos",
+  "flows": [
+   {
+    "first_seen_micros": 1766600004000000,
+    "host": "firebase-settings.crashlytics.com",
+    "initiator_addr": "192.0.2.10",
+    "initiator_port": 51004,
+    "protocol": 6,
+    "responder_addr": "203.0.113.24",
+    "responder_port": 443
+   }
+  ]
+ },
+ {
+  "rule_id": "phone-unexpected-destination",
+  "severity": "info",
+  "message": "Example Mail contacted 1 host its network policy does not name: eu.mail.example.com.",
+  "fix": "Compare them with the domains in the app's App Transport Security settings. An app may use hosts its policy does not name, so this is a lead, not a fault.",
+  "subject": "com.example.mail",
+  "flows": [
+   {
+    "first_seen_micros": 1766600002000000,
+    "host": "eu.mail.example.com",
+    "initiator_addr": "192.0.2.10",
+    "initiator_port": 51002,
+    "protocol": 6,
+    "responder_addr": "203.0.113.22",
+    "responder_port": 443
+   }
+  ]
+ }
+]
