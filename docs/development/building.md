@@ -158,11 +158,17 @@ Tests: `bats scripts/cargo-cold-retry.bats`.
 
 Cache access is least privilege (`cache-mode`): `ci.yml` and `rust.yml` declare `read`
 for the workflow, the one job that owns a rust-cache key declares `write`, and
-`app-broker.yml`, `security`, `codeql-analysis` and the release signing and publishing jobs
+`app-broker.yml`, `security`, `codeql-analysis` and every job in `release.yml`
 declare `none`. `scripts/check-cache-save.sh`, run by the `validate-workflows` job, fails
 when a `Swatinem/rust-cache` step has no `save-if` limited to main or tags, when an
 `actions/cache/save` step has no `if:` limited the same way, or when a step uses the
-combined `actions/cache`.
+combined `actions/cache`. It also fails when a job in `release.yml` is not `none` or has a
+cache step.
+
+Release archives are built cold on purpose (owner decision on #1003): any job on main can write a
+cache entry, and the release signs what it builds. That costs little, because a tag cannot read
+another tag's caches: on v0.3.2 (2026-12-05, from the release run's job logs) every build job found
+no cache, and the slowest, the Intel desktop build, took 20 minutes.
 
 The `tear` job in `ci.yml` owns two cache entries, saved only from main: the `tear` rust-cache key
 (`cache-mode: write`; without it `save-if` never saved one) and the installed `tear` binary, keyed

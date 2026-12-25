@@ -38,5 +38,9 @@ expect_fail rust-cache-or-true 'is not limited to main or tags'
 expect_fail rust-cache-negated 'is not limited to main or tags'
 expect_fail cache-save-ungated 'actions/cache/save without an if'
 expect_fail cache-combined 'use actions/cache/restore plus a gated actions/cache/save'
+expect_pass "$FIX/release-cold"
+expect_fail release-mode-unset 'job build: cache-mode is unset'
+expect_fail release-mode-read 'job build: cache-mode is read'
+expect_fail release-cache-step 'cache step in the release workflow'
 expect_pass "$HERE/../.github"
 exit $fail
