@@ -65,7 +65,8 @@ starts with an empty history.
 
 Host load and its cause (`load --root /workspaces`), memory, cgroup limits,
 leftover and idle processes, port owners, network, storage, and JVM and Gradle
-daemons. `jvm` needs a JDK's `jcmd` and `jps` on `PATH`.
+daemons. `jvm` lists and reads JVMs without a JDK on `PATH`; heap dumps, JFR and
+`jvm jmx start-local` need `jcmd`.
 
 Process sampling, flamegraphs, energy impact, `.app` inspection, TCC, and
 launchd are macOS-only and return `unsupported_platform` on Linux.
