@@ -6,6 +6,9 @@ carry over. Processes do not. `scripts/hive-setup.sh` handles both: it installs
 Spectra under `/workspaces/.spectra` and starts the [daemon](daemon.md) on
 every run.
 
+To develop Spectra itself on a Hive worker, see
+[Cloud sessions](../development/cloud-sessions.md).
+
 ## Setup script
 
 Run it at the start of every session, or from whatever runs at boot:
