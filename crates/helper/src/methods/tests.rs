@@ -115,3 +115,41 @@ fn fs_usage_traces_belong_to_their_starter() {
     call(501, "helper.fs_usage.start", r#"{"pid":42}"#);
     assert!(call(0, "helper.fs_usage.stop", r#"{"handle":"fsu-2"}"#).get("result").is_some(), "root stops any trace");
 }
+
+#[test]
+fn the_process_tree_from_proc_is_one_ps_row_per_process() {
+    let root = crate::testworld::Scratch::new("proc");
+    let write = |path: &str, text: &str| {
+        let p = root.0.join(path);
+        std::fs::create_dir_all(p.parent().expect("parent")).expect("mkdir");
+        spectra_base::fsutil::write_file_atomic(&p, text.as_bytes(), 0o600).expect("write");
+    };
+    write("etc/passwd", "systemd-network:x:998:998::/:/bin/false\n");
+    write("proc/412/stat", "412 (agentd) S 1 412 412 0 -1 0 0 0 0 0 5 5 0 0 20 0 1 0 100 4096000 750 0\n");
+    write("proc/412/status", "Uid:\t998\t998\t998\t998\n");
+    write("proc/412/cmdline", "/usr/libexec/agentd\0a\nb\0");
+    let rows = linux_process_rows(&spectra_base::fs::RootedFs::new(root.path()), 4096).expect("rows");
+    assert_eq!(rows, "    412       1  3000   4000   998 systemd-network /usr/libexec/agentd a b\n");
+    let empty = crate::testworld::Scratch::new("noproc");
+    assert_eq!(linux_process_rows(&spectra_base::fs::RootedFs::new(empty.path()), 4096), None, "ps runs instead");
+}
+
+#[test]
+fn the_process_tree_uses_the_proc_rows_and_runs_ps_without_them() {
+    let ask = |rows: Option<&'static str>| {
+        let ran: Calls = Arc::default();
+        let c = Arc::clone(&ran);
+        let d = Dispatcher::new();
+        let run: Arc<CmdRunner> = Arc::new(move |name: &str, args: &[String]| {
+            c.lock().expect("lock").push((name.into(), args.to_vec()));
+            Ok(b"from ps\n".to_vec())
+        });
+        let process_rows: Arc<ProcessRows> = Arc::new(move || rows.map(String::from));
+        register_all_with(&d, Options { run: Some(run), process_rows: Some(process_rows), ..Default::default() });
+        let resp = json(d.handle(501, br#"{"jsonrpc":"2.0","id":1,"method":"helper.process.tree"}"#));
+        let ran = ran.lock().expect("lock").len();
+        (resp["result"]["raw_ps"].as_str().map(String::from), ran)
+    };
+    assert_eq!(ask(Some("from proc\n")), (Some("from proc\n".into()), 0));
+    assert_eq!(ask(None), (Some("from ps\n".into()), 1));
+}

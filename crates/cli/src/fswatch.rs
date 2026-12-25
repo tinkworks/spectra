@@ -51,6 +51,7 @@ pub fn find_holders(ctx: &Ctx, path: &str, end: Duration) -> Result<(Vec<Holder>
         os,
         runner: ctx.runner.as_ref(),
         fs: ctx.fs.as_ref(),
+        kernel: ctx.kernel.as_ref(),
         proc_fs: "",
         is_root: euid == 0,
         uid: euid,

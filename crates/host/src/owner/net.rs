@@ -1,8 +1,13 @@
-//! Port holders from `lsof -F` and `ss -H` output (Go's `lsof.go` and `ss.go`), and the lsof name
+//! Port holders from `lsof -F` and `ss -H` output (Go's `lsof.go` and `ss.go`) and from netlink
+//! `sock_diag`, and the lsof name
 //! decoding both the port and the path lookups share.
+
+use spectra_base::fs::Fs;
+use spectra_sys::kernel::{CONNECTED_STATES, Kernel, Proto, TCP_CLOSE, TCP_LISTEN};
 
 use super::{HOLD_CONNECTED, HOLD_CWD, HOLD_FD, HOLD_LISTEN, HOLD_TXT, Holder};
 use crate::goerr::parse_int;
+use crate::netstate::sockdiag::{self, Interfaces};
 
 pub(super) const LSOF_PORT_FIELDS: &str = "pcLfatnPT";
 pub(super) const LSOF_PATH_FIELDS: &str = "pcLfatn";
@@ -225,6 +230,39 @@ fn lsof_escape(s: &[u8]) -> Option<(u8, usize)> {
         }
         _ => None,
     }
+}
+
+/// What [`parse_ss`] reads from `ss -H -lntup` then `ss -H -ntup` for `proto` (`tcp` or `udp`),
+/// from the kernel's socket tables: the holders of listeners on `port`, then of connections from
+/// it.
+pub(super) fn diag_port(kernel: &dyn Kernel, fs: &dyn Fs, proc_root: &str, proto: &str, port: i64) -> std::io::Result<(Vec<Holder>, bool)> {
+    let (kind, bound) = if proto == "udp" { (Proto::Udp, TCP_CLOSE) } else { (Proto::Tcp, TCP_LISTEN) };
+    let mut socks = kernel.inet_sockets(kind, 1 << bound)?;
+    socks.extend(kernel.inet_sockets(kind, CONNECTED_STATES)?);
+    socks.retain(|s| i64::from(s.local_port) == port);
+    let held = sockdiag::socket_holders(fs, proc_root, &sockdiag::inodes(&socks));
+    let ifaces = Interfaces::of(fs, &socks);
+    let mut holders = Vec::new();
+    let mut hidden = false;
+    for s in &socks {
+        let Some(users) = held.get(&s.inode) else {
+            hidden = true;
+            continue;
+        };
+        let listen = s.state == bound;
+        let mut detail = format!("{proto} {}", ifaces.local(s));
+        if !listen {
+            detail += &format!("->{}", sockdiag::remote(s));
+        }
+        holders.extend(users.iter().map(|u| Holder {
+            pid: u.pid,
+            command: u.command.clone(),
+            hold: (if listen { HOLD_LISTEN } else { HOLD_CONNECTED }).to_string(),
+            detail: format!("{detail} fd {}", u.fd),
+            ..Holder::default()
+        }));
+    }
+    Ok((holders, hidden))
 }
 
 /// Go's `parseSS`: holders of a local port from `ss -H` output. `hidden` is true when a matching

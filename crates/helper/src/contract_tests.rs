@@ -92,6 +92,7 @@ pub fn build(case: &Case, input: &Input) -> Built {
     let opts = methods::Options {
         run: Some(replay.cmd()),
         fs_usage: Some(Arc::new(FakeStarter { output: input.fs_usage.output.clone(), error: input.fs_usage.error.clone() })),
+        process_rows: None,
         net_capture,
         eslogger: None,
         systemd: crate::systemd::Options { os: kind(&input.os), host: kind(&input.host), ..Default::default() },

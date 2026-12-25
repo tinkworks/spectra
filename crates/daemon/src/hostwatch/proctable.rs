@@ -35,8 +35,7 @@ pub(super) struct Walk {
 /// Reads every process under `/proc` at `now`. Only a failed listing is an error.
 pub(super) fn walk(fs: &dyn Fs, now: Timestamp, page_size: u64) -> Result<Walk, String> {
     let entries = fs.read_dir(Path::new("/proc")).map_err(|e| format!("read /proc: {e}"))?;
-    let btime = fs.read(Path::new("/proc/stat")).ok().and_then(|b| parse_btime(&String::from_utf8_lossy(&b)));
-    let clock = Uptime { ticks: read_uptime_ticks(fs), btime, now };
+    let clock = Uptime::read(fs, now);
     let page_kib = i64::try_from(page_size / 1024).unwrap_or(0).max(1);
     let mut w = Walk::default();
     for e in entries {
@@ -54,6 +53,22 @@ pub(super) fn walk(fs: &dyn Fs, now: Timestamp, page_size: u64) -> Result<Walk, 
     w.rows.sort_by_key(|r| r.pid);
     w.unreadable.sort_unstable();
     Ok(w)
+}
+
+/// The threads of `pid` at `now`, ordered by tid, with what `ps -L -o tid=,pcpu=,comm=` printed for
+/// each (`ProcRow::pid` is the tid); `None` when `/proc` does not list any.
+pub(super) fn threads(fs: &dyn Fs, now: Timestamp, pid: i64) -> Option<Vec<ProcRow>> {
+    let dir = format!("/proc/{pid}/task");
+    let clock = Uptime::read(fs, now);
+    let mut rows: Vec<ProcRow> = fs
+        .read_dir(Path::new(&dir))
+        .ok()?
+        .iter()
+        .filter_map(|e| e.name.parse::<i64>().ok())
+        .filter_map(|tid| parse_stat(tid, &fs.read(Path::new(&format!("{dir}/{tid}/stat"))).ok()?, &clock, 4))
+        .collect();
+    rows.sort_by_key(|r| r.pid);
+    (!rows.is_empty()).then_some(rows)
 }
 
 /// `/proc/<pid>/cmdline` with its NUL separators as spaces, as `ps args=` prints it; `None` when
@@ -75,6 +90,11 @@ struct Uptime {
 }
 
 impl Uptime {
+    fn read(fs: &dyn Fs, now: Timestamp) -> Uptime {
+        let btime = fs.read(Path::new("/proc/stat")).ok().and_then(|b| parse_btime(&String::from_utf8_lossy(&b)));
+        Uptime { ticks: read_uptime_ticks(fs), btime, now }
+    }
+
     /// Clock ticks since a process that started `starttime` ticks after boot began.
     fn elapsed_ticks(&self, starttime: i64) -> Option<f64> {
         #[allow(clippy::cast_precision_loss)] // tick counts stay far below 2^52

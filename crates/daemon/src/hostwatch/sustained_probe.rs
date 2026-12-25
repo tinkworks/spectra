@@ -130,7 +130,7 @@ impl SustainedState {
         let retry = self.summaries.get(key).is_some_and(|c| c.failed && elapsed(at, c.at).is_none_or(|e| e >= SAMPLE_RETRY));
         if (!self.summaries.contains_key(key) || retry) && *budget > 0 {
             *budget -= 1;
-            let (text, ok) = collect_sample_summary(self.runner.as_ref(), self.os, cancel, pid);
+            let (text, ok) = collect_sample_summary(self.runner.as_ref(), self.fs.as_ref(), self.os, cancel, pid, at);
             self.summaries.insert(key.to_string(), SampleSummary { text, failed: !ok, at });
         }
         self.summaries.get(key).map(|c| c.text.clone()).unwrap_or_default()
@@ -233,9 +233,16 @@ impl SustainedState {
 }
 
 /// A one-shot, bounded look at where a process is spending CPU: `sample` on macOS, per-thread CPU
-/// from `ps` on Linux. The flag is false, with an explanatory text, when the look could not be
+/// from `/proc/<pid>/task` on Linux (`ps -L` when that is unreadable). The flag is false, with an explanatory text, when the look could not be
 /// taken (for example `sample` needs root for daemons owned by root).
-pub(super) fn collect_sample_summary(runner: &dyn Runner, kind: Kind, cancel: &CancelToken, pid: i64) -> (String, bool) {
+pub(super) fn collect_sample_summary(
+    runner: &dyn Runner,
+    fs: &dyn Fs,
+    kind: Kind,
+    cancel: &CancelToken,
+    pid: i64,
+    at: Timestamp,
+) -> (String, bool) {
     if kind == Kind::Darwin {
         let run = |name: &str, args: &[String]| -> (Vec<u8>, Option<String>) {
             let cmd = Cmd::new(name, args.iter().cloned()).timeout(SAMPLE_TIMEOUT).cancel(cancel.clone());
@@ -252,6 +259,12 @@ pub(super) fn collect_sample_summary(runner: &dyn Runner, kind: Kind, cancel: &C
             }
         }
         return (format!("sample unavailable (needs root: run `sudo sample {pid} 10`)"), false);
+    }
+    if let Some(rows) = proctable::threads(fs, at, pid) {
+        return (
+            busiest_threads(rows.into_iter().map(|r| Thread { tid: r.pid.to_string(), name: r.comm, cpu: r.cpu_pct }).collect()),
+            true,
+        );
     }
     let cmd = Cmd::new("ps", ["-L", "-o", "tid=,pcpu=,comm=", "-p", &pid.to_string()]).timeout(SAMPLE_TIMEOUT).cancel(cancel.clone());
     if let Ok(out) = proc::output(runner, &cmd) {
@@ -284,22 +297,28 @@ pub(super) fn summarize_darwin_sample(out: &str) -> String {
     if picked.is_empty() { String::new() } else { truncate_runes(&format!("sample top of stack: {}", picked.join(" | ")), 240) }
 }
 
+struct Thread {
+    tid: String,
+    name: String,
+    cpu: f64,
+}
+
 pub(super) fn summarize_linux_threads(out: &str) -> String {
-    struct Thread<'a> {
-        tid: &'a str,
-        name: String,
-        cpu: f64,
-    }
-    let mut threads: Vec<Thread<'_>> = Vec::new();
+    let mut threads: Vec<Thread> = Vec::new();
     for l in out.split('\n') {
         let f: Vec<&str> = l.split_whitespace().collect();
         if f.len() < 3 {
             continue;
         }
         if let Ok(cpu) = f[1].parse::<f64>() {
-            threads.push(Thread { tid: f[0], name: f[2..].join(" "), cpu });
+            threads.push(Thread { tid: f[0].to_string(), name: f[2..].join(" "), cpu });
         }
     }
+    busiest_threads(threads)
+}
+
+/// The three busiest threads; the first listed wins a tie.
+fn busiest_threads(mut threads: Vec<Thread>) -> String {
     threads.sort_by(|a, b| b.cpu.partial_cmp(&a.cpu).unwrap_or(std::cmp::Ordering::Equal));
     let parts: Vec<String> = threads.iter().take(3).map(|t| format!("tid {} {} {:.0}%", t.tid, t.name, t.cpu)).collect();
     if parts.is_empty() { String::new() } else { format!("busiest threads: {}", parts.join(" | ")) }
