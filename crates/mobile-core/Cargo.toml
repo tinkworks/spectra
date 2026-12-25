@@ -50,10 +50,11 @@ tier-developer = ["tier-direct"]
 ffi = ["dep:uniffi"]
 
 [dev-dependencies]
-# The state-machine test (src/tests/state_machine.rs): random operation sequences, bounded under `cargo test`.
-bolero = { workspace = true }
 # The wire flow record (`spectra.flows`) must be written as this crate writes its own.
 spectra-protocol = { workspace = true }
+
+# The state-machine test (src/tests/state_machine.rs): random operation sequences, bounded under `cargo test`.
+bolero = { workspace = true }
 
 # The interleaving model of concurrent persists (src/tests.rs, `loom_persist`): only under
 # `--cfg spectra_loom` (scripts/concurrency.sh), so ordinary builds never compile loom.
