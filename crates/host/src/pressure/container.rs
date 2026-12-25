@@ -1,10 +1,11 @@
 //! The container runtime and id a cgroup path names (#1024): the runtimes put each container in
 //! a cgroup whose name carries the runtime and the container id, so the path alone identifies it.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// The container a cgroup belongs to.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Container {
     /// `docker`, `podman`, `containerd`, `cri-o`, `lxc`, or `kubernetes` for a kubepods
     /// container whose runtime the path does not name.
@@ -17,6 +18,25 @@ pub struct Container {
 pub fn from_cgroup_path(path: &str) -> Option<Container> {
     let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
     (0..segs.len()).rev().find_map(|i| match_segment(segs[i], i.checked_sub(1).map(|p| segs[p]), &segs[..i]))
+}
+
+/// The container of a process from its `/proc/<pid>/cgroup`, with the path that names it: the v2
+/// (`0::`) path, else the v1 `name=systemd` one, which on a hybrid host can name a container the v2
+/// path does not.
+pub fn from_proc_cgroup(data: &[u8]) -> Option<(String, Container)> {
+    let text = String::from_utf8_lossy(data);
+    let path_of = |id_is: Option<&str>, controller: &str| {
+        text.lines().find_map(|line| {
+            let mut f = line.splitn(3, ':');
+            let (id, ctrl, path) = (f.next()?, f.next()?, f.next()?);
+            (ctrl == controller && id_is.is_none_or(|want| id == want)).then_some(path)
+        })
+    };
+    [path_of(Some("0"), ""), path_of(None, "name=systemd")].into_iter().flatten().find_map(|path| {
+        // The kernel appends " (deleted)" for a removed cgroup.
+        let path = path.strip_suffix(" (deleted)").unwrap_or(path);
+        from_cgroup_path(path).map(|c| (path.to_string(), c))
+    })
 }
 
 fn match_segment(seg: &str, parent: Option<&str>, ancestors: &[&str]) -> Option<Container> {
@@ -121,6 +141,27 @@ mod tests {
             "/lxc.monitor.web01",
         ] {
             assert_eq!(from_cgroup_path(path), None, "{path}");
+        }
+    }
+
+    // #1106: v1 and hybrid hosts name the container on the `name=systemd` hierarchy.
+    #[test]
+    fn proc_cgroup_v2_then_v1_systemd() {
+        let docker = format!("/docker/{ID}");
+        let scope = format!("/system.slice/docker-{ID}.scope");
+        for (data, want) in [
+            (format!("0::{scope}\n"), Some(&scope)),
+            (format!("0::{scope} (deleted)\n"), Some(&scope)),
+            (format!("12:memory:/x\n1:name=systemd:{docker}\n"), Some(&docker)),
+            (format!("1:name=systemd:{docker}\n0::/\n"), Some(&docker)),
+            (format!("1:name=systemd:{docker}\n0::{scope}\n"), Some(&scope)),
+            (format!("12:memory:{docker}\n"), None),
+            ("1:name=systemd:/user.slice/a.scope\n0::/user.slice/a.scope\n".to_string(), None),
+            (String::new(), None),
+        ] {
+            let got = from_proc_cgroup(data.as_bytes());
+            let want = want.map(|path| (path.clone(), Container { runtime: "docker".into(), id: ID.into() }));
+            assert_eq!(got, want, "{data}");
         }
     }
 

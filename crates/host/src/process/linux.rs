@@ -8,7 +8,9 @@ use jiff::Timestamp;
 use spectra_base::fs::Fs;
 use spectra_base::gojson::GoTime;
 
-use super::{Info, Seams, atoi, duration_seconds, in_zone, sub_nanos};
+use crate::pressure::container;
+
+use super::{CgroupInfo, Info, Seams, atoi, duration_seconds, in_zone, sub_nanos};
 
 /// The kernel's `USER_HZ`: 100 on effectively every Linux target (reading it needs cgo, which the
 /// static Go build disables).
@@ -136,7 +138,10 @@ fn read_proc(s: &Seams<'_>, root: &str, pid: i64, boot: Option<i64>, now: Timest
     // Kernel threads have an empty cmdline; ps shows the comm in brackets.
     info.full_command_line = if cmdline.is_empty() { format!("[{}]", st.comm) } else { cmdline };
     (info.executable_path, info.executable_deleted) = read_exe_link(s.fs, &dir);
-    info.cgroup = s.fs.read(Path::new(&format!("{dir}/cgroup"))).map(|d| parse_cgroup(&d)).unwrap_or_default();
+    if let Ok(data) = s.fs.read(Path::new(&format!("{dir}/cgroup"))) {
+        info.cgroup = parse_cgroup(&data);
+        info.cgroup_info = container::from_proc_cgroup(&data).map(|(_, c)| CgroupInfo { container: Some(c) });
+    }
     if let Some(uid) = read_proc_uid(s.fs, &dir, REAL) {
         info.uid = uid;
         info.user = users.name(uid);

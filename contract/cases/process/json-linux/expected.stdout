@@ -16,7 +16,13 @@
     "mem_percent": 0,
     "start_time": "2026-11-22T19:40:00-06:00",
     "started_at": "2026-11-22T19:40:00-06:00",
-    "elapsed": 30000000000000
+    "elapsed": 30000000000000,
+    "cgroup": {
+      "container": {
+        "runtime": "docker",
+        "id": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+      }
+    }
   },
   {
     "pid": 101,
@@ -36,7 +42,13 @@
     "mem_percent": 0,
     "start_time": "2026-11-22T16:53:20-06:00",
     "started_at": "2026-11-22T16:53:20-06:00",
-    "elapsed": 40000000000000
+    "elapsed": 40000000000000,
+    "cgroup": {
+      "container": {
+        "runtime": "docker",
+        "id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      }
+    }
   },
   {
     "pid": 1,

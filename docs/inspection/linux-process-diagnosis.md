@@ -63,7 +63,13 @@ kill or slowdown:
 | `cpu-throttled` | `cpu.stat nr_throttled / nr_periods` against the `cpu.max` quota |
 | `pids-near-limit` | `pids.current` ≥90% of `pids.max` |
 
-Hosts still on cgroup v1 report the cgroup section as unavailable; PSI needs
+When the cgroup path names a container, `cgroup.container` gives its `runtime`
+(`docker`, `podman`, `containerd`, `cri-o`, `lxc`, or `kubernetes` when the path does
+not say which) and `id`.
+
+Hosts still on cgroup v1 report no cgroup accounting; `cgroup` then holds only the
+`path` and `container` of a containerized process (from the `name=systemd`
+hierarchy). PSI needs
 Linux 4.20+ built with `CONFIG_PSI` and not booted with `psi=0`.
 
 ## Implementation

@@ -474,6 +474,29 @@ fn cgroup_v2_then_v1_systemd() {
     assert_eq!(linux::parse_cgroup(b""), "");
 }
 
+// #1106: a containerized process carries `cgroup.container`, from v2 or v1 `name=systemd`; other
+// rows keep their JSON, and the field reads back (a daemon's or a stored snapshot's rows).
+#[test]
+fn linux_rows_name_their_container() {
+    let id = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let root = proc_fixture();
+    for (data, want) in [
+        (format!("0::/system.slice/docker-{id}.scope\n"), true),
+        (format!("4:memory:/x\n1:name=systemd:/docker/{id}\n"), true),
+        ("0::/system.slice/ssh.service\n".to_string(), false),
+    ] {
+        write_file_atomic(&root.join("1234/cgroup"), data.as_bytes(), 0o644).expect("write");
+        let procs = linux_env(&root).collect(&CollectOptions::default());
+        let p = procs.iter().find(|p| p.pid == 1234).expect("pid 1234");
+        let v = serde_json::to_value(p).expect("json");
+        let want = want.then(|| serde_json::json!({"container": {"runtime": "docker", "id": id}}));
+        assert_eq!(v.get("cgroup"), want.as_ref(), "{data}");
+        let back: Info = serde_json::from_value(v).expect("reads back");
+        assert_eq!(back.cgroup_info, p.cgroup_info);
+    }
+    std::fs::remove_dir_all(root).expect("cleanup");
+}
+
 // #1016: Linux mem_percent is rss / MemTotal from <proc>/meminfo (8192 KiB of 1 GiB = 0.78125%).
 #[test]
 fn linux_mem_percent_from_meminfo() {

@@ -26,6 +26,7 @@ fn pressure_matches_go_through_dispatch() {
             "json-linux-hex-psi",
             "json-linux-nopsi",
             "json-linux-pid",
+            "json-linux-v1-container",
             "linux-bad-psi",
             "text-darwin",
             "text-linux-healthy",

@@ -214,6 +214,20 @@ privileged helper never loads it.
 **Linux** reports no focus data: the fields are absent and `--sort
 last-focused` keeps the listed order. An X11/Wayland backend is a follow-up.
 
+## Container
+
+On Linux a process that runs in a container has a `cgroup` object, with or without
+`--classify`, in `spectra process --json`, the MCP `process` tool and `spectra snapshot`:
+
+```json
+"cgroup": {"container": {"runtime": "docker", "id": "<64 hex digits>"}}
+```
+
+The cgroup path names both: the v2 path, else the v1 `name=systemd` one. `runtime` is
+`docker`, `podman`, `containerd`, `cri-o` or `lxc` (whose `id` is the container's name),
+or `kubernetes` when a kubepods path does not say which runtime. `cgroup` is omitted for
+every other process, and on macOS.
+
 ## Process classification
 
 `spectra process --classify` gives every listed process (after `--top`)
