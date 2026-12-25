@@ -318,7 +318,8 @@ internal/
 
 ## Audit log
 
-The LaunchDaemon plist sends stderr to `/var/log/spectra-helper.log`.
+The LaunchDaemon plist sends stderr to `/var/log/spectra-helper.log`; on Linux
+systemd sends it to the journal (`journalctl -u spectra-helper.service`).
 The helper writes one JSON object per handled request to stderr, so the
 LaunchDaemon log captures caller UID, method, status, duration, and error
 summary without recording request parameters.

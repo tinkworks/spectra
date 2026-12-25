@@ -171,7 +171,8 @@ On Linux the items are the service and timer units systemd starts at boot or
 login: those `systemctl list-unit-files --type=service,timer` reports as
 `enabled`, `disabled`, `masked` or `linked` (and their `-runtime` forms).
 `static`, `indirect`, `generated`, `transient` and `alias` units are started
-by something else and are left out, as are templates (`name@.service`). One
+by something else and are left out, as are templates (`name@.service`). A
+unit that systemd also lists under an alias appears once, by its own name. One
 `systemctl show` per manager supplies the rest. `--scope system` reads the
 system manager (`systemctl`), `user` the user manager (`systemctl --user`),
 `all` both; each is one entry in `sources`, and a manager that cannot be
@@ -231,9 +232,9 @@ member of `sudo`, `wheel` or `admin` can do this. The helper refuses:
 | `program_writable` | for `enable`: the program the unit (or the service a timer triggers) starts as root is not root's, or a non-root user could replace it or a directory above it |
 | `token_invalid`, `token_expired`, `target_changed` | as on macOS; the unit's run state alone is not a change |
 
-The limits, the 60-second token and the audit log
-(`/var/log/spectra-helper.log`, events `systemd.system.prepare`,
-`.disable` and `.enable`) are the launchd methods'. Without the helper, or
+The limits and the 60-second token are the launchd methods'. The audit log
+is the helper unit's journal (`journalctl -u spectra-helper.service`), with
+events `systemd.system.prepare`, `.disable` and `.enable`. Without the helper, or
 when its socket refuses the connection (only root and the `spectra` group can
 open it), the `sudo systemctl` command is printed with the hint `sudo spectra
 install-helper`, and the exit is `3`.

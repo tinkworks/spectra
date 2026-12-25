@@ -4,7 +4,7 @@ use spectra_base::clock::FakeClock;
 use spectra_base::env::MapEnv;
 use spectra_base::fs::Fs;
 use spectra_base::hostos::Kind;
-use spectra_base::proc::{Output, RunError, Runner};
+use spectra_base::proc::{FakeRunner, Output, RunError, Runner, match_prefix};
 
 use super::*;
 use crate::startup::{FixedAccounts, disable, enable};
@@ -356,4 +356,27 @@ fn a_change_needs_the_user_manager() {
 #[test]
 fn a_label_is_passed_after_the_option_terminator() {
     assert_eq!(system_manual_commands("enable", "a b.service"), ["sudo systemctl enable --now -- 'a b.service'"]);
+}
+
+/// systemd 245 (Ubuntu 20.04): a table, and an enabled unit's D-Bus alias reported `enabled`.
+#[test]
+fn a_unit_also_listed_by_its_alias_appears_once() {
+    let runner = FakeRunner::new();
+    runner.on_stdout(
+        match_prefix(SYSTEMCTL, &["list-unit-files"]),
+        "UNIT FILE                              STATE           VENDOR PRESET\n\
+         cron.service                           enabled         enabled\n\
+         dbus-org.freedesktop.resolve1.service  enabled         enabled\n\
+         systemd-resolved.service               enabled         enabled\n\n\
+         3 unit files listed.\n",
+    );
+    let resolved = "Id=systemd-resolved.service\nLoadState=loaded\nActiveState=active\nMainPID=40\nUnitFileState=enabled\n";
+    let cron = "Id=cron.service\nLoadState=loaded\nActiveState=active\nMainPID=41\nUnitFileState=enabled\n";
+    // `show` answers in argv order, so a unit and its alias need not be next to each other.
+    runner.on_stdout(match_prefix(SYSTEMCTL, &["show"]), format!("{resolved}\n{cron}\n{resolved}"));
+    let w = World::new(FakeSystemd::new());
+    let deps = Deps { runner: Arc::new(runner), ..w.deps() };
+    let rep = crate::startup::list(&deps, &Options { scope: "system".into(), ..Options::default() }).expect("linux lists");
+    assert_eq!(labels(&rep), [("cron.service", "system"), ("systemd-resolved.service", "system")]);
+    assert_eq!(rep.sources[0].detail, "2 units");
 }

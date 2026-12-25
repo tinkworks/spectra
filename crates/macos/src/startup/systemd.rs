@@ -116,8 +116,12 @@ fn scope_items(deps: &Deps<'_>, scope: Scope) -> (Vec<Item>, SourceStatus) {
     args.extend(names);
     match read(deps, args) {
         Ok(out) => {
-            let items: Vec<Item> =
+            let mut items: Vec<Item> =
                 parse_show(&out).iter().filter(|u| first(u, "LoadState") != "not-found").map(|u| item_from_properties(u, scope)).collect();
+            // systemd 245 reports an enabled unit's aliases as `enabled` too, not `alias`, and
+            // `show` answers each with the unit's own Id.
+            items.sort_by(|a, b| a.label.cmp(&b.label));
+            items.dedup_by(|a, b| a.label == b.label);
             let detail = format!("{} units", items.len());
             (items, status(STATUS_OK, detail))
         }
