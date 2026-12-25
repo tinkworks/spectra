@@ -99,6 +99,33 @@ fn new_domains_need_the_app_in_the_last_session() {
 }
 
 #[test]
+fn an_app_known_only_by_address_last_session_has_no_new_domains() {
+    let mut s = one_app(vec![flow("a.example")]);
+    let mut last = one_app(vec![PhoneFlow { display_name: None, ..flow("") }]);
+    assert!(last.hosts_by_app().is_empty());
+    s.previous_hosts = last.hosts_by_app();
+    assert!(fired(&s, "phone-new-domains").is_empty());
+    last.flows.push(flow("b.example"));
+    s.previous_hosts = last.hosts_by_app();
+    assert_eq!(fired(&s, "phone-new-domains").len(), 1);
+}
+
+#[test]
+fn an_encrypted_client_hello_flow_is_judged_by_its_dns_name_only() {
+    let ech = |host: &str, dns: Option<&str>| PhoneFlow { ech: true, dns_name: dns.map(Into::into), ..flow(host) };
+    let hosts = |s: &PhoneSession| ["phone-new-domains", "phone-unexpected-destination"].map(|rule| fired(s, rule));
+    let mut s = one_app(vec![ech("public.example", None)]);
+    s.apps[0].declared_hosts = vec![PhoneDeclaredHost { host: "example.com".into(), include_subdomains: true }];
+    s.previous_hosts = one_app(vec![flow("example.com")]).hosts_by_app();
+    assert_eq!(hosts(&s), [vec![], vec![]], "the public name is not the host");
+    assert!(s.hosts_by_app().is_empty(), "nor is it a baseline");
+
+    s.flows = vec![ech("real.example", Some("real.example"))];
+    let want = vec![("com.example.app".to_string(), vec![Some("real.example".to_string())])];
+    assert_eq!(hosts(&s), [want.clone(), want]);
+}
+
+#[test]
 fn an_app_without_metadata_is_named_by_id_then_uid() {
     let mut s = one_app(vec![flow("api.mixpanel.com")]);
     s.apps.clear();
