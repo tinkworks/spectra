@@ -626,6 +626,8 @@ jobs:
         run: ./scripts/test-validate-workflows.sh
       - name: Test the Hive setup script
         run: ./scripts/test-hive-setup.sh
+      - name: Test the cloud session setup script
+        run: ./scripts/test-cloud-setup.sh
       - name: Test the cargo-heal and cargo-cold-retry scripts
         run: |
           sudo apt-get install -y bats

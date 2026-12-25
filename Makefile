@@ -1,5 +1,5 @@
 .PHONY: pbt tear build build-mcp mcp-smoke build-helper build-agent agent build-all dist notarize test fmt lint complexity security licenses ci clean all core-boundary dep-order \
-	release-check validate-workflows test-hive-setup mobile-bindings mobile-bindings-ios mobile-bindings-android \
+	release-check validate-workflows test-hive-setup test-cloud-setup mobile-bindings mobile-bindings-ios mobile-bindings-android \
 	docs-validate docs-nav docs-lychee docs-build docs-serve docs-install \
 	rust-check rust-test contract-update rust-lint rust-fmt rust-deny rust-ci rust-heal rust-watch rust-tools desktop-deny
 
@@ -100,6 +100,9 @@ validate-workflows:
 
 test-hive-setup:
 	bash scripts/test-hive-setup.sh
+
+test-cloud-setup:
+	bash scripts/test-cloud-setup.sh
 
 # --- Rust port (docs/design/rust-port.md) ----------------------------------
 # Plain cargo underneath; build/test/ci/all above are built from these.
