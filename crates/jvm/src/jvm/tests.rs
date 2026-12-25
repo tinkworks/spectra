@@ -515,15 +515,29 @@ fn static_facts_cached_without_jvm_args() {
 }
 
 #[test]
+fn linux_start_times_come_from_proc_and_change_with_a_reused_pid() {
+    let none = FnRunner::new(|_: &str, _: &[String]| Err("no ps".into()));
+    let stat = |start: &str| format!("7 (java) S 1 7 7 0 -1 4194304 1 0 0 0 5 5 0 0 20 0 9 0 {start} 1000 10 0\n");
+    let times = |start: &str| {
+        let text = stat(start);
+        let fs = MapFs::new([("/proc/7/stat", text.as_bytes())]);
+        process_start_times(Kind::Linux, &fs, &none, &[7, 9])
+    };
+    assert_eq!(times("4200"), Some(BTreeMap::from([(7, "4200 ticks".to_string())])), "pid 9 is gone");
+    assert_ne!(times("4200"), times("4201"), "10ms apart: ps lstart told whole seconds apart only");
+    assert_eq!(none.calls.lock().expect("calls").len(), 0, "ps ran");
+}
+
+#[test]
 fn process_start_times_falls_back_per_pid() {
     let r = FnRunner::new(|_: &str, a: &[String]| match a.last().map(String::as_str) {
         Some("7") => Ok("7 Sat Nov 21 10:00:00 2026\n".into()),
         _ => Err("exit 1".into()),
     });
-    let got = process_start_times(&r, &[7, 9]).expect("times");
+    let got = process_start_times(Kind::Linux, &MapFs::default(), &r, &[7, 9]).expect("times");
     assert_eq!(got, BTreeMap::from([(7, "Sat Nov 21 10:00:00 2026".to_string())]));
-    assert_eq!(process_start_times(&r, &[9]), None);
-    assert_eq!(process_start_times(&r, &[]), None);
+    assert_eq!(process_start_times(Kind::Linux, &MapFs::default(), &r, &[9]), None);
+    assert_eq!(process_start_times(Kind::Linux, &MapFs::default(), &r, &[]), None);
 }
 
 #[test]

@@ -19,11 +19,11 @@ use super::{AttachRunner, Info, JvmSource, capability, jcmd, jdk_gone, jps, jsta
 pub struct Seams<'a> {
     /// [`Kind::Unknown`] means the host; Linux adds the deleted-executable check.
     pub os: Kind,
-    /// Runs `ps`, and `jps`, `jcmd` and `jstat` where `source` has no answer.
+    /// Runs `ps` (macOS), and `jps`, `jcmd` and `jstat` where `source` has no answer.
     pub runner: &'a dyn Runner,
     /// Reads the JVMs themselves; [`super::ToolsOnly`] leaves everything to the tools.
     pub source: &'a dyn JvmSource,
-    /// Probes `java.home/bin/java` and, on Linux, `/proc/<pid>/exe`; lists `/proc` when jps is
+    /// Probes `java.home/bin/java` and, on Linux, `/proc/<pid>/exe` and `stat`; lists `/proc` when jps is
     /// missing.
     pub fs: &'a dyn Fs,
     /// `JAVA_HOME`, where a `/proc`-discovered JVM's `jcmd` is looked for.
@@ -44,7 +44,8 @@ pub struct CollectOptions<'a> {
     pub jdks: Vec<JdkInstall>,
     /// Static facts kept across calls; `None` means [`DEFAULT_STATIC_CACHE`].
     pub static_cache: Option<&'a StaticCache>,
-    /// pid → process start time; `None` is resolved with one `ps` call. A pid without a start
+    /// pid → process start time; `None` is resolved from `/proc` on Linux and with one `ps`
+    /// call elsewhere. A pid without a start
     /// time is never cached.
     pub start_times: Option<BTreeMap<i64, String>>,
     /// Opts in to one `jcmd VM.native_memory summary` per JVM that runs with
@@ -94,7 +95,7 @@ pub fn collect_all_status_tools(s: &Seams<'_>, opts: &CollectOptions<'_>) -> (Ve
     let mut opts = opts.clone();
     if opts.start_times.is_none() {
         let list: Vec<i64> = pids.keys().copied().collect();
-        opts.start_times = process_start_times(s.runner, &list);
+        opts.start_times = process_start_times(s.os, s.fs, s.runner, &list);
         // Unknown start times must not wipe the cache.
         if let Some(live) = &opts.start_times {
             opts.cache().prune(live);
@@ -202,7 +203,7 @@ pub fn inspect_pid_why(s: &Seams<'_>, pid: i64, opts: &CollectOptions<'_>) -> Re
     unreachable_of(&s.attach_runner(), pid)?;
     let mut opts = opts.clone();
     if opts.start_times.is_none() {
-        opts.start_times = process_start_times(s.runner, &[pid]);
+        opts.start_times = process_start_times(s.os, s.fs, s.runner, &[pid]);
     }
     Ok(collect_one(s, pid, "", &opts))
 }
