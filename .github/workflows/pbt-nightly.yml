@@ -44,7 +44,7 @@ jobs:
         with:
           shared-key: pbt-nightly
           cache-on-failure: true
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && env.CARGO_COLD_RETRY != 'true' }}
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-nextest
@@ -87,7 +87,6 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: tear
-          cache-on-failure: true
           save-if: false
       # The CLI ci.yml's `tear` job saves from main, by the same key; this job only restores it.
       - id: tear-rev

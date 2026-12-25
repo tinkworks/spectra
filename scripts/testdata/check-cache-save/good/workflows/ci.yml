@@ -16,6 +16,14 @@ jobs:
         with:
           path: x
           key: k
+  failing:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: Swatinem/rust-cache@0000000000000000000000000000000000000000 # vX
+        with:
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' && env.CARGO_COLD_RETRY != 'true' }}
+      - run: ./scripts/cargo-cold-retry.sh cargo test
   tagged:
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest

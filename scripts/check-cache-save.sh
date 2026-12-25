@@ -7,6 +7,10 @@
 #
 # Checks every step in <dir>/workflows/*.y*ml and <dir>/actions/*/action.y*ml:
 #   Swatinem/rust-cache   needs a `save-if` limited to main or tags (or `false`).
+#                         With `cache-on-failure: true` that save-if must also require
+#                         env.CARGO_COLD_RETRY != 'true', and the job must run its cargo steps
+#                         through cargo-cold-retry.sh: a failed run may save only while a corrupt
+#                         restored cache can't be what failed it (#1075).
 #   actions/cache/save    needs a step or job `if:` limited to main or tags.
 #   actions/cache         (restore and save in one step) is refused: split it into
 #                         actions/cache/restore plus a gated actions/cache/save.
@@ -73,6 +77,19 @@ def steps_of(doc):
             yield "(composite)", {}, step
 
 
+COLD_RETRY = re.compile(r"env\.CARGO_COLD_RETRY\s*!=\s*'true'")
+
+
+def saves_cold_retry(value):
+    """Whether every `||` branch of a save-if refuses a run that needed the cold retry."""
+    return isinstance(value, str) and all(COLD_RETRY.search(b) for b in value.split("||"))
+
+
+def runs_cold_retry(job):
+    steps = [s for s in job.get("steps") or [] if isinstance(s, dict)]
+    return any("cargo-cold-retry.sh" in str(s.get("run", "")) for s in steps)
+
+
 failures = []
 checked = 0
 for path in files:
@@ -101,6 +118,11 @@ for path in files:
                 failures.append(f"{where}: rust-cache without save-if")
             elif not limited(with_["save-if"]):
                 failures.append(f"{where}: save-if {with_['save-if']!r} is not limited to main or tags")
+            elif str(with_.get("cache-on-failure", "")).lower() == "true" and str(with_["save-if"]).lower() != "false":
+                if not saves_cold_retry(with_["save-if"]):
+                    failures.append(f"{where}: cache-on-failure needs a save-if with env.CARGO_COLD_RETRY != 'true'")
+                if not runs_cold_retry(job):
+                    failures.append(f"{where}: cache-on-failure in a job that never runs cargo-cold-retry.sh")
         elif action == "actions/cache/save":
             checked += 1
             if not (limited(step.get("if")) or limited(job.get("if"))):

@@ -193,6 +193,7 @@ ruleset in the same change ([docs/development/testing.md](docs/development/testi
 
 `.github/workflows/cache-prune.yml` runs `scripts/actions-cache-prune.sh --apply` after each CI and Rust run
 on `main`, daily and on demand; its one job has `actions: write` to delete superseded cache entries.
+Each run writes a cache usage reading to its job summary and warns over 7 GB.
 
 `.github/workflows/rust.yml` runs the scoped extras (`scripts/rust-ci-scope.sh`), all on Linux:
 `cargo fmt --check`, the desktop workspace, `cargo package`, the Android checks and bindings, and

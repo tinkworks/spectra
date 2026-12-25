@@ -246,7 +246,7 @@ jobs:
         with:
           shared-key: tear
           cache-on-failure: true
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && env.CARGO_COLD_RETRY != 'true' }}
       # The installed CLI is cached on its own, by the pinned rev. The pinned rev is the v0.4.0
       # release's commit, so the install downloads its prebuilt archive and checks it against the
       # SHA-256 scripts/tear-install.sh pins; any other rev builds tear-cli instead (95 s).
@@ -266,7 +266,7 @@ jobs:
           path: ~/.cargo/bin/tear
           key: ${{ steps.tear-bin.outputs.cache-primary-key }}
       - name: tear test
-        run: make tear
+        run: ./scripts/cargo-cold-retry.sh make tear
 
   # Builds the static (musl) spectra binaries and the Linux-backend crates' test binaries once;
   # each linux-distros entry runs them inside its distro. Not a required check by itself.
@@ -333,9 +333,10 @@ jobs:
       - name: Test and smoke inside ${{ matrix.image }}
         run: ./scripts/linux-distro-ci.sh container "${{ matrix.image }}"
 
+  # Every dependency it builds, test-linux builds too, on the same runner image, so it restores that
+  # job's cache and never writes one of its own (#1075).
   linux-systemd:
     runs-on: ubuntu-latest
-    cache-mode: write
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -344,9 +345,8 @@ jobs:
       - uses: ./.github/actions/rust-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: linux-systemd
-          cache-on-failure: true
-          save-if: ${{ github.ref == 'refs/heads/main' && env.CARGO_COLD_RETRY != 'true' }}
+          shared-key: test-linux
+          save-if: false
       - name: Build spectra and spectra-helper side by side
         run: |
           # install-helper looks for spectra-helper next to its own executable.
@@ -451,6 +451,8 @@ jobs:
       - uses: ./.github/actions/rust-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          # Not test-linux's key: ubuntu-latest is a newer image, and proc macros linked against its
+          # glibc may not load here.
           shared-key: mcp-stdio-${{ matrix.runner }}
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' && env.CARGO_COLD_RETRY != 'true' }}
