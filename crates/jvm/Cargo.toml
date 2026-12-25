@@ -17,6 +17,8 @@ spectra-base = { workspace = true }
 # JDK attribution (toolchain's JDK inventory), a process's argv, and Go's error texts.
 spectra-host = { workspace = true }
 spectra-macos = { workspace = true }
+# The attach socket: a connect that cannot hang, the peer's uid, and SIGQUIT to a JVM.
+spectra-sys = { workspace = true }
 
 # A jar's META-INF/MANIFEST.MF, usually deflated, for the -jar manifest Class-Path.
 flate2 = { workspace = true }

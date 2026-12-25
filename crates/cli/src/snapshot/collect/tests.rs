@@ -43,6 +43,7 @@ fn scratch(name: &str) -> Scratch {
         clock: clock.clone(),
         env: Arc::new(MapEnv::new([("HOME", HOME)])),
         local: Arc::new(RootedDisk(dir.clone())),
+        jvm_source: Arc::new(spectra_jvm::jvm::ToolsOnly),
         ..Ctx::system("test")
     };
     Scratch { ctx, clock, dir }

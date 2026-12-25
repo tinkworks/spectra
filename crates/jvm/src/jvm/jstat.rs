@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use spectra_base::proc::Runner;
 use spectra_host::goerr;
 
-use super::{output, pid_arg};
+use super::{JvmSource, output, pid_arg};
 
 /// `jstat -gc <pid>` (Go's `GCStats`): capacities and utilizations in KiB, GC times in seconds.
 /// A column the collector does not print reads as 0.
@@ -41,14 +41,20 @@ pub struct ClassStats {
     pub class_load_time: f64,
 }
 
-/// Go's `CollectGCStats`.
-pub fn collect_gc_stats(pid: i64, runner: &dyn Runner) -> Result<GcStats, String> {
+/// Go's `CollectGCStats`: from the JVM's own counters, or `jstat -gc` when `source` has none.
+pub fn collect_gc_stats(pid: i64, source: &dyn JvmSource, runner: &dyn Runner) -> Result<GcStats, String> {
+    if let Some(stats) = source.counters(pid).and_then(|c| c.gc_stats()) {
+        return Ok(stats);
+    }
     let out = output(runner, "jstat", &["-gc", &pid_arg(pid)]).map_err(|e| format!("jstat: {e}"))?;
     parse_gc_stats(&String::from_utf8_lossy(&out))
 }
 
-/// Go's `CollectClassStats`.
-pub fn collect_class_stats(pid: i64, runner: &dyn Runner) -> Result<ClassStats, String> {
+/// Go's `CollectClassStats`, read as [`collect_gc_stats`] is.
+pub fn collect_class_stats(pid: i64, source: &dyn JvmSource, runner: &dyn Runner) -> Result<ClassStats, String> {
+    if let Some(stats) = source.counters(pid).and_then(|c| c.class_stats()) {
+        return Ok(stats);
+    }
     let out = output(runner, "jstat", &["-class", &pid_arg(pid)]).map_err(|e| format!("jstat class: {e}"))?;
     parse_class_stats(&String::from_utf8_lossy(&out))
 }

@@ -34,8 +34,8 @@ pub fn new_thread_dump_report(raw: &[u8], captured_at: GoTime) -> ThreadDumpRepo
 }
 
 /// Go's `ReadGCStats`: one `jstat -gc` sample, with the CLI's error text.
-pub fn read_gc_stats(pid: i64, runner: &dyn Runner) -> Result<super::GcStats, String> {
-    super::jstat::collect_gc_stats(pid, runner).map_err(|e| format!("gc-stats failed for PID {pid}: {e}"))
+pub fn read_gc_stats(pid: i64, source: &dyn super::JvmSource, runner: &dyn Runner) -> Result<super::GcStats, String> {
+    super::jstat::collect_gc_stats(pid, source, runner).map_err(|e| format!("gc-stats failed for PID {pid}: {e}"))
 }
 
 /// How many classes `heap-histogram` ranks when the caller asks for none (Go's

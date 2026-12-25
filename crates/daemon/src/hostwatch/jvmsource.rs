@@ -9,10 +9,13 @@ use std::time::Duration;
 use spectra_base::clock::Clock;
 use spectra_base::gojson::GoTime;
 use spectra_base::proc::{self, CancelToken, Cmd, Runner};
+use spectra_jvm::jvm::AttachRunner;
 use spectra_jvm::jvm::collect::{CollectOptions, Seams, collect_all_status_tools};
 use spectra_jvm::jvm::nmt;
 use spectra_jvm::jvm::procscan::{ToolPaths, ToolRunner};
 use spectra_store::snapshot::Snapshot;
+
+use crate::cancel::CancelJvms;
 
 use super::jvmsampler::{JvmSource, SourceError};
 use super::service::Host;
@@ -25,12 +28,14 @@ const NMT_SAMPLE_TIMEOUT: Duration = Duration::from_secs(5);
 /// goes through the host's runner, which kills it when the pass is cancelled.
 pub fn new_jvm_source(host: Host, clock: Arc<dyn Clock>) -> JvmSource {
     Arc::new(move |cancel: &CancelToken| {
-        let seams = Seams { os: host.os, runner: host.runner.as_ref(), fs: host.fs.as_ref(), env: host.env.as_ref() };
+        let source = CancelJvms { inner: Arc::clone(&host.jvms), token: cancel.clone() };
+        let seams = Seams { os: host.os, runner: host.runner.as_ref(), source: &source, fs: host.fs.as_ref(), env: host.env.as_ref() };
         let (mut jvms, jps_ok, tools) = collect_all_status_tools(&seams, &CollectOptions::default());
         for info in &mut jvms {
             if nmt_enabled_in_args(&info.vm_args) {
                 let none = ToolPaths::default();
-                let runner = ToolRunner { inner: host.runner.as_ref(), tools: tools.get(&info.pid).unwrap_or(&none) };
+                let tool = ToolRunner { inner: host.runner.as_ref(), tools: tools.get(&info.pid).unwrap_or(&none) };
+                let runner = AttachRunner { inner: &tool, source: &source };
                 if let Some(cats) = collect_nmt_committed(&runner, cancel, info.pid) {
                     info.nmt_committed_kib = cats;
                 }

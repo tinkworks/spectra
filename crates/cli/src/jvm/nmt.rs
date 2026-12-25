@@ -62,12 +62,12 @@ pub struct CompareReport {
 
 /// Go's `ReadNMT`; `Err` is the text Go prints.
 pub fn read(ctx: &Ctx, opts: Options) -> Result<NmtRead, String> {
-    reads::read_nmt(opts.pid, opts.mode.as_str(), ctx.runner.as_ref())
+    reads::read_nmt(opts.pid, opts.mode.as_str(), &ctx.jvm_runner())
 }
 
 /// `jcmd VM.native_memory baseline`; `Err` is the text Go prints.
 pub fn baseline(ctx: &Ctx, pid: i64) -> Result<(), String> {
-    let out = nmt::native_memory(pid, "baseline", ctx.runner.as_ref()).map_err(|e| format!("nmt baseline failed for PID {pid}: {e}"))?;
+    let out = nmt::native_memory(pid, "baseline", &ctx.jvm_runner()).map_err(|e| format!("nmt baseline failed for PID {pid}: {e}"))?;
     if nmt::says_disabled(&out) {
         return Err(NMT_DISABLED_HINT.into());
     }

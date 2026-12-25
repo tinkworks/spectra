@@ -30,6 +30,7 @@ fn deps(runner: FakeRunner, sleeper: Arc<FakeSleeper>) -> Deps {
         sleeper,
         runner: Arc::new(runner),
         jvm_agent: Arc::new(FixedAgent::default()),
+        jvm_source: Arc::new(spectra_jvm::jvm::ToolsOnly),
         ..Ctx::system("dev")
     };
     let artifacts = Artifacts::new(Config {

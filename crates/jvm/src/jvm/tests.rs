@@ -43,7 +43,7 @@ impl<F: Fn(&str, &[String]) -> Result<String, String> + Send + Sync> Runner for 
 static NO_ENV: MapEnv = MapEnv(std::collections::BTreeMap::new());
 
 fn seams<'a>(runner: &'a dyn Runner, fs: &'a MapFs) -> Seams<'a> {
-    Seams { os: Kind::Darwin, runner, fs, env: &NO_ENV }
+    Seams { os: Kind::Darwin, runner, source: &ToolsOnly, fs, env: &NO_ENV }
 }
 
 // --- jps ------------------------------------------------------------------------------------
@@ -263,7 +263,7 @@ fn collect_gc_stats_runs_jstat() {
         assert_eq!((n, a), ("jstat", &["-gc".to_string(), "42".to_string()][..]));
         Ok(G1.to_string())
     });
-    assert_eq!(jstat::collect_gc_stats(42, &r).expect("stats").ygc, 5);
+    assert_eq!(jstat::collect_gc_stats(42, &ToolsOnly, &r).expect("stats").ygc, 5);
 }
 
 // --- capabilities ---------------------------------------------------------------------------
@@ -587,7 +587,7 @@ fn no_jps_runner(name: &str, args: &[String]) -> Result<String, String> {
 }
 
 fn linux<'a>(runner: &'a dyn Runner, fs: &'a MapFs, env: &'a MapEnv) -> Seams<'a> {
-    Seams { os: Kind::Linux, runner, fs, env }
+    Seams { os: Kind::Linux, runner, source: &ToolsOnly, fs, env }
 }
 
 #[test]
@@ -800,7 +800,8 @@ fn collect_all_darwin_without_jps_stays_empty() {
     let fs = proc_fixture();
     let env = MapEnv::new([("JAVA_HOME", "/opt/jdk-21")]);
     let r = FnRunner::new(no_jps_runner);
-    let (got, available) = collect_all_status(&Seams { os: Kind::Darwin, runner: &r, fs: &fs, env: &env }, &CollectOptions::default());
+    let (got, available) =
+        collect_all_status(&Seams { os: Kind::Darwin, runner: &r, source: &ToolsOnly, fs: &fs, env: &env }, &CollectOptions::default());
     assert!(got.is_empty());
     assert!(!available);
 }

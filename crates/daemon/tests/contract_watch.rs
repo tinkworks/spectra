@@ -432,6 +432,7 @@ fn replay(case: &Case) {
         env: Arc::new(spectra_base::env::MapEnv::default()),
         sys: Arc::new(sys),
         processes: Arc::new(spectra_host::process::HostProcesses),
+        jvms: Arc::new(spectra_jvm::jvm::ToolsOnly),
     };
     let svc = Service::new(ServiceOptions {
         collector: Some(Arc::new(collector)),

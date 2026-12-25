@@ -25,7 +25,7 @@ pub struct TelemetryOptions<'a> {
 
 /// Go's `CollectTelemetry`: every running JVM as telemetry.
 pub fn collect_telemetry(s: &Seams<'_>, copts: &CollectOptions<'_>, opts: &TelemetryOptions<'_>, clock: &dyn Clock) -> Vec<Process> {
-    collect_all(s, copts).iter().map(|info| telemetry_for_info(info, s.runner, clock, opts)).collect()
+    collect_all(s, copts).iter().map(|info| telemetry_for_info(info, &s.attach_runner(), clock, opts)).collect()
 }
 
 /// Go's `TelemetryForInfo`: `clock` stamps the record; `runner` runs the diagnostic commands when

@@ -477,6 +477,7 @@ pub fn script_host(
         env: Arc::new(spectra_base::env::MapEnv::new([("PATH", "/usr/bin")])),
         sys: Arc::new(crate::hostwatch::FixedSys::default()),
         processes: Arc::new(spectra_host::process::HostProcesses),
+        jvms: Arc::new(spectra_jvm::jvm::ToolsOnly),
     }
 }
 

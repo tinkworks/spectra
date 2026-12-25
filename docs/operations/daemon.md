@@ -243,8 +243,8 @@ Trend rules (JVM heap trend, `jvm-native-memory-growth`) need several samples of
 the same JVM over time. `spectra rules` and MCP `evaluateRules` record one per
 run, so without a daemon the history only builds when someone reruns them. The
 daemon can build it in the background. It is **off by default**: sampling
-attaches `jps`, `jcmd`, and `jstat` to every JVM of the user, so an operator
-opts in through `watch.yml`:
+attaches to every JVM of the user (with `jps`, `jcmd` and `jstat` where Linux
+cannot read it directly), so an operator opts in through `watch.yml`:
 
 ```yaml
 jvm_history:
@@ -448,7 +448,8 @@ is capped at 60 seconds; `jvm.explain` gets its trend window on top of that.
 JDK tool children are killed at the deadline or when the client's connection
 closes. The error is then `<method>: timed out after <d>: context deadline
 exceeded` or `<method>: context canceled`. The methods behave the same on
-Linux and macOS, since `jcmd` and `jstat` are the only backends. They are
+Linux and macOS. Linux reads the JVM directly where it can
+([JVM inspection](../inspection/jvm.md)); otherwise `jcmd` and `jstat` run. They are
 looked up on the daemon's `PATH`, which can differ from your shell's.
 
 ## Clients

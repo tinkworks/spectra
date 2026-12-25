@@ -191,6 +191,7 @@ fn run_server(cli: &mut Cli<'_>, args: &[String], paths: &Paths) -> Result<(), S
             env: Arc::clone(&ctx.env),
             sys: Arc::new(spectra_daemon::hostwatch::RealSys),
             processes: Arc::clone(&ctx.processes),
+            jvms: Arc::clone(&ctx.jvm_source),
         },
         clock: Arc::clone(&ctx.clock),
         collectors: collectors::host_collectors(ctx),

@@ -1,11 +1,13 @@
 //! Running JVMs, discovered and read with the JDK's shell tools (Go's `internal/jvm`).
 //!
 //! `jps -l` lists the JVMs; per JVM, `jcmd` reads the system properties, command line and thread
-//! dump, and `jstat` the GC and class-loading counters. Every tool goes through the
+//! dump, and `jstat` the GC and class-loading counters. Where a [`JvmSource`] can read a JVM
+//! itself (its counters file, its attach socket), no tool runs. Every tool goes through the
 //! [`Runner`] unbounded, as Go's `DefaultRunner` does (a heap dump or profiler capture
 //! legitimately outlasts a fixed deadline), so recorded `calls.json` cases replay offline.
 
 pub mod agent;
+mod attach_socket;
 pub mod capability;
 pub mod classpath;
 pub mod codesource;
@@ -16,8 +18,10 @@ pub mod jdk_gone;
 pub mod jps;
 pub mod jstat;
 pub mod nmt;
+pub mod perfdata;
 pub mod procscan;
 pub mod reads;
+pub mod source;
 pub mod static_cache;
 pub mod threads;
 mod zip;
@@ -40,6 +44,7 @@ use spectra_base::proc::{Cmd, RunError, Runner};
 pub use capability::{diagnostics_matrix, parse_java_major, virtual_thread_era};
 pub use collect::{CollectOptions, Seams, Unreachable, attribute_jdks, collect_all, collect_all_status, inspect_pid, inspect_pid_why};
 pub use jstat::{ClassStats, GcStats};
+pub use source::{AttachRunner, HostJvms, JvmSource, ToolsOnly};
 pub use static_cache::StaticCache;
 
 use crate::diag::Matrix;

@@ -58,7 +58,7 @@ pub(crate) fn fake_clock() -> Arc<FakeClock> {
 
 /// The seams of a Linux host with `runner`, `sleeper` and `clock`.
 pub(crate) fn ctx(runner: Arc<dyn Runner>, sleeper: Arc<dyn Sleeper>, clock: Arc<FakeClock>) -> Ctx {
-    Ctx { os: Kind::Linux, runner, sleeper, clock, ..Ctx::system("dev") }
+    Ctx { os: Kind::Linux, runner, sleeper, clock, jvm_source: Arc::new(spectra_jvm::jvm::ToolsOnly), ..Ctx::system("dev") }
 }
 
 fn raw(s: &str) -> Box<RawValue> {

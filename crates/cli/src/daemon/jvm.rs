@@ -145,6 +145,7 @@ mod tests {
             fs: Arc::new(Files::new(&[])),
             env: Arc::new(MapEnv::default()),
             reports: Arc::new(crate::reports::NoDaemon),
+            jvm_source: Arc::new(spectra_jvm::jvm::ToolsOnly),
             ..Ctx::system("test")
         }
     }

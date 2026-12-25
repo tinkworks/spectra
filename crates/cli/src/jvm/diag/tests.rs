@@ -7,7 +7,7 @@ use spectra_base::proc::{FakeRunner, Output, match_prefix};
 use super::*;
 
 fn ctx_with(runner: FakeRunner) -> Ctx {
-    Ctx { runner: Arc::new(runner), ..Ctx::system("test") }
+    Ctx { runner: Arc::new(runner), jvm_source: Arc::new(spectra_jvm::jvm::ToolsOnly), ..Ctx::system("test") }
 }
 
 fn run_vm_memory_with(ctx: &Ctx, args: &[&str]) -> (i32, String, String) {

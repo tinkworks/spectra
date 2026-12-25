@@ -16,12 +16,12 @@ use crate::flags::{FlagSet, goconv};
 
 /// Go's `ReadGCStats`.
 pub fn gc_stats(ctx: &Ctx, pid: i64) -> Result<GcStats, String> {
-    reads::read_gc_stats(pid, ctx.runner.as_ref())
+    reads::read_gc_stats(pid, ctx.jvm_source.as_ref(), ctx.runner.as_ref())
 }
 
 /// Go's `CollectVMMemoryDiagnostics`.
 pub fn vm_memory(ctx: &Ctx, pid: i64) -> VmMemoryDiagnostics {
-    vm_memory::collect_vm_memory_diagnostics(pid, ctx.runner.as_ref())
+    vm_memory::collect_vm_memory_diagnostics(pid, &ctx.jvm_runner())
 }
 
 /// Which `jcmd ManagementAgent` command [`crate::jvm::diag::jmx`] runs.
@@ -43,8 +43,8 @@ pub struct JmxOptions {
 /// Go's `JMXStatus` and `JMXStartLocal` with the CLI's error text.
 pub fn jmx(ctx: &Ctx, opts: &JmxOptions) -> Result<Vec<u8>, String> {
     let (sub, out) = match opts.command {
-        JmxCommand::Status => ("status", vm_memory::jmx_status(opts.pid, ctx.runner.as_ref())),
-        JmxCommand::StartLocal => ("start-local", vm_memory::jmx_start_local(opts.pid, ctx.runner.as_ref())),
+        JmxCommand::Status => ("status", vm_memory::jmx_status(opts.pid, &ctx.jvm_runner())),
+        JmxCommand::StartLocal => ("start-local", vm_memory::jmx_start_local(opts.pid, &ctx.jvm_runner())),
     };
     out.map_err(|e| format!("jmx {sub} failed for PID {}: {e}", opts.pid))
 }

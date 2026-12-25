@@ -241,6 +241,17 @@ JDK commands:
 | JFR summary | `jfr summary <recording.jfr>` |
 | JFR event views | `jfr view <view> <recording.jfr>` |
 
+On Linux, Spectra gets most of this without starting a JDK tool, each of which is a JVM of its
+own. `jps` and `jstat` data comes from the counters file every JVM keeps at
+`/tmp/hsperfdata_<user>/<pid>`. The read-only `jcmd` commands above go to the JVM's attach socket
+(`.java_pid<pid>`), after the same `SIGQUIT` handshake `jcmd` makes if the socket is not open yet.
+Only a process that has `libjvm.so` loaded and handles `SIGQUIT` is signalled. The tool still runs
+when the direct path cannot answer: another user's JVM, a JVM without a counters file
+(`-XX:-UsePerfData`, `-XX:+PerfDisableSharedMem`), or an unreadable `/proc/<pid>/root`.
+Commands that write files or change the JVM (heap dumps, JFR, `ManagementAgent.start_local`)
+always use `jcmd`, and macOS uses the tools for everything. When `jps` is not on `PATH`, JVMs are
+found by scanning `/proc` instead.
+
 `spectra jvm` and `spectra jvm <pid>` parse output into structured JSON
 when `--json` is passed. `spectra jvm jfr summary --json <file>` returns
 recording metadata plus per-event counts and byte sizes. Thread dump text

@@ -77,6 +77,7 @@ pub fn fixture_ctx(case: &Case, os: Kind) -> Ctx {
         focus: Arc::new(spectra_host::focus::FixedFocus::default()),
         // The recordings hold `ss` and `df` calls: replay them, not this host's sockets.
         kernel: Arc::new(spectra_sys::kernel::NoKernel),
+        jvm_source: Arc::new(spectra_jvm::jvm::ToolsOnly),
         ..Ctx::system("dev")
     }
 }
