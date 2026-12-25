@@ -84,8 +84,23 @@ make rust-ci     # lint + deny + test + fmt --check
 make core-boundary  # no Tailscale/Nebula/spectra-proxy crate in the shipped binaries
 ```
 
+After the inner loop, before the full `make rust-ci`, check only what the change touches (one-unit:
+`cargo binstall one-unit@0.2.0`, or `cargo install one-unit --version 0.2.0 --locked`):
+
+```bash
+one-unit affected origin/main --ignore docs/design --ignore docs/development --ignore docs/inspection --ignore docs/operations --ignore .github --ignore AGENTS.md
+```
+
+Exit 125 is "can't tell", never "passed": run `make rust-ci`. Never add `contract/`, `docs/reference/`,
+`packaging/` or `verification/` to the `--ignore`s: tests read them. The tests of crates that only use a
+changed crate don't run, so CI still runs everything
+([details and times](docs/development/testing.md#only-what-a-change-touches)).
+
+Main is red: `one-unit test <crate>::<target> <test name> --range <last green sha>..<red sha>` finds the
+commit that broke a test, without touching the checkout. The name is the one nextest prints.
+
 The desktop workspace: `cd desktop && cargo clippy --locked --all-targets -- -D warnings &&
-cargo test --locked`.
+cargo test --locked`. For a change in `desktop/` only, `cd desktop && one-unit affected origin/main` does the same.
 
 For docs changes: `make docs-validate` (mkdocs nav + lychee link check).
 
