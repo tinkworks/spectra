@@ -162,8 +162,21 @@ for the workflow, the one job that owns a rust-cache key declares `write`, and
 declare `none`. `scripts/check-cache-save.sh`, run by the `validate-workflows` job, fails
 when a `Swatinem/rust-cache` step has no `save-if` limited to main or tags, when an
 `actions/cache/save` step has no `if:` limited the same way, or when a step uses the
-combined `actions/cache`. It also fails when a job in `release.yml` is not `none` or has a
+combined `actions/cache`. `cache-on-failure: true` stays on, because a failed run on main has still
+built its dependencies, but only together with the cold retry: the check fails when such a step's
+`save-if` ignores `CARGO_COLD_RETRY` or its job never runs `cargo-cold-retry.sh`. It also fails when a job in `release.yml` is not `none` or has a
 cache step.
+
+The repository's cache quota is 10 GB, and the budget is 7 GB (#1075). Two things keep it there:
+
+- One writer per identical build. `complexity` restores `static-analysis`'s key, and `linux-systemd`
+  restores `test-linux`'s: compared by Cargo's unit graph (2026-12-25, `cargo build` or `cargo test
+  --no-run` with `-Z unstable-options --unit-graph`), `test-linux` builds all 161 dependency units
+  `linux-systemd` needs. The amd64 `mcp-stdio-linux` job keeps its own key because it runs on
+  `ubuntu-24.04`, older than `ubuntu-latest`: proc macros linked against the newer image's glibc may
+  not load there.
+- `cache-prune.yml` deletes the entries a newer save replaced. Each run writes a usage reading to its
+  job summary, so the daily run leaves one a day, and warns when what is left is over the budget.
 
 Release archives are built cold on purpose (owner decision on #1003): any job on main can write a
 cache entry, and the release signs what it builds. That costs little, because a tag cannot read

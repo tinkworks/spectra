@@ -185,8 +185,8 @@ jobs:
         with:
           shared-key: concurrency
           cache-on-failure: true
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: ./scripts/concurrency.sh
+          save-if: ${{ github.ref == 'refs/heads/main' && env.CARGO_COLD_RETRY != 'true' }}
+      - run: ./scripts/cargo-cold-retry.sh ./scripts/concurrency.sh
 
   # The mobile core (#1162) links kae-spectra-store without its default `db` feature (no
   # PostgreSQL, MySQL, MongoDB or Redis clients): check that it builds for Android and iOS. A

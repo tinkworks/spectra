@@ -24,6 +24,11 @@ if [[ $1 == api && $2 == -X && $3 == DELETE ]]; then
   [[ ${4##*/} != 404 ]]
   exit
 fi
+if [[ $1 == api && $2 == repos/o/r/actions/cache/usage && $3 == --jq ]]; then
+  [[ -z ${STUB_NO_USAGE:-} ]] || exit 1
+  jq -r "$4" <<< '{"active_caches_size_in_bytes":7345678901,"active_caches_count":9}'
+  exit
+fi
 echo "unexpected gh call: $*" >&2
 exit 1
 EOF
@@ -54,8 +59,8 @@ entry() { # id key ref created size
 # run [args...] prints "<exit>" and leaves stdout+stderr in $WORK/log.
 run() {
   local rc=0
-  rm -f "$WORK/deleted"
-  env -u GITHUB_REPOSITORY GH="$WORK/gh" STUB_DIR="$WORK" bash "$SCRIPT" "$@" > "$WORK/log" 2>&1 || rc=$?
+  rm -f "$WORK/deleted" "$WORK/summary"
+  env -u GITHUB_REPOSITORY GITHUB_STEP_SUMMARY="$WORK/summary" GH="$WORK/gh" STUB_DIR="$WORK" bash "$SCRIPT" "$@" > "$WORK/log" 2>&1 || rc=$?
   echo "$rc"
 }
 
@@ -89,6 +94,22 @@ check "apply deletes exactly the superseded ids" "1 2 404" "$(deleted)"
 check "apply reports two deletions" 2 "$(listed deleted)"
 check "a failed delete warns" yes "$(grep -q '::warning::could not delete cache 404' "$WORK/log" && echo yes)"
 check "apply reports the failure count" yes "$(grep -q 'freed 4 MiB, failed deletes: 1' "$WORK/log" && echo yes)"
+
+reading="cache usage: 7.35 GB in 9 entries by GitHub's count; 0.01 GB in 5 entries after the prune (budget 7.00 GB)"
+check "the reading keeps an entry whose delete failed, and goes to the job summary" "$reading" "$(cat "$WORK/summary")"
+check "under the budget, no warning" 0 "$(grep -c 'over the 7.00 GB budget' "$WORK/log" || true)"
+check "an unreadable usage does not fail the prune" 0 "$(STUB_NO_USAGE=1 run --repo o/r)"
+check "an unreadable usage is said" yes "$(grep -q 'cache usage: unreadable' "$WORK/summary" && echo yes)"
+
+cp "$WORK/page1.json" "$WORK/page1.saved"
+printf '{"total_count":7,"actions_caches":[%s]}\n' "$(entry 8 v0-rust-big-Linux-x64-311b9abe-5891a3c7 refs/heads/main 2026-12-02T00:00:00Z 7000000001)" > "$WORK/page1.json"
+check "over the budget still exits 0" 0 "$(run --repo o/r)"
+check "over the budget warns" yes "$(grep -q '^::warning::.*over the 7.00 GB budget' "$WORK/log" && echo yes)"
+mv "$WORK/page1.saved" "$WORK/page1.json"
+echo '{"total_count":0,"actions_caches":[]}' > "$WORK/page2.json"
+cp "$WORK/page2.json" "$WORK/page1.json"
+check "an empty cache exits 0" 0 "$(run --apply --repo o/r)"
+check "an empty cache reads as zero" yes "$(grep -q '0.00 GB in 0 entries after' "$WORK/summary" && echo yes)"
 
 check "GITHUB_REPOSITORY stands in for --repo" 0 "$(
   rc=0

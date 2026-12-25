@@ -36,6 +36,8 @@ expect_fail rust-cache-lowercase 'rust-cache without save-if'
 expect_fail rust-cache-any-ref 'is not limited to main or tags'
 expect_fail rust-cache-or-true 'is not limited to main or tags'
 expect_fail rust-cache-negated 'is not limited to main or tags'
+expect_fail rust-cache-failure-no-guard "cache-on-failure needs a save-if with env.CARGO_COLD_RETRY != 'true'"
+expect_fail rust-cache-failure-no-retry 'cache-on-failure in a job that never runs cargo-cold-retry.sh'
 expect_fail cache-save-ungated 'actions/cache/save without an if'
 expect_fail cache-combined 'use actions/cache/restore plus a gated actions/cache/save'
 expect_pass "$FIX/release-cold"
