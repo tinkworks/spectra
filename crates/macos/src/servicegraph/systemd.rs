@@ -16,6 +16,11 @@
 //! - A start waits for a device it requires, and fails when the device does not appear in time. A
 //!   mount or swap needs the device it uses, which `show` may list only in its `After=`. A device
 //!   that is not there now may still appear, so it is never a finding.
+//! - `Requisite=` starts nothing: the other unit must be active already or be started by the same
+//!   start. Whether it is active by then is only known when something starts it, so an unmet one is
+//!   never a finding.
+//! - Of two units with `Conflicts=` between them, one start drops one or is refused, and a later start
+//!   of one stops the other. Which one loses is not modelled.
 //! - Ordering only matters between units one start pulls in together, so a cycle is reported with
 //!   a unit whose start runs into it.
 
@@ -36,7 +41,7 @@ use crate::startup::Deps;
 const TYPES: [&str; 9] = ["service", "socket", "target", "timer", "path", "mount", "automount", "swap", "slice"];
 
 pub(super) const PROPERTIES: &str = "--property=Id,Names,LoadState,ActiveState,UnitFileState,FragmentPath,DropInPaths,ConditionResult,AssertResult,\
-Requires,Requisite,BindsTo,Wants,Upholds,OnFailure,OnSuccess,After,Triggers,Accept,\
+Requires,Requisite,BindsTo,Wants,Upholds,Conflicts,OnFailure,OnSuccess,After,Triggers,Accept,What,\
 Type,ExecCondition,ExecStartPre,ExecStart,ExecStartPost,ExecSearchPath,\
 RootDirectory,RootImage,BindPaths,BindReadOnlyPaths,MountImages,ExtensionImages,ExtensionDirectories,\
 EnvironmentFiles,WorkingDirectory,User,Group,SupplementaryGroups,DynamicUser,SocketUser,SocketGroup,\
@@ -53,6 +58,7 @@ const WORD_LISTS: &[&str] = &[
     "BindsTo",
     "Wants",
     "Upholds",
+    "Conflicts",
     "OnFailure",
     "OnSuccess",
     "After",
@@ -182,6 +188,15 @@ impl Unit {
         matches!(self.first("UnitFileState"), "enabled" | "enabled-runtime")
     }
 
+    fn active(&self) -> bool {
+        self.first("ActiveState") == "active"
+    }
+
+    /// A mount or swap, which has a source in `What=`.
+    fn mounts(&self) -> bool {
+        [".mount", ".swap"].iter().any(|t| self.first("Id").ends_with(t))
+    }
+
     /// systemd itself has seen the unit's conditions hold on this host.
     fn has_started(&self) -> bool {
         matches!(self.first("ActiveState"), "active" | "reloading" | "refreshing")
@@ -191,8 +206,8 @@ impl Unit {
     /// The devices the unit needs, each with the setting that says so. A mounted file system or a
     /// swap in use has found its device.
     fn devices(&self) -> Vec<(&'static str, &str)> {
-        let uses_one = [".mount", ".swap"].iter().any(|t| self.first("Id").ends_with(t));
-        if uses_one && self.first("ActiveState") == "active" {
+        let uses_one = self.mounts();
+        if uses_one && self.active() {
             return Vec::new();
         }
         let mut found: Vec<(&'static str, &str)> = Vec::new();
@@ -442,6 +457,9 @@ impl<'a> Checker<'a, '_> {
         if ACTIVATORS.iter().any(|t| name.ends_with(t)) {
             needed.extend(self.activated(unit).into_iter().map(|i| (Failure::Failed, i)));
         }
+        if unit.mounts() && !unit.active() {
+            needed.extend(inputs::mount_source(fs, unit).into_iter().map(|i| (Failure::Failed, i)));
+        }
         if !commands.is_empty() {
             needed.extend(inputs::environment_files(fs, unit).into_iter().map(|i| (Failure::Failed, i)));
         }
@@ -646,6 +664,8 @@ impl<'a> Checker<'a, '_> {
                 self.start(name, unit, started.contains(name) || !unit.enabled());
             }
         }
+        self.requisites(&maybe);
+        self.conflicts(&maybe);
         let domain = self.domain;
         self.answer.skip(off, &format!("{domain} unit"), "neither enabled nor pulled in by the boot target");
         self.answer.skip(absent, &format!("{domain} unit"), "wanted, but not installed or masked: systemd starts without them");
@@ -681,7 +701,7 @@ impl<'a> Checker<'a, '_> {
                 self.answer.unsupported(u.clone());
             }
             for (key, device) in units.units.get(n).map(Unit::devices).unwrap_or_default() {
-                if units.get(device).is_none_or(|d| d.first("ActiveState") != "active") {
+                if units.get(device).is_none_or(|d| !d.active()) {
                     self.answer.unsupported(Unsupported {
                         construct: format!("{key}={device}"),
                         source: format!("systemctl show {n}"),
@@ -689,6 +709,58 @@ impl<'a> Checker<'a, '_> {
                         reason: "the device is not there now, but may still appear".into(),
                     });
                 }
+            }
+        }
+    }
+
+    /// The targets that start units together, and what the units in `set` activate on its own.
+    fn starters(&self, set: &BTreeSet<&'a str>) -> BTreeSet<&'a str> {
+        let units = self.units;
+        let session = if self.domain == "user" { SESSION_UNITS } else { &[] };
+        let targets = std::iter::once(&BOOT_TARGET).chain(EVENT_UNITS).chain(session).map(|n| units.id(n));
+        targets.chain(set.iter().flat_map(|n| units.linked(n, &["Triggers"]))).collect()
+    }
+
+    /// Lists each `Requisite=` of the units in `set` that is not active and that some start of the
+    /// unit does not start as well. What the boot starts is there for every later start.
+    fn requisites(&mut self, set: &BTreeSet<&'a str>) {
+        let units = self.units;
+        let starts: Vec<BTreeSet<&str>> = self.starters(set).into_iter().map(|s| units.transaction(s)).collect();
+        let booted = units.transaction(units.id(BOOT_TARGET));
+        for name in set.iter().copied().filter(|n| !self.blocked.contains_key(n)) {
+            for dep in units.linked(name, &["Requisite"]) {
+                let there = is_device(dep) || dep == name || booted.contains(dep) || units.get(dep).is_some_and(Unit::active);
+                let mut pulled = starts.iter().filter(|s| s.contains(name)).peekable();
+                if there || (pulled.peek().is_some() && pulled.all(|s| s.contains(dep))) {
+                    continue;
+                }
+                self.answer.unsupported(Unsupported {
+                    construct: format!("Requisite={dep}"),
+                    source: format!("systemctl show {name}"),
+                    line: 0,
+                    reason: format!("{dep} must be active first, and what starts {name} does not start it"),
+                });
+            }
+        }
+    }
+
+    /// Lists each `Conflicts=` between two units in `set`, apart from the enabled ones that only an
+    /// event such as the shutdown starts: those are meant to stop others.
+    fn conflicts(&mut self, set: &BTreeSet<&'a str>) {
+        let units = self.units;
+        let event = graph::reach(EVENT_UNITS.iter().map(|n| units.id(n)), |n| units.linked(n, &PULLS));
+        let mut roots = vec![units.id(BOOT_TARGET)];
+        roots.extend(set.iter().copied().filter(|n| !event.contains(n) && units.get(n).is_some_and(Unit::enabled)));
+        let mut together = self.set_to_start(roots, true);
+        together.retain(|n| units.get(n).is_some_and(Unit::loaded));
+        for name in &together {
+            for other in units.linked(name, &["Conflicts"]).into_iter().filter(|o| o != name && together.contains(o)) {
+                self.answer.unsupported(Unsupported {
+                    construct: format!("Conflicts={other}"),
+                    source: format!("systemctl show {name}"),
+                    line: 0,
+                    reason: "both units are set to start, and only one of them can stay active".into(),
+                });
             }
         }
     }

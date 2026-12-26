@@ -209,6 +209,21 @@ pub(super) fn working_directory(fs: &dyn Fs, unit: &Unit) -> Option<Input> {
     Some(Input { key: "WorkingDirectory", value: value.into(), found, missing: "the directory does not exist".into() })
 }
 
+/// The image, directory or file a mount or swap uses. Devices are units of their own, and what does
+/// not look like a path, such as `//server/share`, belongs to a network or virtual file system. Some
+/// of those take any text, so a missing path is not a finding.
+pub(super) fn mount_source(fs: &dyn Fs, unit: &Unit) -> Option<Input> {
+    let value = unit.first("What");
+    if !value.starts_with('/') || value.starts_with("//") || value.starts_with("/dev/") {
+        return None;
+    }
+    let found = match there(fs, Path::new(value), |_| true) {
+        Ok(false) => Err("missing on the host, which can keep it from being mounted".into()),
+        found => found,
+    };
+    Some(Input { key: "What", value: value.into(), found, missing: Cow::default() })
+}
+
 /// The accounts a unit's commands run as: the setting, the name, and the database that has it.
 /// `DynamicUser=` makes up the user and the group.
 pub(super) fn accounts(unit: &Unit) -> Vec<(&'static str, String, &'static str)> {

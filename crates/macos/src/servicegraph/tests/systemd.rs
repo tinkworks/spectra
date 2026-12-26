@@ -663,3 +663,100 @@ fn a_script_needs_its_interpreter() {
         assert_eq!((r.outcome.as_str(), r.unsupported.len()), (OUTCOME_UNSUPPORTED, 1), "{open:?}: {r:?}");
     }
 }
+
+/// What `r` lists as unsupported, as `source: construct` without the command.
+fn open_ends(r: &Report) -> Vec<String> {
+    r.unsupported.iter().map(|u| format!("{}: {}", u.source.trim_start_matches("systemctl show "), u.construct)).collect()
+}
+
+#[test]
+fn a_requisite_must_be_started_by_something_else() {
+    let r = service("r.service", &[ENABLED, ("Requisite", "dep.service"), ("After", "dep.service")]);
+    let run = |wants: &str, dep: &[(&str, &str)], others: &[String]| {
+        answer(MemFs::new(), &[], &[&[boot(wants), r.clone(), service("dep.service", dep)], others].concat())
+    };
+    let alone = run("r.service", &[], &[]);
+    assert_eq!((alone.outcome.as_str(), open_ends(&alone)), (OUTCOME_UNSUPPORTED, vec!["r.service: Requisite=dep.service".into()]));
+    assert_eq!(run("r.service dep.service", &[], &[]).outcome, OUTCOME_PROVED, "the boot starts both");
+    assert_eq!(run("r.service", &[("ActiveState", "active")], &[]).outcome, OUTCOME_PROVED);
+
+    let timer = |wakes: &str| unit("t.timer", &[ENABLED, ("Triggers", wakes)]);
+    let late = run("r.service t.timer", &[], &[timer("dep.service")]);
+    assert_eq!(late.outcome, OUTCOME_UNSUPPORTED, "the timer starts dep after r: {late:?}");
+    assert_eq!(run("dep.service t.timer", &[], &[timer("r.service")]).outcome, OUTCOME_PROVED, "dep is there since the boot");
+    let woken = run("t.timer", &[], &[timer("r.service")]);
+    assert_eq!(woken.outcome, OUTCOME_UNSUPPORTED, "the timer starts r alone: {woken:?}");
+
+    let off = service("r.service", &[("Requisite", "dep.service")]);
+    let r = answer(MemFs::new(), &[], &[boot(""), off, service("dep.service", &[])]);
+    assert_eq!(r.outcome, OUTCOME_PROVED, "nothing starts r");
+}
+
+#[test]
+fn a_session_service_may_have_its_target_as_requisite() {
+    let session = "graphical-session.target";
+    let run = |boot_wants: &str| {
+        let tray = service("tray.service", &[ENABLED, ("Requisite", session), ("After", session)]);
+        let shown = [boot(boot_wants), unit(session, &[("Wants", "tray.service")]), tray].concat();
+        let runner = FakeRunner::new();
+        for (verb, out) in [("list-units", "[]"), ("list-unit-files", "[]"), ("show", shown.as_str())] {
+            runner.on_stdout(match_prefix(SYSTEMCTL, &["--user", verb]), out);
+        }
+        let fs = MemFs::new();
+        fs.file("/u/tray.service", "");
+        check_on(Kind::Linux, fs, runner, &Options { domain: "user".into(), ..Options::default() })
+    };
+    assert_eq!(run("").outcome, OUTCOME_PROVED);
+    assert_eq!(open_ends(&run("tray.service")), ["tray.service: Requisite=graphical-session.target"], "the boot starts it too");
+}
+
+#[test]
+fn units_set_to_start_must_not_conflict() {
+    let a = |props: &[(&str, &str)]| service("a.service", &[&[ENABLED, ("Conflicts", "shutdown.target b.service")], props].concat());
+    let b = |props: &[(&str, &str)]| service("b.service", props);
+    let shutdown = unit("shutdown.target", &[]);
+    let run = |wants: &str, units: &[String]| answer(MemFs::new(), &[], &[&[boot(wants), shutdown.clone()], units].concat());
+    let want = ["a.service: Conflicts=b.service"];
+
+    let both = run("a.service b.service", &[a(&[]), b(&[ENABLED])]);
+    assert_eq!((both.outcome.as_str(), open_ends(&both)), (OUTCOME_UNSUPPORTED, want.map(String::from).to_vec()), "{both:?}");
+    assert_eq!(open_ends(&run("a.service", &[a(&[("Requires", "b.service")]), b(&[])])), want, "a pulls in what it stops");
+    let timer = unit("t.timer", &[ENABLED, ("Triggers", "b.service")]);
+    assert_eq!(open_ends(&run("a.service t.timer", &[a(&[]), b(&[]), timer])), want, "b stops a when the timer elapses");
+
+    assert_eq!(run("a.service", &[a(&[]), b(&[])]).outcome, OUTCOME_PROVED, "nothing starts b");
+    let masked = unit("b.service", &[("LoadState", "masked")]);
+    assert_eq!(run("a.service b.service", &[a(&[]), masked]).outcome, OUTCOME_PROVED, "b can never start");
+}
+
+#[test]
+fn what_the_shutdown_starts_may_conflict() {
+    let r = answer(
+        MemFs::new(),
+        &[],
+        &[
+            boot("a.service"),
+            service("a.service", &[ENABLED, ("Conflicts", "shutdown.target")]),
+            unit("reboot.target", &[ENABLED, ("Requires", "shutdown.target"), ("Wants", "bye.service")]),
+            unit("shutdown.target", &[]),
+            service("bye.service", &[ENABLED, ("Conflicts", "a.service")]),
+        ],
+    );
+    assert_eq!((r.outcome.as_str(), r.unsupported.len()), (OUTCOME_PROVED, 0), "{r:?}");
+}
+
+#[test]
+fn a_mount_needs_its_source() {
+    let run = |what: &str, state: &str| {
+        let fs = MemFs::new();
+        fs.file("/srv/ok.img", "x").dir("/srv/dir");
+        let needs = service("a.service", &[ENABLED, ("Requires", "opt-m.mount"), ("After", "opt-m.mount")]);
+        answer(fs, &[], &[boot("a.service"), needs, unit("opt-m.mount", &[("What", what), ("ActiveState", state)])])
+    };
+    let gone = run("/srv/none.img", "inactive");
+    assert_eq!((gone.outcome.as_str(), open_ends(&gone)), (OUTCOME_UNSUPPORTED, vec!["opt-m.mount: What=/srv/none.img".into()]));
+    assert_eq!(run("/srv/none.img", "active").outcome, OUTCOME_PROVED, "it is mounted");
+    for sound in ["/srv/ok.img", "/srv/dir", "tmpfs", "//server/share", "server:/share"] {
+        assert_eq!(run(sound, "inactive").outcome, OUTCOME_PROVED, "{sound}");
+    }
+}

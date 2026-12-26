@@ -48,7 +48,7 @@ finding() {
 }
 
 GRAPH_UNITS=(a.service b.service needs.service noprog.service noenv.service nodir.service nouser.service
-  lost.service gone.socket broken.timer lone.timer nodevice.service nointerp.service tray.service lines.service 'esc\x2dapp.service')
+  lost.service gone.socket broken.timer lone.timer nodevice.service nointerp.service requisite.service clash.service clashed.service tray.service lines.service 'esc\x2dapp.service')
 
 # user_unit <suffix> <line...>
 user_unit() {
@@ -78,11 +78,16 @@ graph_units() {
   printf '#!/opt/%s/none\n' "$NAME" >"$USER_DIR/$NAME-script"
   chmod +x "$USER_DIR/$NAME-script"
   user_unit nointerp.service '[Service]' "ExecStart=$USER_DIR/$NAME-script" '[Install]' 'WantedBy=default.target'
-  # Sound ones: a desktop session's unit, line breaks in an argument, and an escaped name with a
+  # A requisite that nothing starts, and two units of which only one can stay active.
+  user_unit idle.service "${run[@]}"
+  user_unit requisite.service '[Unit]' "Requisite=$NAME-idle.service" "After=$NAME-idle.service" "${run[@]}" '[Install]' 'WantedBy=default.target'
+  user_unit clash.service '[Unit]' "Conflicts=$NAME-clashed.service" "${run[@]}" '[Install]' 'WantedBy=default.target'
+  user_unit clashed.service "${run[@]}" '[Install]' 'WantedBy=default.target'
+  # Sound ones: a desktop session's unit that names its target as a requisite, line breaks in an argument, and an escaped name with a
   # drop-in.
   user_unit lines.service '[Service]' "ExecStart=-/opt/$NAME/none \"a\\n\\nRequires=$NAME-missing.service\"" \
     "EnvironmentFile=-/opt/$NAME/none" "WorkingDirectory=-/opt/$NAME/none" '[Install]' 'WantedBy=default.target'
-  user_unit tray.service "${run[@]}" '[Install]' 'WantedBy=graphical-session.target'
+  user_unit tray.service '[Unit]' 'Requisite=graphical-session.target' 'After=graphical-session.target' "${run[@]}" '[Install]' 'WantedBy=graphical-session.target'
   user_unit 'esc\x2dapp.service' "${run[@]}" '[Install]' 'WantedBy=default.target'
   mkdir -p "$USER_DIR/$NAME-esc\\x2dapp.service.d"
   printf '[Unit]\nDescription=drop-in\n' >"$USER_DIR/$NAME-esc\\x2dapp.service.d/o.conf"
@@ -98,7 +103,7 @@ remove_graph_units() {
     systemctl --user disable "$NAME-$u" >/dev/null 2>&1 || true
     rm -f "${USER_DIR:?}/${NAME:?}-$u"
   done
-  rm -f "${USER_DIR:?}/${NAME:?}-never.target" "${USER_DIR:?}/${NAME:?}-broken.service" "${USER_DIR:?}/${NAME:?}-script"
+  rm -f "${USER_DIR:?}/${NAME:?}-never.target" "${USER_DIR:?}/${NAME:?}-broken.service" "${USER_DIR:?}/${NAME:?}-idle.service" "${USER_DIR:?}/${NAME:?}-script"
   rm -rf "${USER_DIR:?}/${NAME:?}-esc\\x2dapp.service.d"
   systemctl --user daemon-reload || true
 }
@@ -152,13 +157,16 @@ host() {
   for u in noprog.service noenv.service nodir.service nouser.service nointerp.service broken.service lone.timer; do
     finding cannot-start "$NAME-$u"
   done
-  jq -e --arg u "systemctl show $NAME-nodevice.service" 'any(.unsupported[]; .source == $u)' <<<"$OUT" >/dev/null ||
-    fail "services check does not list the missing device: $OUT"
+  for u in nodevice requisite clash; do
+    jq -e --arg u "systemctl show $NAME-$u.service" 'any(.unsupported[]; .source == $u)' <<<"$OUT" >/dev/null ||
+      fail "services check does not list what is open about $NAME-$u.service: $OUT"
+  done
   jq -e '[(.witness.findings[].nodes[], .unsupported[].source) | select(test("-(tray|lines|esc)"))] == []' <<<"$OUT" >/dev/null ||
     fail "services check doubts a sound unit: $OUT"
   finding dangling-socket "$NAME-gone.socket"
   finding unreachable "$NAME-lost.service"
   if systemctl --user start "$NAME-needs.service" 2>/dev/null; then fail "systemd started $NAME-needs.service"; fi
+  if systemctl --user start "$NAME-requisite.service" 2>/dev/null; then fail "systemd started $NAME-requisite.service"; fi
   if systemctl --user start "$NAME-lone.timer" 2>/dev/null; then fail "systemd started $NAME-lone.timer"; fi
   if systemctl --user start "$NAME-gone.socket" 2>/dev/null; then fail "systemd started $NAME-gone.socket"; fi
   remove_graph_units

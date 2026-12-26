@@ -58,6 +58,11 @@ guessed at:
   its failure does not count.
 - a device that is not there now, but may still appear: one a unit has in
   `Requires=`, `BindsTo=` or `Requisite=`, or one that a mount or swap uses.
+- a `Requisite=` unit that is not active and that neither the boot nor what starts
+  the unit starts: `Requisite=` does not start it.
+- `Conflicts=` between two units that are both set to start. Units that only an
+  event such as the shutdown starts are meant to stop others and are not listed.
+- a mount or swap whose `What=` is a path that does not exist.
 - systemd programs that cannot be read to look for a `#!` line, and scripts whose
   interpreter is not an absolute path.
 - systemd inputs that may still appear: a missing `EnvironmentFile=` or
@@ -77,6 +82,16 @@ guessed at:
   `KeepAlive` conditions other than `SuccessfulExit`, `PathState`,
   `OtherJobEnabled` and `OtherJobActive`.
 - unit files and plists that cannot be read, and a manager that does not answer.
+
+Of the other dependency settings in systemd.unit(5), `Requires=`, `BindsTo=`,
+`Wants=`, `Upholds=`, `After=` and `Before=` are judged, and so are
+`RequiresMountsFor=` and `WantsMountsFor=`, which systemd turns into the first
+ones. `PartOf=`, `PropagatesStopTo=`, `StopPropagatedFrom=` and
+`StopWhenUnneeded=` only stop a unit that has started, and are out of scope. So is
+a unit that needs a `Type=oneshot` service without `RemainAfterExit=` to stay
+active (`BindsTo=` with `After=`, or `Requisite=`): that service is inactive again
+once it finishes. `JoinsNamespaceOf=` and the reload settings do not decide
+whether a unit starts.
 
 Out of scope: failures at run time, timing, file permissions and signatures,
 what a program needs to load (its format, its libraries, a launchd script's
