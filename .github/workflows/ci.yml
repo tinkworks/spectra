@@ -178,6 +178,28 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # Compares ci-verdict.toml's plan for the macOS `test` job with what `test` did (#1316). Advice only:
+  # nothing is skipped, and neither a required check nor ci-ok needs this job.
+  ci-plan:
+    needs: test
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    cache-mode: none
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      # A pull request's checkout is its merge commit; its first parent is the base branch.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - env:
+          RESULT: ${{ needs.test.result }}
+        run: |
+          set -o pipefail
+          git -c core.quotePath=false diff -z --no-renames --name-only HEAD^1 HEAD | ./scripts/ci-plan.sh compare "$RESULT"
+
   # The workspace's tests on Linux (the Linux backends read /proc, /sys, /etc/os-release and
   # ip/ss/df), then the OS-aware commands against the runner's real host. Clippy for Linux runs in
   # static-analysis.
@@ -648,6 +670,8 @@ jobs:
         run: ./scripts/test-rust-ci-scope.sh
       - name: Test the CodeQL scope and the ci-ok gate
         run: ./scripts/test-codeql-gate.sh
+      - name: Test the plan for the macOS job
+        run: ./scripts/test-ci-plan.sh
       - name: Test which way tear is installed
         run: ./scripts/test-tear-install.sh
       - name: Test the tracker dataset refresh script

@@ -32,6 +32,33 @@ the daemon stops if its socket is removed or replaced.
 - Preserve an explicit user boundary around destructive diagnostics and helper
   installation.
 
+## Checked token invariants
+
+The replay, expiry and changed-target rows in the two token-based sections
+below ([launchd mutation](#helper-launchd-mutation) and
+[root process terminate](#helper-root-process-terminate-proposed)) rest on
+the helper's confirmation tokens. A TLA+ model of those tokens is checked
+exhaustively within a stated bound:
+
+> The helper never signals a process, or changes a daemon, that the user did
+> not confirm: it acts only with an unused, unexpired token that the same uid
+> prepared for the same method and target, and only if no bound fact of the
+> target changed.
+
+- **Bound:** at most two concurrent requests, two uids, two targets, five
+  tokens and one change to a target, spread over three configurations. No
+  single configuration reaches every maximum.
+- **It checks the design, not the code.** The launchd and systemd methods
+  follow the modelled order. The terminate method has no code yet.
+- **It assumes the final re-check and the action are one step.** The race
+  between them stays a remaining risk, listed under
+  [root process terminate](#helper-root-process-terminate-proposed).
+- **"Confirmed" means a token was prepared.** A hostile client running as an
+  admin user can call both methods itself.
+
+The invariants, the bound of each configuration and what the model leaves out
+are in [privileged helper](privileged-helper.md#checked-token-model).
+
 ## Helper launchd mutation
 
 Status: implemented (step 1 of issue #600). See
