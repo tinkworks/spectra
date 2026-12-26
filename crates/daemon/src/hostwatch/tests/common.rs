@@ -97,6 +97,8 @@ pub struct TestStore {
     pub metric_reads: AtomicI32,
     pub on_save_host_sample: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     pub on_upsert_alert: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+    /// Runs after a mark is stored, before the service hears of it; two marks may run it at once.
+    pub on_marked: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     /// Fails the next N upserts whose detail contains the text.
     pub fail_upsert: Mutex<Option<(String, i32)>>,
 }
@@ -113,6 +115,7 @@ impl TestStore {
             metric_reads: AtomicI32::new(0),
             on_save_host_sample: Mutex::new(None),
             on_upsert_alert: Mutex::new(None),
+            on_marked: Mutex::new(None),
             fail_upsert: Mutex::new(None),
         })
     }
@@ -209,7 +212,12 @@ impl SampleStore for TestStore {
     }
 
     fn mark_alert(&self, id: &str, mark: Option<&AlertMarkRow>) -> StoreResult<AlertRow> {
-        SampleStore::mark_alert(&*self.db, id, mark)
+        let r = SampleStore::mark_alert(&*self.db, id, mark);
+        let after = self.on_marked.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        if let Some(f) = after {
+            f();
+        }
+        r
     }
 
     fn alert_window_samples(&self, alert: &AlertRow) -> StoreResult<Vec<HostSampleRow>> {

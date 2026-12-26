@@ -54,6 +54,7 @@ including a host-OS-unsupported source (see below). `spectra load` also uses `3`
 | [`spectra owner`](cli/owner.md) | Who has a port, path or directory tree (`owner --under`). |
 | [`spectra process`](cli/process.md) | Running processes, `--classify`, Linux executable paths. |
 | [`spectra sample`](cli/sample.md) | Sample a process. |
+| [`spectra services`](cli/services.md) | launchd jobs or systemd services; `services check` finds the ones that cannot start. |
 | [`spectra spawns`](cli/spawns.md) | Trace process spawns. |
 | [`spectra startup`](cli/startup.md) | Startup items, list and enable/disable. |
 | [`spectra storage`](cli/storage.md) | Volumes, mounts and Spotlight state. |

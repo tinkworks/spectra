@@ -2,8 +2,11 @@
 //! `toolHostHealth`) and `alerts` (Go's `toolAlerts`). Both answer a structured
 //! `daemon_unavailable`, `daemon_timeout` or `daemon_error` text when the daemon cannot.
 
+use std::collections::BTreeMap;
+
 use serde::Serialize;
 use serde_json::value::RawValue;
+use spectra_base::gojsondecode::match_field;
 use spectra_daemon::hostwatch::{Alert, Sample};
 
 use crate::args::{Arg, Ty, decode_args};
@@ -111,6 +114,17 @@ fn alerts(deps: &Deps, _: &CallCtx, raw: Option<&RawValue>) -> ToolResult {
 /// How many alerts `export` returns when the call gives no `limit`, as `spectra alerts export` does.
 const EXPORT_LIMIT: i64 = 100;
 
+/// Refuses an argument the tool does not have, as `spectra alerts` refuses an unknown flag.
+fn refuse_unknown(raw: Option<&RawValue>) -> Result<(), String> {
+    let known: Vec<&str> = ALERTS_ARGS.iter().chain(MARK_ARGS).map(|a| a.key).collect();
+    // `null` arguments are none; anything else that is no object has failed to decode already.
+    let given: BTreeMap<String, &RawValue> = raw.and_then(|r| serde_json::from_str(r.get()).ok()).unwrap_or_default();
+    match given.keys().find(|k| match_field(k, &known).is_none()) {
+        Some(k) => Err(format!("unknown argument {k:?} (valid: {})", known.join(", "))),
+        None => Ok(()),
+    }
+}
+
 /// The `alerts` tool's arguments, defaulted and checked.
 struct AlertsRequest {
     action: String,
@@ -126,6 +140,7 @@ impl AlertsRequest {
     fn decode(raw: Option<&RawValue>) -> Result<AlertsRequest, String> {
         let a = decode_args(raw, ALERTS_ARGS)?;
         let m = decode_args(raw, MARK_ARGS)?;
+        refuse_unknown(raw)?;
         let or = |v: String, default: &str| if v.is_empty() { default.to_string() } else { v };
         let req = AlertsRequest {
             action: or(a.string("action"), "list"),
@@ -137,7 +152,26 @@ impl AlertsRequest {
             by: or(m.string("by"), "mcp"),
         };
         req.check()?;
+        req.check_stray(&m.string("by"))?;
         Ok(req)
+    }
+
+    /// Refuses an argument the action does not take, as `spectra alerts` does. An empty one counts
+    /// as absent, and `state` and `limit` go with any action, as the CLI's flags do.
+    fn check_stray(&self, by: &str) -> Result<(), String> {
+        let action = self.action.as_str();
+        let marks = action == "mark";
+        for (name, value, taken) in [
+            ("id", self.id.as_str(), matches!(action, "ack" | "mark" | "unmark")),
+            ("mark", self.mark.as_str(), matches!(action, "list" | "mark" | "export")),
+            ("note", self.note.as_str(), marks),
+            ("by", by, marks),
+        ] {
+            if !taken && !value.is_empty() {
+                return Err(format!("{name} does not apply to {action}"));
+            }
+        }
+        Ok(())
     }
 
     fn check(&self) -> Result<(), String> {

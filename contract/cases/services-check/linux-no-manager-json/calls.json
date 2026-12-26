@@ -1,0 +1,16 @@
+[
+  {
+    "name": "systemctl",
+    "args": [
+      "--user",
+      "list-units",
+      "--all",
+      "--type=service,socket,target,timer,path,mount,automount,swap,slice",
+      "--output=json",
+      "--no-pager"
+    ],
+    "stdout": "",
+    "stderr": "Failed to connect to bus: No medium found\n",
+    "exit_code": 1
+  }
+]

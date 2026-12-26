@@ -1,0 +1,51 @@
+[
+  {
+    "name": "systemctl",
+    "args": [
+      "list-units",
+      "--all",
+      "--type=service,socket,target,timer,path,mount,automount,swap,slice",
+      "--output=json",
+      "--no-pager"
+    ],
+    "stdout": "[{\"unit\": \"web.service\", \"load\": \"loaded\"}, {\"unit\": \"web.socket\", \"load\": \"loaded\"}]",
+    "exit_code": 0
+  },
+  {
+    "name": "systemctl",
+    "args": [
+      "list-unit-files",
+      "--type=service,socket,target,timer,path,mount,automount,swap,slice",
+      "--output=json",
+      "--no-pager"
+    ],
+    "stdout": "[{\"unit_file\": \"default.target\", \"state\": \"static\"}, {\"unit_file\": \"web.service\", \"state\": \"static\"}, {\"unit_file\": \"web.socket\", \"state\": \"static\"}, {\"unit_file\": \"getty@.service\", \"state\": \"enabled\"}]",
+    "exit_code": 0
+  },
+  {
+    "name": "systemctl",
+    "args": [
+      "show",
+      "--property=Id,Names,LoadState,ActiveState,UnitFileState,FragmentPath,DropInPaths,ConditionResult,AssertResult,Requires,Requisite,BindsTo,Wants,Upholds,Conflicts,OnFailure,OnSuccess,After,Triggers,Accept,Listen,What,Type,ExecCondition,ExecStartPre,ExecStart,ExecStartPost,ExecSearchPath,RootDirectory,RootImage,BindPaths,BindReadOnlyPaths,MountImages,ExtensionImages,ExtensionDirectories,EnvironmentFiles,WorkingDirectory,User,Group,SupplementaryGroups,DynamicUser,SocketUser,SocketGroup,RuntimeDirectory,StateDirectory,CacheDirectory,LogsDirectory,ConfigurationDirectory,TemporaryFileSystem,ReadWritePaths,ReadOnlyPaths,InaccessiblePaths,ExecPaths,NoExecPaths,NetworkNamespacePath,IPCNamespacePath,StandardInput,StandardOutput,StandardError,TTYPath",
+      "--no-pager",
+      "--",
+      "default.target",
+      "web.service",
+      "web.socket"
+    ],
+    "stdout": "Id=multi-user.target\nNames=multi-user.target default.target\nRequires=\nRequisite=\nWants=web.service web.socket gone.service\nBindsTo=\nUpholds=\nOnFailure=\nOnSuccess=\nAfter=\nTriggers=\nLoadState=loaded\nActiveState=active\nFragmentPath=/etc/systemd/system/multi-user.target\nDropInPaths=\nUnitFileState=static\nConditionResult=no\nAssertResult=no\n\nId=web.service\nNames=web.service\nRequires=\nRequisite=\nWants=\nBindsTo=\nUpholds=\nOnFailure=\nOnSuccess=\nAfter=\nTriggers=\nLoadState=loaded\nActiveState=inactive\nFragmentPath=/etc/systemd/system/web.service\nDropInPaths=\nUnitFileState=enabled\nConditionResult=no\nAssertResult=no\n\nId=web.socket\nNames=web.socket\nRequires=\nRequisite=\nWants=\nBindsTo=\nUpholds=\nOnFailure=\nOnSuccess=\nAfter=\nTriggers=web.service\nLoadState=loaded\nActiveState=inactive\nFragmentPath=/etc/systemd/system/web.socket\nDropInPaths=\nUnitFileState=enabled\nConditionResult=no\nAssertResult=no\nAccept=no\n",
+    "exit_code": 0
+  },
+  {
+    "name": "systemctl",
+    "args": [
+      "show",
+      "--property=Id,Names,LoadState,ActiveState,UnitFileState,FragmentPath,DropInPaths,ConditionResult,AssertResult,Requires,Requisite,BindsTo,Wants,Upholds,Conflicts,OnFailure,OnSuccess,After,Triggers,Accept,Listen,What,Type,ExecCondition,ExecStartPre,ExecStart,ExecStartPost,ExecSearchPath,RootDirectory,RootImage,BindPaths,BindReadOnlyPaths,MountImages,ExtensionImages,ExtensionDirectories,EnvironmentFiles,WorkingDirectory,User,Group,SupplementaryGroups,DynamicUser,SocketUser,SocketGroup,RuntimeDirectory,StateDirectory,CacheDirectory,LogsDirectory,ConfigurationDirectory,TemporaryFileSystem,ReadWritePaths,ReadOnlyPaths,InaccessiblePaths,ExecPaths,NoExecPaths,NetworkNamespacePath,IPCNamespacePath,StandardInput,StandardOutput,StandardError,TTYPath",
+      "--no-pager",
+      "--",
+      "gone.service"
+    ],
+    "stdout": "Id=gone.service\nNames=gone.service\nRequires=\nRequisite=\nWants=\nBindsTo=\nUpholds=\nOnFailure=\nOnSuccess=\nAfter=\nTriggers=\nLoadState=not-found\nActiveState=inactive\nFragmentPath=\nDropInPaths=\nUnitFileState=\nConditionResult=no\nAssertResult=no\n",
+    "exit_code": 0
+  }
+]

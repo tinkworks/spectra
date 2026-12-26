@@ -120,23 +120,28 @@ fn lsof_listen_round_trips_and_dedups() {
             text.push('\n');
         }
         let got = parse_lsof_listen(&text);
-        let mut keys = std::collections::BTreeSet::new();
+        // The command is not part of the key: the first row's is kept.
+        let mut keys = std::collections::BTreeMap::new();
         for (cmd, pid, udp, addr, port) in &specs {
-            keys.insert((
-                if *udp { "udp" } else { "tcp" },
-                *pid,
-                if addr.is_empty() { "*".to_string() } else { addr.clone() },
-                *port,
-                cmd.clone(),
-            ));
+            let addr = if addr.is_empty() { "*".to_string() } else { addr.clone() };
+            keys.entry((if *udp { "udp" } else { "tcp" }, *pid, addr, *port)).or_insert_with(|| cmd.clone());
         }
         prop_assert_eq!(got.len(), keys.len());
         for p in &got {
             prop_assert!(p.port > 0 && (p.proto == "tcp" || p.proto == "udp"));
-            prop_assert!(keys.contains(&(p.proto.as_str(), p.pid as u32, p.local_addr.clone(), p.port as u32, p.command.clone())));
+            prop_assert_eq!(keys.get(&(p.proto.as_str(), p.pid as u32, p.local_addr.clone(), p.port as u32)), Some(&p.command));
         }
     })
     .check();
+}
+
+/// Seed 13790071093362244716 (#1272): rows that differ only in command are one port.
+#[test]
+fn lsof_listen_keeps_the_first_command_of_a_repeated_port() {
+    let text = format!("{}\n{}\n", lsof_line("n", 1, "TCP", "*", 1), lsof_line("g", 1, "TCP", "*", 1));
+    let got = parse_lsof_listen(&text);
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].command, "n");
 }
 
 #[tear_pbt::test]

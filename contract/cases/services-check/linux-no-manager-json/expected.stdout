@@ -1,0 +1,13 @@
+{
+  "outcome": "unsupported",
+  "question": "services",
+  "evidence": [],
+  "unsupported": [
+    {
+      "construct": "the user systemd manager",
+      "source": "systemctl list-units",
+      "reason": "exited 1: Failed to connect to bus: No medium found"
+    }
+  ],
+  "skipped": []
+}

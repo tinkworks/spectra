@@ -575,7 +575,7 @@ fn closing_the_panel_stops_its_tool() {
 fn another_page_closes_the_panel_and_stops_its_tool() {
     let mut r = FakeRunner::new(&[]);
     r.block = Some("lldb".into());
-    let (mut s, _) = app_with(
+    let (mut s, r) = app_with(
         r,
         FakeProbe::new(&[], &[APP]),
         Tools::with(&[(Tool::Lldb, "/usr/bin/lldb")]),
@@ -588,12 +588,13 @@ fn another_page_closes_the_panel_and_stops_its_tool() {
     assert!(s.land_codeview());
     assert!(s.codeview.open.is_none());
     assert!(cancel.load(Ordering::SeqCst));
-    let l = s
-        .codeview
-        .rx
-        .recv_timeout(Duration::from_secs(5))
-        .expect("the job ended");
-    assert!(l.answer.is_none());
+    // `land_codeview` may already have taken the job's answer off `rx`, so watch for the job's own
+    // handle on the runner to go: the app's and this test's are left.
+    let start = Instant::now();
+    while Arc::strong_count(&r) > 2 && start.elapsed() < Duration::from_secs(30) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(Arc::strong_count(&r), 2, "the job ended");
 }
 
 #[test]

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks the TLA+ design models, for .github/workflows/tlc.yml and for developers. No Java: dive
-# translates the PlusCal and tlx, which answers as TLC does (`-tlc`), checks the result.
+# translates the PlusCal and tlala, which answers as TLC does, checks the result.
 #
 #   scripts/tlc.sh                    # every verification/tla/MC*.cfg
 #   scripts/tlc.sh MCPublishCrates    # the named models only
@@ -13,39 +13,39 @@
 #
 # The tools are release binaries, kept in TLA_TOOLS_DIR (default ~/.cache/spectra/tla-tools) and
 # checked against the pinned sha256 before every run. A release file can be replaced upstream
-# (#1350). Then, and where there is no binary that runs, the script builds the same version from
-# its crates.io package, which cannot change: that needs cargo and a C compiler.
+# (#1350). Then, and where there is no binary that runs, the script builds the same dive from
+# its crates.io package, which cannot change: that needs cargo. tlala has only its binaries, which
+# are static on Linux; TLALA names another one.
 #
-# TLA_SPECS_DIR (default verification/tla) and TLA_WORKERS (default auto) are for
+# TLA_SPECS_DIR (default verification/tla) and TLA_WORKERS (default: one per core) are for
 # scripts/test-tlc.sh and busy machines.
 set -euo pipefail
 
 # Exact pins. Before a bump, compare with Java's TLC: docs/development/testing.md, "TLA+ models".
-TLX_VERSION=0.3.2
-TLX_CRATE_SHA256=eba45ca806916ef0ca95895a9062fb0122ec954e814652e055af945ee7619a07
-TLX_URL="https://github.com/tlaplus-x/tlx/releases/download/v$TLX_VERSION"
+TLALA_VERSION=0.1.3
+TLALA_URL="https://github.com/tinkworks/tlala/releases/download/v$TLALA_VERSION"
 DIVE_VERSION=0.2.1
 DIVE_CRATE_SHA256=e7f12df0466bc725cc09842297d5604580b223650d23e4aba2a4ccad14f9967f
 DIVE_URL="https://github.com/jeffreykentjr/dive/releases/download/v$DIVE_VERSION"
 
-# The release archive and its sha256 per platform; empty: build from the crates.io package.
-tlx_file='' tlx_sha='' dive_file='' dive_sha=''
+# The release archive and its sha256 per platform; no dive archive: build from the crates.io package.
+tlala_file='' tlala_sha='' dive_file='' dive_sha=''
 case "$(uname -s) $(uname -m)" in
   "Linux x86_64")
-    tlx_file=tlx-x86_64-unknown-linux-gnu-v$TLX_VERSION.tar.gz
-    tlx_sha=2dac7fc24e8ce379fee0af5caedb6fd5133dfa0b51aeb3b09f7a411cfa7d7e0a
+    tlala_file=tlala-x86_64-unknown-linux-musl-v$TLALA_VERSION.tar.gz
+    tlala_sha=6b70df77b81fb64d7a88434736dc4b7184fbd8de93bfcbb6d9283934311feea1
     dive_file=dive-v$DIVE_VERSION-x86_64-unknown-linux-gnu.tar.gz
     dive_sha=8abcda6054362f0a34fd7a72c026d3b058650e901ea4d29b196c6ffdb77d737b
     ;;
   "Linux aarch64")
-    tlx_file=tlx-aarch64-unknown-linux-gnu-v$TLX_VERSION.tar.gz
-    tlx_sha=4f260985df391acb0b319259662a303c5508abdbfe5eddf13aed79678a2235ec
+    tlala_file=tlala-aarch64-unknown-linux-musl-v$TLALA_VERSION.tar.gz
+    tlala_sha=134a87476d36e56ca5cbd2513e1402daae919dbd717ecd43f59d25e9a372bc5b
     dive_file=dive-v$DIVE_VERSION-aarch64-unknown-linux-gnu.tar.gz
     dive_sha=0170fb6275727a0455186ad8f0fcaf0068b26eaacd9101980c9230793a3d9c87
     ;;
   "Darwin arm64")
-    tlx_file=tlx-aarch64-apple-darwin-v$TLX_VERSION.tar.gz
-    tlx_sha=93562870dc72d8c6d1d4f354aff6be540d086d7586932f93b3b71eed23a3f3b3
+    tlala_file=tlala-aarch64-apple-darwin-v$TLALA_VERSION.tar.gz
+    tlala_sha=515faf574f7164582a20e42abd03558c5aa0deb2b2057295fe515459f1887d75
     ;;
 esac
 
@@ -111,43 +111,38 @@ tool() {
   fi
 }
 
-# checked_names <cfg>: how many invariants and properties the config names, outside its comments,
-# which nest. tlx, as TLC, passes a config that names none.
-checked_names() {
-  perl -0777 -ne '
-    s/(\(\*(?:[^(*]++|\((?!\*)|\*(?!\))|(?1))*+\*\))|\\\*[^\n]*/ /g;
-    my ($on, $n) = (0, 0);
-    for (split) {
-      if (/^(INVARIANTS?|PROPERTY|PROPERTIES)$/) { $on = 1 }
-      elsif (/^(SPECIFICATION|INIT|NEXT|CONSTANTS?|(ACTION_)?CONSTRAINTS?|SYMMETRY|VIEW|ALIAS|POSTCONDITION|CHECK_DEADLOCK)$/) { $on = 0 }
-      elsif ($on) { $n++ }
-    }
-    print $n' "$1"
+# tlala_tool: puts $TLALA, or the pinned release's binary, in $work/bin.
+tlala_tool() {
+  if [ -n "${TLALA:-}" ]; then
+    cp "$TLALA" "$work/bin/tlala" || die "no tlala: $TLALA"
+  else
+    [ -n "$tlala_file" ] || die "no tlala: no binary for $(uname -s) $(uname -m); build it and set TLALA"
+    fetch "$TLALA_URL/$tlala_file" "$tlala_sha" "$tools/$tlala_file" ||
+      die "no tlala: tlala $TLALA_VERSION could not be fetched"
+    tar -xzf "$tools/$tlala_file" -C "$work/bin" tlala || die "cannot unpack $tlala_file"
+  fi
+  runs tlala || die "tlala does not run"
 }
 
-# check <model>: 0 only when the checker says it finished, found no error, saw a state, and had an
-# invariant or property to check. Its own count includes constraints, so checked_names stays.
+# check <model>: 0 only when the checker says it finished, found no error, saw a state, and checked an
+# invariant or property. tlala, as TLC, passes a config that names none, but says what it checked;
+# a property of the initial state alone isn't enough.
 check() {
-  local model=$1 log="$work/$1.log" names
+  local model=$1 log="$work/$1.log"
   if [ ! -f "$work/specs/$model.cfg" ] || [ ! -f "$work/specs/$model.tla" ]; then
     echo "no $model.cfg and $model.tla in $specs" >&2
     return 1
   fi
-  names=$(checked_names "$work/specs/$model.cfg") || return 1
-  if [ "${names:-0}" -eq 0 ]; then
-    echo "$model.cfg names no invariant and no property" >&2
-    return 1
-  fi
-  (cd "$work/specs" && TLX_CACHE="$work/cache" "$work/bin/tlx" check "$model.tla" \
-    -config "$model.cfg" -tlc -workers "${TLA_WORKERS:-auto}" -metadir "$work/states/$model") \
-    2>&1 | tee "$log" || return 1
+  # Without --workers, a thread for each core.
+  "$work/bin/tlala" check "$work/specs/$model.tla" --config "$work/specs/$model.cfg" \
+    ${TLA_WORKERS:+--workers "$TLA_WORKERS"} 2>&1 | tee "$log" || return 1
   if ! grep -q '^Model checking completed\. No error has been found\.' "$log" ||
     ! grep -qE '(^|[^0-9,])[1-9][0-9,]* distinct states found' "$log"; then
-    echo "$model: tlx did not report a completed check with at least one state" >&2
+    echo "$model: tlala did not report a completed check with at least one state" >&2
     return 1
   fi
-  if ! grep -qE '^compile: native code: .*/[1-9][0-9]* (invariants|action properties)' "$log"; then
-    echo "$model: tlx did not report an invariant or property that it checked" >&2
+  if ! grep -qE '^Checked .*[1-9][0-9]* (invariants?|(action|temporal) propert(y|ies))[,.]' "$log"; then
+    echo "$model: tlala did not report an invariant or property that it checked" >&2
     return 1
   fi
 }
@@ -162,7 +157,7 @@ else
   done
 fi
 
-tool tlx tlx "$TLX_VERSION" "$TLX_CRATE_SHA256" "$TLX_URL" "$tlx_file" "$tlx_sha"
+tlala_tool
 tool dive dive-cli "$DIVE_VERSION" "$DIVE_CRATE_SHA256" "$DIVE_URL" "$dive_file" "$dive_sha"
 
 cp "$specs"/*.tla "$specs"/*.cfg "$work/specs/"

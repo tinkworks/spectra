@@ -22,6 +22,7 @@ pub mod gostrings;
 pub mod leveldbcheck;
 pub mod logquery;
 pub mod plistany;
+pub mod servicegraph;
 pub mod services;
 pub mod sourcemap;
 pub mod startup;

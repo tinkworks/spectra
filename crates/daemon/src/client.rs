@@ -50,7 +50,7 @@ pub enum CallError {
     Timeout,
     /// The request could not be encoded or written.
     Send(String),
-    /// The reply's result does not decode into the expected type.
+    /// The reply's result does not decode into the expected type, or is not what was asked for.
     Decode(String),
 }
 

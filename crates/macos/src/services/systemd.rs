@@ -134,12 +134,17 @@ fn table_unit_names(data: &[u8]) -> Vec<String> {
 }
 
 /// Splits `systemctl show` output into one property map per unit: blocks are separated by a
-/// blank line, each line is `Key=Value`.
+/// blank line, each line is `Key=Value`. A command's arguments are printed as they are, so an
+/// `Exec...=` record can hold line breaks.
 pub fn parse_show(data: &[u8]) -> Vec<Properties> {
     let text = String::from_utf8_lossy(data);
     let mut units = Vec::new();
     let mut current = Properties::new();
-    for line in text.split('\n') {
+    let mut rest = Some(&*text);
+    while let Some(text) = rest {
+        let end = command_end(text).or_else(|| text.find('\n')).unwrap_or(text.len());
+        let line = &text[..end];
+        rest = text.get(end + 1..);
         if line.trim().is_empty() {
             if !current.is_empty() {
                 units.push(std::mem::take(&mut current));
@@ -154,6 +159,27 @@ pub fn parse_show(data: &[u8]) -> Vec<Properties> {
         units.push(current);
     }
     units
+}
+
+/// Where the `Exec...=` record that `text` starts with ends, if it starts with a whole one. Its last
+/// field is the status; a record without one, from another tool, is taken as one line.
+fn command_end(text: &str) -> Option<usize> {
+    let starts = |line: &str| line.split_once('=').is_some_and(|(k, v)| k.starts_with("Exec") && v.starts_with("{ path="));
+    if !starts(text.split('\n').next()?) {
+        return None;
+    }
+    let mut end = 0;
+    for (i, line) in text.split('\n').enumerate() {
+        if i > 0 && starts(line) {
+            return None;
+        }
+        end += line.len();
+        if line.rsplit_once(" ; status=").is_some_and(|(_, status)| status.ends_with(" }") && !status.contains(" ; ")) {
+            return Some(end);
+        }
+        end += 1;
+    }
+    None
 }
 
 fn first<'p>(props: &'p Properties, key: &str) -> &'p str {

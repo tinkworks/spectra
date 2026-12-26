@@ -5,9 +5,11 @@
 `spectra alerts mark <id> useful|noise [--note TEXT] [--by NAME] [--json]` records
 whether an alert was worth showing; marking again replaces the mark, and
 `spectra alerts unmark <id>` clears it. A mark keeps its label, who set it (`cli`
-unless `--by` names someone), when, and a note of at most 280 characters.
+unless `--by` names someone), when, and a note; the name and the note are at most 280 characters each. `--note` and
+`--by` go only with `mark`, and the MCP `alerts` tool refuses stray arguments too.
 `--mark useful|noise|marked|unmarked` filters the listing, which gains a MARK
-column once a listed alert is marked. `spectra alerts export [--mark useful|noise|marked] [--limit N]`
+column once a listed alert is marked; a daemon too old to know marks ignores the filter,
+and the command says so instead of printing every alert. `spectra alerts export [--mark useful|noise|marked] [--limit N]`
 prints the marked alerts as JSON Lines, the framing `alerts watch --json` uses: one
 `{"alert": ..., "samples": [...]}` object per line, the samples being the stored host
 samples from 15 minutes before the alert fired to 5 minutes after, oldest first, and

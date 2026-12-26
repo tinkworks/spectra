@@ -171,8 +171,9 @@ fn start_focus(server: &Server, env: &ServiceEnv) {
     }
 }
 
-/// Runs the background Gatekeeper refresher when asked for (`--assess-gatekeeper`, macOS only) and
-/// stops it, waiting for the assessment in flight, as the server begins shutting down.
+/// Runs the background Gatekeeper refresher when asked for (`--assess-gatekeeper`, macOS only) once
+/// the server holds the lock, and stops it, waiting for the assessment in flight, as the server
+/// begins shutting down. It writes the shared seal cache, so a refused second instance must not run it.
 fn start_gatekeeper(server: &Server, env: &ServiceEnv) {
     let (true, Some(refresh), Kind::Darwin) = (env.assess_gatekeeper, env.gatekeeper_refresh.clone(), env.host.os.resolve()) else {
         return;
@@ -185,28 +186,14 @@ fn start_gatekeeper(server: &Server, env: &ServiceEnv) {
         wait: None,
         logger: Arc::clone(&env.logger),
     });
-    let stop = Stop::new();
-    let thread = {
-        let stop = stop.clone();
-        std::thread::spawn(move || refresher.run(&stop))
-    };
-    let thread = std::sync::Mutex::new(Some(thread));
-    let logger = Arc::clone(&env.logger);
-    server.on_shutdown(move || {
-        stop.stop();
-        if let Some(t) = thread.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
-            && !crate::stop::join_within(t, WATCH_STOP_WAIT)
-        {
-            logger.warn("gatekeeper refresh still running after shutdown wait", &[]);
-        }
-    });
+    run_while_serving(server, "gatekeeper refresh", Arc::clone(&env.logger), move |stop| refresher.run(stop));
 }
 
 /// Runs the host-watch loop beside the server once it holds the lock, and stops it, waiting for its
 /// tick and writes, as the server begins shutting down.
 fn start_watch(server: &Server, env: &ServiceEnv, watch: Arc<Service>) {
     let logger = Arc::clone(&env.logger);
-    watch_while_serving(server, Arc::clone(&env.logger), move |stop| {
+    run_while_serving(server, "watch", Arc::clone(&env.logger), move |stop| {
         if let Err(e) = watch.run(stop) {
             logger.error("watch stopped", &[("error", Value::from(e))]);
         }
@@ -215,8 +202,9 @@ fn start_watch(server: &Server, env: &ServiceEnv, watch: Arc<Service>) {
 
 /// Runs `run` on its own thread from the moment `server` holds the lock and its socket
 /// ([`Server::on_start`]) until shutdown, which raises its stop and waits up to
-/// [`WATCH_STOP_WAIT`] for it to return. A daemon refused as a second instance never runs it.
-pub(crate) fn watch_while_serving(server: &Server, logger: Arc<dyn Logger>, run: impl Fn(&Stop) + Send + Sync + 'static) {
+/// [`WATCH_STOP_WAIT`] for it to return, logging `name` if it does not. A daemon refused as a second
+/// instance never runs it.
+pub(crate) fn run_while_serving(server: &Server, name: &'static str, logger: Arc<dyn Logger>, run: impl Fn(&Stop) + Send + Sync + 'static) {
     let stop = Stop::new();
     let done: Arc<std::sync::Mutex<Option<Stop>>> = Arc::default();
     let run = Arc::new(run);
@@ -231,7 +219,7 @@ pub(crate) fn watch_while_serving(server: &Server, logger: Arc<dyn Logger>, run:
     server.on_shutdown(move || {
         let Some(done) = done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() else { return };
         if !crate::stop::stop_and_wait(&stop, &done, &RealTimer, WATCH_STOP_WAIT) {
-            logger.warn("watch still running after shutdown wait", &[]);
+            logger.warn(&format!("{name} still running after shutdown wait"), &[]);
         }
     });
 }
@@ -322,5 +310,54 @@ mod tests {
         let dir = ShortDir::new();
         assert_eq!(whatswrong_current(&env(&dir, plain, Some(build))), r#"{"from":"watch"}"#);
         assert_eq!(given.lock().expect("lock").len(), 1, "the builder runs once, at registration");
+    }
+
+    // The refresher writes verdicts into the seal cache every daemon shares (#1356).
+    #[test]
+    fn the_gatekeeper_refresher_runs_once_the_lock_is_held_and_never_in_a_refused_instance() {
+        let (dir, root) = (ShortDir::new(), ShortDir::new());
+        let (opts, second_opts) = (RunningServer::options(&dir), RunningServer::options(&dir));
+        let pid = opts.paths.pid.clone();
+        let seen: Arc<Mutex<Vec<(&'static str, bool)>>> = Arc::default();
+        let refresher = |who: &'static str| -> gatekeeper_refresh::RefreshFn {
+            let (seen, pid) = (Arc::clone(&seen), pid.clone());
+            Arc::new(move |_, _| {
+                // The pid file is written once the lock is held and the socket bound.
+                let held = std::fs::read_to_string(&pid).is_ok_and(|s| !s.is_empty());
+                seen.lock().expect("seen").push((who, held));
+                gatekeeper_refresh::Refresh::default()
+            })
+        };
+        let register = |server: &Server, refresh: &gatekeeper_refresh::RefreshFn| {
+            let mut env = env(&root, Collectors::default(), None);
+            env.host.os = Kind::Darwin;
+            env.assess_gatekeeper = true;
+            env.gatekeeper_apps = Some(Arc::new(|| vec!["/Applications/A.app".to_string()]));
+            env.gatekeeper_refresh = Some(Arc::clone(refresh));
+            start_gatekeeper(server, &env);
+        };
+
+        let first_refresh = refresher("first");
+        let second_refresh = refresher("second");
+        let first = Server::new(opts);
+        register(&first, &first_refresh);
+        let mut running = RunningServer::start(dir, &first);
+        assert!(crate::testutil::wait_until(Duration::from_secs(5), || !seen.lock().expect("seen").is_empty()));
+
+        let second = Server::new(second_opts);
+        register(&second, &second_refresh);
+        let err = second.run_blocking(std::future::pending::<()>()).expect_err("second instance");
+        assert!(err.is_already_running(), "{err}");
+        drop(second);
+        // A refresher thread would still hold it, waiting for its next pass.
+        assert_eq!(Arc::strong_count(&second_refresh), 1, "the refused instance started its refresher");
+
+        running.stop().expect("first stops");
+        drop(first);
+        assert!(
+            crate::testutil::wait_until(Duration::from_secs(5), || Arc::strong_count(&first_refresh) == 1),
+            "shutdown ends the refresher"
+        );
+        assert_eq!(*seen.lock().expect("seen"), [("first", true)]);
     }
 }

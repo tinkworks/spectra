@@ -1,0 +1,26 @@
+{
+  "accounts": {
+    "euid": 501,
+    "file_uid": 0,
+    "homes": {
+      "501": "/Users/user"
+    },
+    "users": {
+      "501": "user"
+    },
+    "uuids": {},
+    "uuid_error": ""
+  },
+  "args": [
+    "services",
+    "check",
+    "--domain",
+    "session"
+  ],
+  "env": {
+    "HOME": "/Users/user"
+  },
+  "now": "2026-12-26T02:00:00Z",
+  "os": "linux",
+  "tz_offset": 0
+}
