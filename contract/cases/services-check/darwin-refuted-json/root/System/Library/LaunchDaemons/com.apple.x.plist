@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.apple.x</string>
+  <key>Program</key><string>/usr/libexec/x</string>
+</dict>
+</plist>

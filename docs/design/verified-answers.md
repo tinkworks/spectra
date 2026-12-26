@@ -192,7 +192,9 @@ nothing. **No solver**, so this is not blocked on the dependency decision.
   start here" with the failing condition as the reason.
 - **Out of scope:** runtime failures, timing, generators and templates not instantiated on disk,
   user units for other users.
-- **Output:** `spectra services check [--json]`; every finding has a `kind` (`cycle`,
+- **Status:** implemented; see [`spectra services`](../operations/cli/services.md) for what is
+  and is not modelled.
+- **Output:** `spectra services check [--json]`; every finding has a `kind` (`cycle`, `cannot-start`,
   `unreachable`, `dangling-socket`), the nodes, and for cycles the ordered path.
 
 ### 5. Shared pieces

@@ -171,6 +171,16 @@ fn show_blocks_split_on_blank_lines_and_keep_repeats() {
     assert_eq!(first(&units[1], "Description"), "x=y", "only the first = splits");
 }
 
+/// As systemd 255 prints `ExecStart=-/p "a\nb }" "x\n\nRequires=y"`.
+#[test]
+fn a_command_record_keeps_its_line_breaks() {
+    let record = "{ path=/p ; argv[]=/p a\nb } x\n\nRequires=y ; ignore_errors=yes ; pid=0 ; code=(null) ; status=0/0 }";
+    let units = parse_show(format!("Id=a.service\nExecStart={record}\nExecStart={record}\nType=simple\n\nId=b.service\n").as_bytes());
+    assert_eq!(units.len(), 2, "{units:?}");
+    assert_eq!(all(&units[0], "ExecStart"), [record, record]);
+    assert_eq!((first(&units[0], "Requires"), first(&units[0], "Type")), ("", "simple"));
+}
+
 #[test]
 fn listings_that_do_not_decode_name_no_units() {
     assert!(parse_list_units(b"not json").iter().all(|n| !is_listed_unit(n)));

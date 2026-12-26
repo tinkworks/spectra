@@ -1,0 +1,3 @@
+[Unit]
+Description=Web <site>
+ConditionPathExists=/etc/web/site.conf

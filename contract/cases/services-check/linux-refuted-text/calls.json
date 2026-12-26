@@ -1,0 +1,59 @@
+[
+  {
+    "name": "systemctl",
+    "args": [
+      "list-units",
+      "--all",
+      "--type=service,socket,target,timer,path,mount,automount,swap,slice",
+      "--output=json",
+      "--no-pager"
+    ],
+    "stdout": "[{\"unit\": \"a.service\", \"load\": \"loaded\"}, {\"unit\": \"agent.socket\", \"load\": \"loaded\"}, {\"unit\": \"app.service\", \"load\": \"loaded\"}, {\"unit\": \"b.service\", \"load\": \"loaded\"}, {\"unit\": \"late.service\", \"load\": \"loaded\"}, {\"unit\": \"network-online.target\", \"load\": \"loaded\"}, {\"unit\": \"prog.service\", \"load\": \"loaded\"}, {\"unit\": \"vm.service\", \"load\": \"loaded\"}, {\"unit\": \"web.service\", \"load\": \"loaded\"}]",
+    "exit_code": 0
+  },
+  {
+    "name": "systemctl",
+    "args": [
+      "list-unit-files",
+      "--type=service,socket,target,timer,path,mount,automount,swap,slice",
+      "--output=json",
+      "--no-pager"
+    ],
+    "stdout": "[{\"unit_file\": \"a.service\", \"state\": \"static\"}, {\"unit_file\": \"agent.socket\", \"state\": \"static\"}, {\"unit_file\": \"app.service\", \"state\": \"static\"}, {\"unit_file\": \"b.service\", \"state\": \"static\"}, {\"unit_file\": \"default.target\", \"state\": \"static\"}, {\"unit_file\": \"late.service\", \"state\": \"static\"}, {\"unit_file\": \"network-online.target\", \"state\": \"static\"}, {\"unit_file\": \"prog.service\", \"state\": \"static\"}, {\"unit_file\": \"vm.service\", \"state\": \"static\"}, {\"unit_file\": \"web.service\", \"state\": \"static\"}, {\"unit_file\": \"getty@.service\", \"state\": \"enabled\"}]",
+    "exit_code": 0
+  },
+  {
+    "name": "systemctl",
+    "args": [
+      "show",
+      "--property=Id,Names,LoadState,ActiveState,UnitFileState,FragmentPath,DropInPaths,ConditionResult,AssertResult,Requires,Requisite,BindsTo,Wants,Upholds,Conflicts,OnFailure,OnSuccess,After,Triggers,Accept,Listen,What,Type,ExecCondition,ExecStartPre,ExecStart,ExecStartPost,ExecSearchPath,RootDirectory,RootImage,BindPaths,BindReadOnlyPaths,MountImages,ExtensionImages,ExtensionDirectories,EnvironmentFiles,WorkingDirectory,User,Group,SupplementaryGroups,DynamicUser,SocketUser,SocketGroup,RuntimeDirectory,StateDirectory,CacheDirectory,LogsDirectory,ConfigurationDirectory,TemporaryFileSystem,ReadWritePaths,ReadOnlyPaths,InaccessiblePaths,ExecPaths,NoExecPaths,NetworkNamespacePath,IPCNamespacePath,StandardInput,StandardOutput,StandardError,TTYPath",
+      "--no-pager",
+      "--",
+      "a.service",
+      "agent.socket",
+      "app.service",
+      "b.service",
+      "default.target",
+      "late.service",
+      "network-online.target",
+      "prog.service",
+      "vm.service",
+      "web.service"
+    ],
+    "stdout": "Id=a.service\nNames=a.service\nRequires=\nRequisite=\nWants=\nBindsTo=\nUpholds=\nOnFailure=\nOnSuccess=\nAfter=b.service\nTriggers=\nLoadState=loaded\nActiveState=inactive\nFragmentPath=/etc/systemd/system/a.service\nDropInPaths=\nUnitFileState=enabled\nConditionResult=no\nAssertResult=no\n\nId=agent.socket\nNames=agent.socket\nRequires=\nRequisite=\nWants=\nBindsTo=\nUpholds=\nOnFailure=\nOnSuccess=\nAfter=\nTriggers=agent.service\nLoadState=loaded\nActiveState=inactive\nFragmentPath=/etc/systemd/system/agent.socket\nDropInPaths=\nUnitFileState=enabled\nConditionResult=no\nAssertResult=no\nAccept=no\n\nId=app.service\nNames=app.service\nRequires=db.service\nRequisite=\nWants=\nBindsTo=\nUpholds=\nOnFailure=\nOnSuccess=\nAfter=db.service\nTriggers=\nLoadState=loaded\nActiveState=inactive\nFragmentPath=/etc/systemd/system/app.service\nDropInPaths=\nUnitFileState=enabled\nConditionResult=no\nAssertResult=no\n\nId=b.service\nNames=b.service\nRequires=\nRequisite=\nWants=\nBindsTo=\nUpholds=\nOnFailure=\nOnSuccess=\nAfter=a.service\nTriggers=\nLoadState=loaded\nActiveState=inactive\nFragmentPath=/etc/systemd/system/b.service\nDropInPaths=\nUnitFileState=enabled\nConditionResult=no\nAssertResult=no\n\nId=multi-user.target\nNames=multi-user.target default.target\nRequires=\nRequisite=\nWants=a.service agent.socket app.service b.service prog.service web.service\nBindsTo=\nUpholds=\nOnFailure=\nOnSuccess=\nAfter=\nTriggers=\nLoadState=loaded\nActiveState=active\nFragmentPath=/etc/systemd/system/multi-user.target\nDropInPaths=\nUnitFileState=static\nConditionResult=no\nAssertResult=no\n\nId=late.service\nNames=late.service\nRequires=\nRequisite=\nWants=\nBindsTo=\nUpholds=\nOnFailure=\nOnSuccess=\nAfter=\nTriggers=\nLoadState=loaded\nActiveState=inactive\nFragmentPath=/etc/systemd/system/late.service\nDropInPaths=\nUnitFileState=enabled\nConditionResult=no\nAssertResult=no\n\nId=network-online.target\nNames=network-online.target\nRequires=\nRequisite=\nWants=late.service\nBindsTo=\nUpholds=\nOnFailure=\nOnSuccess=\nAfter=\nTriggers=\nLoadState=loaded\nActiveState=inactive\nFragmentPath=/etc/systemd/system/network-online.target\nDropInPaths=\nUnitFileState=static\nConditionResult=no\nAssertResult=no\n\nId=prog.service\nNames=prog.service\nRequires=\nRequisite=\nWants=\nBindsTo=\nUpholds=\nOnFailure=\nOnSuccess=\nAfter=\nTriggers=\nLoadState=loaded\nActiveState=inactive\nFragmentPath=/etc/systemd/system/prog.service\nDropInPaths=\nUnitFileState=enabled\nConditionResult=no\nAssertResult=no\nType=simple\nExecStart={ path=/opt/gone/prog ; argv[]=/opt/gone/prog --serve ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }\n\nId=vm.service\nNames=vm.service\nRequires=\nRequisite=\nWants=\nBindsTo=\nUpholds=\nOnFailure=\nOnSuccess=\nAfter=\nTriggers=\nLoadState=loaded\nActiveState=inactive\nFragmentPath=/etc/systemd/system/vm.service\nDropInPaths=\nUnitFileState=enabled\nConditionResult=no\nAssertResult=no\n\nId=web.service\nNames=web.service\nRequires=\nRequisite=\nWants=\nBindsTo=\nUpholds=\nOnFailure=\nOnSuccess=\nAfter=\nTriggers=\nLoadState=loaded\nActiveState=inactive\nFragmentPath=/etc/systemd/system/web.service\nDropInPaths=\nUnitFileState=enabled\nConditionResult=no\nAssertResult=no\n",
+    "exit_code": 0
+  },
+  {
+    "name": "systemctl",
+    "args": [
+      "show",
+      "--property=Id,Names,LoadState,ActiveState,UnitFileState,FragmentPath,DropInPaths,ConditionResult,AssertResult,Requires,Requisite,BindsTo,Wants,Upholds,Conflicts,OnFailure,OnSuccess,After,Triggers,Accept,Listen,What,Type,ExecCondition,ExecStartPre,ExecStart,ExecStartPost,ExecSearchPath,RootDirectory,RootImage,BindPaths,BindReadOnlyPaths,MountImages,ExtensionImages,ExtensionDirectories,EnvironmentFiles,WorkingDirectory,User,Group,SupplementaryGroups,DynamicUser,SocketUser,SocketGroup,RuntimeDirectory,StateDirectory,CacheDirectory,LogsDirectory,ConfigurationDirectory,TemporaryFileSystem,ReadWritePaths,ReadOnlyPaths,InaccessiblePaths,ExecPaths,NoExecPaths,NetworkNamespacePath,IPCNamespacePath,StandardInput,StandardOutput,StandardError,TTYPath",
+      "--no-pager",
+      "--",
+      "agent.service",
+      "db.service"
+    ],
+    "stdout": "Id=agent.service\nNames=agent.service\nRequires=\nRequisite=\nWants=\nBindsTo=\nUpholds=\nOnFailure=\nOnSuccess=\nAfter=\nTriggers=\nLoadState=not-found\nActiveState=inactive\nFragmentPath=\nDropInPaths=\nUnitFileState=\nConditionResult=no\nAssertResult=no\n\nId=db.service\nNames=db.service\nRequires=\nRequisite=\nWants=\nBindsTo=\nUpholds=\nOnFailure=\nOnSuccess=\nAfter=\nTriggers=\nLoadState=not-found\nActiveState=inactive\nFragmentPath=\nDropInPaths=\nUnitFileState=\nConditionResult=no\nAssertResult=no\n",
+    "exit_code": 0
+  }
+]

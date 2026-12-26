@@ -1,7 +1,7 @@
 //! `spectra services` (`cmd/spectra/services.go`): launchd jobs from the job plists under the
 //! launchd directories (through `ctx.fs`) merged with `launchctl list` (through `ctx.runner`),
 //! filtered by label, running and on-demand. On Linux, systemd's service units through
-//! `systemctl` in the same shape (#1028).
+//! `systemctl` in the same shape (#1028). `spectra services check` is [`check`].
 
 use std::io::{self, Write};
 
@@ -12,6 +12,8 @@ use crate::api::{Cli, Ctx};
 use crate::command::Command;
 use crate::flags::FlagSet;
 use crate::process::truncate;
+
+pub mod check;
 
 /// What [`crate::services::collect`] reads (the flags of `spectra services`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -35,6 +37,11 @@ pub const COMMAND: Command = Command::new("services", 170, "Show launchd jobs or
 
 /// Go's `runServicesWithIO`.
 pub fn run(cli: &mut Cli<'_>, args: &[String]) -> i32 {
+    if let Some((verb, rest)) = args.split_first()
+        && verb == "check"
+    {
+        return check::run(cli, rest);
+    }
     let mut fs = FlagSet::new("spectra services");
     let domain = fs.string("domain", "system", "Domain: system, user, or all");
     let label = fs.string("label", "", "Filter labels by substring");

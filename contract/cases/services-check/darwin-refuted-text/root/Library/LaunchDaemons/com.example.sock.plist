@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.example.sock</string>
+  <key>Program</key><string>/opt/gone/bin/sockd</string>
+  <key>Sockets</key><dict><key>Listeners</key><dict><key>SockServiceName</key><string>8080</string></dict></dict>
+</dict>
+</plist>

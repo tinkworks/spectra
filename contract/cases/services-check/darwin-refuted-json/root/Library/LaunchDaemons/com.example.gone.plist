@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.example.gone</string>
+  <key>Program</key><string>/opt/gone/bin/gone</string>
+  <key>RunAtLoad</key><true/>
+</dict>
+</plist>

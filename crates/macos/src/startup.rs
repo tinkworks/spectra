@@ -363,7 +363,7 @@ impl<'a> Env<'a> {
         format!("gui/{}", self.uid)
     }
 
-    fn plist_dirs(&self) -> Vec<PlistDir> {
+    pub(crate) fn plist_dirs(&self) -> Vec<PlistDir> {
         if let Some(dirs) = &self.opts.plist_dirs {
             return dirs.clone();
         }

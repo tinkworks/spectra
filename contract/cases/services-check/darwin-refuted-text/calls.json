@@ -1,0 +1,20 @@
+[
+  {
+    "name": "/bin/launchctl",
+    "args": [
+      "print-disabled",
+      "system"
+    ],
+    "stdout": "disabled services = {\n\t\"com.example.off\" => disabled\n}\n",
+    "exit_code": 0
+  },
+  {
+    "name": "/bin/launchctl",
+    "args": [
+      "print",
+      "system"
+    ],
+    "stdout": "system = {\n\tservices = {\n\t}\n}\n",
+    "exit_code": 0
+  }
+]

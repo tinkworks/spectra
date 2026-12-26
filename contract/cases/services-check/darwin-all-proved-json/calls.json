@@ -1,0 +1,38 @@
+[
+  {
+    "name": "/bin/launchctl",
+    "args": [
+      "print-disabled",
+      "system"
+    ],
+    "stdout": "disabled services = {\n}\n",
+    "exit_code": 0
+  },
+  {
+    "name": "/bin/launchctl",
+    "args": [
+      "print",
+      "system"
+    ],
+    "stdout": "system = {\n\tservices = {\n\t}\n}\n",
+    "exit_code": 0
+  },
+  {
+    "name": "/bin/launchctl",
+    "args": [
+      "print-disabled",
+      "gui/501"
+    ],
+    "stdout": "disabled services = {\n}\n",
+    "exit_code": 0
+  },
+  {
+    "name": "/bin/launchctl",
+    "args": [
+      "print",
+      "gui/501"
+    ],
+    "stdout": "gui/501 = {\n\tservices = {\n\t\t   0   -   \tcom.example.app.login\n\t}\n}\n",
+    "exit_code": 0
+  }
+]

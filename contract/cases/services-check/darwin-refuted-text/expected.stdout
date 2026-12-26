@@ -1,0 +1,24 @@
+refuted: some services cannot start as configured
+  cannot-start     system  com.example.gone
+      /opt/gone/bin/gone does not exist
+  unreachable      system  com.example.idle
+      its plist has no start condition; only launchctl kickstart starts it
+  dangling-socket  system  com.example.sock
+      its sockets start a program that cannot run: /opt/gone/bin/sockd does not exist
+  unreachable      system  com.example.wait
+      its only start condition is never met: com.example.removed is not an enabled job
+  cycle            system  com.example.ping -> com.example.pong -> com.example.ping
+      each job starts only while the next is running, so none ever starts
+Evidence:
+  /Library/LaunchDaemons/com.example.gone.plist: Program=/opt/gone/bin/gone
+  /Library/LaunchDaemons/com.example.idle.plist: Label=com.example.idle
+  /Library/LaunchDaemons/com.example.sock.plist: Program=/opt/gone/bin/sockd
+  /Library/LaunchDaemons/com.example.sock.plist: Sockets=map[Listeners:map[SockServiceName:8080]]
+  /Library/LaunchDaemons/com.example.wait.plist: KeepAlive=map[OtherJobEnabled:map[com.example.removed:true]]
+  /Library/LaunchDaemons/com.example.ping.plist: KeepAlive=map[OtherJobActive:map[com.example.pong:true]]
+  /Library/LaunchDaemons/com.example.pong.plist: KeepAlive=map[OtherJobActive:map[com.example.ping:true]]
+Unsupported:
+  KeepAlive.NetworkState (/Library/LaunchDaemons/com.example.net.plist): whether it starts the job in the first place is not modelled
+Skipped:
+  1 system job: disabled
+  1 system job: under /System/Library, part of macOS; --include-apple checks them too

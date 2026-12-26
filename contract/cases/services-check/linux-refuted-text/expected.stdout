@@ -1,0 +1,33 @@
+refuted: some services cannot start as configured
+  cycle            system  a.service -> b.service -> a.service
+      starting multi-user.target pulls in units that each wait for the next; systemd drops one of them or refuses the start
+  cannot-start     system  app.service
+      Requires=db.service, which cannot start: systemd cannot load it (LoadState=not-found)
+  unreachable      system  late.service
+      enabled, but pulled in only by network-online.target, which neither the boot target nor an activation starts
+  cannot-start     system  prog.service
+      ExecStart=/opt/gone/prog: the program does not exist
+  unreachable      system  vm.service
+      enabled, but no unit pulls it in and nothing activates it
+  cannot-start     system  web.service
+      ConditionPathExists=/etc/web/site.conf is false on this host
+  dangling-socket  system  agent.socket, agent.service
+      activates agent.service, which systemd cannot load (LoadState=not-found)
+Evidence:
+  systemctl show a.service: After=b.service
+  systemctl show b.service: After=a.service
+  systemctl show app.service: Requires=db.service
+  systemctl show db.service: LoadState=not-found
+  systemctl show late.service: UnitFileState=enabled
+  systemctl show network-online.target: Wants=late.service
+  systemctl show prog.service: ExecStart=/opt/gone/prog
+  systemctl show vm.service: UnitFileState=enabled
+  /etc/systemd/system/vm.service:5: WantedBy=other.target
+  /etc/systemd/system/web.service:3: ConditionPathExists=/etc/web/site.conf
+  systemctl show agent.socket: Triggers=agent.service
+  systemctl show agent.service: LoadState=not-found
+Unsupported:
+  ConditionVirtualization=vm (/etc/systemd/system/vm.service:2): this kind of condition is not modelled
+Skipped:
+  1 system unit: neither enabled nor pulled in by the boot target
+  1 system unit: wanted, but not installed or masked: systemd starts without them

@@ -1,0 +1,7 @@
+Usage of spectra services check:
+  -domain string
+    	Domain: system, user, or all (default "system")
+  -include-apple
+    	Also check the jobs under /System/Library (macOS)
+  -json
+    	Emit JSON
