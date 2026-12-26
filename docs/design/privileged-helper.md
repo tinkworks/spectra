@@ -269,6 +269,60 @@ streams: framing makes recovery from partial reads trivial.
   does not end or extend a window. Time the machine is asleep does not
   count, so a window lasts longer across a sleep.
 
+## Checked token model
+
+A TLA+ model, [`HelperTokens.tla`](https://github.com/tinkworks/spectra/blob/main/verification/tla/HelperTokens.tla), describes the
+confirmation tokens of the launchd methods and of the proposed root process
+terminate. A model checker visits every state the model can reach within the
+bounds below and checks that these invariants, defined in
+[`MCHelperTokens.tla`](https://github.com/tinkworks/spectra/blob/main/verification/tla/MCHelperTokens.tla), hold in each one:
+
+| Invariant | What it states |
+|---|---|
+| `NoActOnChangedTarget` | An execution acts only on the target its token was prepared for, and only if none of the target's bound facts changed since `prepare` |
+| `SingleUse` | A token is taken out of its store at most once and authorizes at most one execution. A busy or rate-limited execution uses it up too |
+| `NoExpiredToken` | A token is accepted only if the execution took it less than 60 s after `prepare` |
+| `BoundToUid` | A token acts only for the uid that prepared it |
+| `NoCrossMethodToken` | A launchd token never authorizes `terminate`, nor a terminate token a launchd change |
+| `AtMostFourLive` | A uid holds at most four live tokens in each store |
+| `EvictsOldest` | A `prepare` that makes room drops one token, the preparing uid's oldest, and never another uid's |
+| `OneChangeInFlight` | At most one execution is past the busy check at a time |
+
+Together, the first five are the checked form of "the helper never signals a
+process the user did not confirm". "Confirmed" means that the same uid
+prepared a token for that exact target. A token does not prove that a human
+said yes.
+
+**Bound.** The result holds for these sizes, not for every size. All three
+configurations check all eight invariants:
+
+| Configuration | Requests at once | Uids | Targets | Tokens issued | Fact changes | Live tokens per uid |
+|---|---|---|---|---|---|---|
+| [`MCHelperTokens`](https://github.com/tinkworks/spectra/blob/main/verification/tla/MCHelperTokens.cfg) | 2 | 2 | 2 | 2 | 1 | 4 |
+| [`MCHelperTokensEviction`](https://github.com/tinkworks/spectra/blob/main/verification/tla/MCHelperTokensEviction.cfg) | 1 | 1 | 1 | 5 | 0 | 4 |
+| [`MCHelperTokensEvictionUids`](https://github.com/tinkworks/spectra/blob/main/verification/tla/MCHelperTokensEvictionUids.cfg) | 1 | 2 | 2 | 3 | 0 | 1 |
+
+**Not covered:**
+
+- **The code.** The model checks the design. `execute` in
+  `crates/helper/src/launchd.rs` and `systemd.rs` follows the same order,
+  and unit tests cover it, but nothing proves that the code matches the
+  model. `terminate` has no code yet, so for signals this is a statement
+  about the [proposed design](helper-process-terminate.md) only.
+- **The last race.** The model makes the final re-check and the action one
+  step. In reality a target can change between them. For `terminate` that is
+  the window between the kqueue poll and `kill(2)`
+  ([remaining races](helper-process-terminate.md#confirmation-token-and-replay-protection)).
+- **The target checks.** All of a target's facts are one version number. The
+  model does not check that the helper reads them correctly, nor the admin
+  check, the denylist or signature verification. It also does not tell
+  `disable` from `enable`; the code compares the action separately.
+
+The invariants and bounds are frozen: changing them needs the owner's
+`property-change` label. `scripts/tlc.sh` runs the check, and CI runs it on
+pull requests that touch the model
+([TLA+ models](../development/testing.md#tla-models)).
+
 ## What the local CLI does without the helper
 
 Everything currently implemented today, plus:
