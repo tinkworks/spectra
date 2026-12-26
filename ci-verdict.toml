@@ -1,0 +1,56 @@
+# What a change must touch to need ci.yml's macOS `test` job (#1316), read by
+# https://github.com/tinkworks/ci-verdict. For now it only advises: the `ci-plan` job compares this
+# plan with what `test` did, and nothing is skipped (docs/development/testing.md).
+#
+# In doubt, `test` runs: a changed file that no pattern here covers runs it, and so does a change to
+# this file. A path in both lists runs it. So `nothing` only names what `test` is known not to read.
+nothing = [
+    ".buildkite/**",
+    ".claude/**",
+    ".github/CODEOWNERS",
+    ".github/ISSUE_TEMPLATE/**",
+    ".github/dependabot.yml",
+    ".github/pull_request_template.md",
+    ".github/workflows/**",
+    ".lycherc.toml",
+    "AGENTS.md",
+    "README.md",
+    "SECURITY.md",
+    "THIRD_PARTY_NOTICES",
+    "deny.toml",
+    "docs/**",
+    "mek/**",
+    "mkdocs.yml",
+    "packaging/**",
+    "repo-rules.toml",
+    "scripts/**",
+    "verification/**",
+]
+
+[check.test]
+paths = [
+    ".cargo/**",
+    ".config/**",
+    ".github/actions/**",
+    ".github/workflows/ci.yml",
+    "Cargo.lock",
+    "Cargo.toml",
+    "agent/**",
+    "clippy.toml",
+    "contract/**",
+    "crates/**",
+    "desktop/**",
+    "rust-toolchain.toml",
+    # Outside those folders, read by tests of kae-spectra, kae-spectra-release and kae-spectra-daemon.
+    "docs/reference/command-schemas.md",
+    "packaging/release/spectra-release.pub",
+    "verification/tla/DaemonLifecycleTraces.tla",
+    # The scripts `test` runs, and those they run. scripts/test-ci-plan.sh fails when the job names
+    # one that is missing here.
+    "scripts/cargo-cold-retry.sh",
+    "scripts/cargo-heal.sh",
+    "scripts/mobile-bindings.sh",
+    "scripts/mobile/**",
+    "scripts/rust-ci-scope.sh",
+    "scripts/with-idle-jvms.sh",
+]

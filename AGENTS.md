@@ -184,6 +184,9 @@ Living docs in `docs/`. mkdocs nav at `mkdocs.yml`. Validation:
 - `codeql-analysis` — CodeQL for Rust and the workflows. A pull request runs it only when it
   changes a path CodeQL reads (`codeql-scope`, `scripts/codeql-scope.sh`); pushes to `main` always do.
   `ci-ok` accepts that one skip and no other (`scripts/ci-ok.sh`).
+- `ci-plan` — on a pull request, what `ci-verdict.toml` would have done with `test` (a trial that skips
+  nothing, #1316; not required). A test that reads a new file outside `crates/`, `contract/` or
+  `desktop/` adds it there.
 - `core-boundary` — `scripts/check_no_remote_rust.sh`.
 - `validate-workflows` — `shellcheck` + YAML parse on `.github/`, script tests.
 - `docs` — mkdocs nav + lychee + `mkdocs build --strict`.
