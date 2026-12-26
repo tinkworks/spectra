@@ -444,6 +444,7 @@ it goes in prose with its issue in [the Rust port design](../design/rust-port.md
 | `static-analysis` | `cargo clippy --all-targets --all-features -D warnings` |
 | `check-licenses` / `security` | `cargo deny check licenses` / `cargo deny check advisories bans sources`; `security` also runs `scripts/check-rules.sh` ([Written rules](#written-rules-and-cargolock-changes)) |
 | `codeql-analysis` | CodeQL for Rust and the workflows; on a pull request only when it changes a path CodeQL reads (`codeql-scope`, `scripts/codeql-scope.sh`) |
+| `ci-plan` | On a pull request, whether the change needed `test` ([Plan for the macOS job](#plan-for-the-macos-job)); not required |
 | `core-boundary` | `scripts/check_no_remote_rust.sh` |
 | `docs` | mkdocs nav, lychee and `mkdocs build --strict` |
 
@@ -465,6 +466,22 @@ CI steps that only fetch from the network (`docker pull`, package installs) run 
 `scripts/retry.sh`, which retries up to 3 attempts with 5s/15s backoff so a transient mirror
 error does not fail a required check. Scan, test, and lint steps are never wrapped, so a real
 failure still fails the job immediately.
+
+### Plan for the macOS job
+
+`ci-verdict.toml` lists what a change must touch to need `test`, for
+[ci-verdict](https://github.com/tinkworks/ci-verdict), which `scripts/ci-plan.sh` runs from a
+release pinned by SHA-256. It is on trial and skips nothing: `test` runs for every pull request, and the
+`ci-plan` job then says in an annotation what the plan would have done. A warning means that `test` failed
+where the plan would skip it: look for a file `test` reads that the config misses.
+
+A file that no pattern covers runs `test`. When a test starts to read a file outside `crates/`,
+`contract/` or `desktop/`, or `test` gets a new script, add it to `check.test`;
+`scripts/test-ci-plan.sh` checks the scripts the job names. What a change needs, on Linux x86_64:
+
+```bash
+git -c core.quotePath=false diff -z --no-renames --name-only origin/main... | scripts/ci-plan.sh plan
+```
 
 ### Written rules and Cargo.lock changes
 
