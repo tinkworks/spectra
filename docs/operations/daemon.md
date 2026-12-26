@@ -496,7 +496,9 @@ exists gets that snapshot with `"stale": true` and `"stale_reason"` (its
 seconds unless it asked for `refresh: true`; only a caller with no earlier
 snapshot gets the error. The rows are collected on
 demand rather than taken from the watch sampler, which keeps only aggregates and
-the top CPU consumers.
+the top CPU consumers. On macOS a daemon started before an upgrade can still name processes as `ps`
+lists them, and nothing in the answer says so. Restart it, or the desktop app can't link some rows to
+their process.
 
 `process.list` also takes `classify` (bool). When true, the rows carry the
 `spectra process --json --classify` fields (`role`, `runtime`, `app`,

@@ -13,7 +13,7 @@ use spectra_base::fs::RootedFs;
 use spectra_base::hostos::Kind;
 use spectra_base::proc::{Cmd, Output, RunError, Runner};
 use spectra_host::captiveportal::{FixedFetcher, Response};
-use spectra_host::process::{FixedProcesses, PS_COLUMNS};
+use spectra_host::process::{Details, FixedProcesses, PS_COLUMNS};
 
 use crate::api::{Ctx, Interrupt, NoInterrupt};
 
@@ -220,6 +220,48 @@ fn top_json() {
     assert!(p["peak_in_bytes_per_sec"].as_f64().expect("peak") >= 1900.0);
     assert_eq!(v["processes"].as_array().map(Vec::len), Some(2));
     assert!(!out.contains("Sampling"), "progress lines leaked into JSON");
+}
+
+#[test]
+fn top_names_a_renamed_macos_process_as_the_process_list_does() {
+    let row = |pid: i64, command: &str| format!("  {pid}     1   0.0  1000  2000   501 alice Mon Nov 23 07:00:00 2026 {command}\n");
+    let ps = [
+        row(300, "nginx: worker process"),
+        row(301, "claude --token made-up"),
+        row(302, "Example Helper (Renderer) --type=renderer"),
+        row(303, "curl made-up"),
+        row(304, "gone made-up"),
+    ]
+    .concat();
+    let run =
+        nettop_run(&["nginx.300,5000,0,", "claude.301,4000,0,", "Example Helper .302,3000,0,", "wget.303,2000,0,", "gone.304,1000,0,"]);
+    let named =
+        |pid, bsd_name: &str, path: &str| (pid, Details { thread_count: 1, bsd_name: bsd_name.into(), executable_path: path.into() });
+    let details = [
+        named(300, "nginx", "/opt/homebrew/bin/nginx"),
+        named(301, "claude", "/opt/claude/versions/2.1.0"),
+        named(302, "Example Helper (Renderer)", ""),
+        named(303, "curl", "/usr/bin/curl"),
+    ];
+    let processes = Arc::new(FixedProcesses { details: details.into(), page_size: 4096, ..Default::default() });
+    let ctx = Ctx { processes, ..top_ctx(Kind::Darwin, Arc::new(TopFake { ps, ..fake(&[run]) })) };
+    let names = |args: &[&str], list: fn(&serde_json::Value) -> &serde_json::Value| -> Vec<(i64, String)> {
+        let (code, out, err) = run_ctx(&ctx, args);
+        assert_eq!(code, 0, "{err}");
+        assert!(!out.contains("worker process") || args[0] == "process", "{out}");
+        let v: serde_json::Value = serde_json::from_str(&out).expect("json");
+        let rows = list(&v).as_array().expect("rows");
+        let mut names: Vec<_> =
+            rows.iter().map(|p| (p["pid"].as_i64().expect("pid"), p["command"].as_str().expect("command").to_string())).collect();
+        names.sort();
+        names
+    };
+    let top = names(&["network", "top", "--json", "--duration", "1s"], |v| &v["processes"]);
+    let list = names(&["process", "--json"], |v| v);
+    assert_eq!(top[..3], list[..3], "a row and the process list agree, so the desktop links them");
+    let want = [(300, "nginx"), (301, "2.1.0"), (302, "Example Helper (Renderer)"), (303, "wget"), (304, "gone")];
+    let got: Vec<(i64, &str)> = top.iter().map(|(pid, name)| (*pid, name.as_str())).collect();
+    assert_eq!(got, want, "a reused pid and an ended process keep the name nettop gave");
 }
 
 fn ss(pid: i64, out: i64, r#in: i64) -> String {

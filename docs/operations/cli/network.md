@@ -39,3 +39,7 @@ exits 0. `--json` emits one object with `duration_ms`, `interval_ms`,
 `stopped` and `limitations`. Exit codes: 0 ok, 1 runtime or output error
 (a missing sampling tool, or no interval measured because the tool failed on
 every sample or, on Linux, on every sample after the baseline), 2 usage error.
+
+nettop cuts process names to 15 characters. On macOS the table's `command` is the kernel's whole name for the
+program, as in [`spectra process`](process.md), never the text `ps` lists. A process that has ended by the
+end of the window, or whose pid has another name by then, keeps the name nettop gave.

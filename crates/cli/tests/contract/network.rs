@@ -325,6 +325,9 @@ struct TopInput {
     tz_offset: i32,
     #[serde(default)]
     page_size: u64,
+    /// libproc's names per pid (macOS).
+    #[serde(default)]
+    details: std::collections::BTreeMap<i64, spectra_host::process::Details>,
     #[serde(default)]
     interrupted: bool,
 }
@@ -349,7 +352,11 @@ fn network_top_matches_go_through_dispatch() {
                 sleeper: Arc::new(AdvanceSleeper(Arc::clone(&clock))),
                 runner: Arc::new(SeqRunner::new(case, Arc::clone(&clock))),
                 tz: jiff::tz::TimeZone::fixed(offset),
-                processes: Arc::new(spectra_host::process::FixedProcesses { page_size: input.page_size, ..Default::default() }),
+                processes: Arc::new(spectra_host::process::FixedProcesses {
+                    page_size: input.page_size,
+                    details: input.details,
+                    ..Default::default()
+                }),
                 interrupt,
                 ..ctx(case, kind_of(&input.os), "test")
             };

@@ -11,10 +11,12 @@ use std::fmt;
 use std::io::{self, Write};
 
 use spectra_base::gojson::GoDuration;
+use spectra_base::hostos::Kind;
 use spectra_host::hostload::Host as LoadHost;
 use spectra_host::lineage::{self, Node};
 use spectra_host::netstate::{self, Connection};
 use spectra_host::nettop::{self, Collect, Config, Emit, Ref, Report, Source, Tick};
+use spectra_host::outline;
 use spectra_host::process::{self, CollectOptions, Details, Info, ProcessSource};
 
 use crate::api::{Cli, Ctx};
@@ -245,24 +247,34 @@ fn interrupted(src: &Source, opts: &Options) -> Report {
     }
 }
 
+/// The name of a process that the tool called `sampled`, from what the process table and the kernel say of its
+/// pid now. nettop cuts names to 15 characters. On macOS the whole name is the kernel's, as in `spectra process`,
+/// and never the one `ps` lists, which a process can write itself. A pid whose name doesn't begin with
+/// `sampled` may be another process by now, so `sampled` stays.
+fn full_name(os: Kind, sampled: &str, listed: &Info, details: Option<Details>) -> String {
+    if os == Kind::Linux {
+        return if listed.command.starts_with(sampled) { listed.command.clone() } else { sampled.to_string() };
+    }
+    let Some(d) = details else { return sampled.to_string() };
+    let name = outline::kernel_name(&Info { bsd_name: d.bsd_name.clone(), executable_path: d.executable_path, ..Info::default() });
+    if d.bsd_name.starts_with(sampled) || name.starts_with(sampled) { name } else { sampled.to_string() }
+}
+
 /// Go's `enrichNetworkTop`: user, full command name, cwd and remote endpoints, best effort.
 fn enrich(ctx: &Ctx, rep: &mut Report, before: &[Info], after: &[Info]) {
     if rep.processes.is_empty() {
         return;
     }
     let by_pid: BTreeMap<i64, &Info> = before.iter().chain(after).map(|p| (p.pid, p)).collect();
-    let mut pids = Vec::with_capacity(rep.processes.len());
+    let pids: Vec<i64> = rep.processes.iter().map(|p| p.pid).collect();
+    let os = ctx.os.resolve();
+    let mut details = if os == Kind::Linux { BTreeMap::new() } else { ctx.processes.details(&pids) };
     let mut need_remotes = false;
     for p in &mut rep.processes {
         if let Some(info) = by_pid.get(&p.pid) {
             p.user = info.user.clone();
-            // nettop truncates names to 15 characters; the table's name wins only when it
-            // extends the sampled one.
-            if p.command.is_empty() || (info.command.len() > p.command.len() && info.command.starts_with(&p.command)) {
-                p.command = info.command.clone();
-            }
+            p.command = full_name(os, &p.command, info, details.remove(&p.pid));
         }
-        pids.push(p.pid);
         need_remotes = need_remotes || p.remotes.is_empty();
     }
     let host = LoadHost { os: ctx.os, runner: ctx.runner.as_ref(), fs: ctx.fs.as_ref(), cpus: 0, cgroup_pid: 0 };
