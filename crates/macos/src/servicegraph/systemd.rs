@@ -41,7 +41,7 @@ use crate::startup::Deps;
 const TYPES: [&str; 9] = ["service", "socket", "target", "timer", "path", "mount", "automount", "swap", "slice"];
 
 pub(super) const PROPERTIES: &str = "--property=Id,Names,LoadState,ActiveState,UnitFileState,FragmentPath,DropInPaths,ConditionResult,AssertResult,\
-Requires,Requisite,BindsTo,Wants,Upholds,Conflicts,OnFailure,OnSuccess,After,Triggers,Accept,What,\
+Requires,Requisite,BindsTo,Wants,Upholds,Conflicts,OnFailure,OnSuccess,After,Triggers,Accept,Listen,What,\
 Type,ExecCondition,ExecStartPre,ExecStart,ExecStartPost,ExecSearchPath,\
 RootDirectory,RootImage,BindPaths,BindReadOnlyPaths,MountImages,ExtensionImages,ExtensionDirectories,\
 EnvironmentFiles,WorkingDirectory,User,Group,SupplementaryGroups,DynamicUser,SocketUser,SocketGroup,\
@@ -116,8 +116,10 @@ const EVENT_UNITS: &[&str] = &[
     "usb-gadget.target",
 ];
 
-/// The targets a desktop session starts in the user manager (systemd.special(7)).
-const SESSION_UNITS: &[&str] = &["graphical-session-pre.target", "graphical-session.target", "xdg-desktop-autostart.target"];
+/// The targets a desktop session starts in the user manager (systemd.special(7)), and GNOME's own.
+/// Others go by any name, and are only known while they are active.
+const SESSION_UNITS: &[&str] =
+    &["gnome-session.target", "graphical-session-pre.target", "graphical-session.target", "xdg-desktop-autostart.target"];
 
 /// The unit types whose start fails when the unit they activate does not load. A socket's does too,
 /// and is reported as [`KIND_DANGLING_SOCKET`].
@@ -453,6 +455,9 @@ impl<'a> Checker<'a, '_> {
         let mut needed: Vec<(Failure, Input)> = Vec::new();
         if name.ends_with(".socket") {
             needed.extend(self.accounts(inputs::socket_accounts(unit)).into_iter().map(|i| (Failure::Failed, i)));
+            if !unit.active() {
+                needed.extend(inputs::listen_paths(fs, unit).into_iter().map(|i| (Failure::Failed, i)));
+            }
         }
         if ACTIVATORS.iter().any(|t| name.ends_with(t)) {
             needed.extend(self.activated(unit).into_iter().map(|i| (Failure::Failed, i)));
@@ -583,7 +588,8 @@ impl<'a> Checker<'a, '_> {
         }
     }
 
-    /// Everything that boot, an event or an activation can start.
+    /// Everything that boot, an event or an activation can start. Something has started what is active,
+    /// such as a desktop's own session target, even when nothing here says what.
     fn started(&self) -> BTreeSet<&'a str> {
         let units = self.units;
         let mut roots: Vec<&str> = vec![units.id(BOOT_TARGET)];
@@ -591,6 +597,7 @@ impl<'a> Checker<'a, '_> {
         if self.domain == "user" {
             roots.extend(SESSION_UNITS.iter().map(|n| units.id(n)));
         }
+        roots.extend(units.units.iter().filter(|(_, u)| u.active()).map(|(n, _)| n.as_str()));
         let bus = dbus_units(self.deps, self.domain);
         roots.extend(units.units.keys().map(String::as_str).filter(|n| bus.iter().any(|b| units.id(b) == *n)));
         graph::reach(roots, |n| {

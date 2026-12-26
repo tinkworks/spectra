@@ -43,6 +43,13 @@ On systemd, the units set to start are the enabled ones and the boot target,
 with everything they pull in, and what their timers, sockets, paths and
 automounts activate.
 
+A desktop can start its session under a target of its own, such as
+`sway-session.target`. Apart from `gnome-session.target` and the ones in
+systemd.special(7), such a target is known only while it is active, so run the
+check from inside the session: outside it, what the target pulls in is
+`unreachable`. A unit that is active, however it was started, is never
+`unreachable`.
+
 ### What is not modelled
 
 These are listed under `unsupported` when the answer depends on them, never
@@ -62,7 +69,8 @@ guessed at:
   the unit starts: `Requisite=` does not start it.
 - `Conflicts=` between two units that are both set to start. Units that only an
   event such as the shutdown starts are meant to stop others and are not listed.
-- a mount or swap whose `What=` is a path that does not exist.
+- a mount or swap whose `What=` is a path that does not exist, and a socket whose
+  `ListenSpecial=` or `ListenUSBFunction=` is.
 - systemd programs that cannot be read to look for a `#!` line, and scripts whose
   interpreter is not an absolute path.
 - systemd inputs that may still appear: a missing `EnvironmentFile=` or

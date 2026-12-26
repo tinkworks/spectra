@@ -224,6 +224,22 @@ pub(super) fn mount_source(fs: &dyn Fs, unit: &Unit) -> Option<Input> {
     Some(Input { key: "What", value: value.into(), found, missing: Cow::default() })
 }
 
+/// The files a socket opens and does not create: `ListenSpecial=` and `ListenUSBFunction=`. `show`
+/// prints each as `path (Special)`. A driver may still create one, so a missing one is not a finding.
+pub(super) fn listen_paths(fs: &dyn Fs, unit: &Unit) -> Vec<Input> {
+    let opened = [("ListenSpecial", " (Special)"), ("ListenUSBFunction", " (USBFunction)")];
+    let named = unit.all("Listen").filter_map(|v| opened.iter().find_map(|(key, kind)| Some((*key, v.strip_suffix(kind)?))));
+    named
+        .map(|(key, path)| {
+            let found = match there(fs, Path::new(path), |_| true) {
+                Ok(false) => Err("missing on the host, which can keep the socket from starting".into()),
+                found => found,
+            };
+            Input { key, value: path.into(), found, missing: Cow::default() }
+        })
+        .collect()
+}
+
 /// The accounts a unit's commands run as: the setting, the name, and the database that has it.
 /// `DynamicUser=` makes up the user and the group.
 pub(super) fn accounts(unit: &Unit) -> Vec<(&'static str, String, &'static str)> {

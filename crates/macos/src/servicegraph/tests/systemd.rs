@@ -433,6 +433,23 @@ fn a_desktop_session_starts_its_targets_in_the_user_manager() {
 }
 
 #[test]
+fn what_is_active_was_started() {
+    let run = |target: &str, state: &str| {
+        let shown = [boot(""), unit(target, &[("Wants", "g.service"), ("ActiveState", state)]), service("g.service", &[ENABLED])].concat();
+        let runner = FakeRunner::new();
+        for (verb, out) in [("list-units", "[]"), ("list-unit-files", "[]"), ("show", shown.as_str())] {
+            runner.on_stdout(match_prefix(SYSTEMCTL, &["--user", verb]), out);
+        }
+        let fs = MemFs::new();
+        fs.file("/u/g.service", "");
+        check_on(Kind::Linux, fs, runner, &Options { domain: "user".into(), ..Options::default() })
+    };
+    assert_eq!(run("sway-session.target", "active").outcome, OUTCOME_PROVED);
+    assert_eq!(findings(&run("sway-session.target", "inactive")), ["unreachable: g.service"]);
+    assert_eq!(run("gnome-session.target", "inactive").outcome, OUTCOME_PROVED, "nobody is logged in");
+}
+
+#[test]
 fn escaped_names_are_unquoted() {
     let fs = MemFs::new();
     fs.file(r"/u/esc\x2dapp.service.d/o.conf", "[Unit]\nConditionPathExists=/none\n");
@@ -743,6 +760,23 @@ fn what_the_shutdown_starts_may_conflict() {
         ],
     );
     assert_eq!((r.outcome.as_str(), r.unsupported.len()), (OUTCOME_PROVED, 0), "{r:?}");
+}
+
+#[test]
+fn a_socket_needs_the_files_it_only_opens() {
+    let run = |listen: &str, state: &str| {
+        let fs = MemFs::new();
+        fs.file("/dev/ok", "");
+        let socket = unit("s.socket", &[ENABLED, ("Listen", listen), ("ActiveState", state), ("Accept", "no"), ("Triggers", "s.service")]);
+        answer(fs, &[], &[boot("s.socket"), socket, service("s.service", &[])])
+    };
+    let gone = run("/opt/none/dev (Special)", "inactive");
+    assert_eq!((gone.outcome.as_str(), open_ends(&gone)), (OUTCOME_UNSUPPORTED, vec!["s.socket: ListenSpecial=/opt/none/dev".into()]));
+    assert_eq!(open_ends(&run("/opt/none (USBFunction)", "inactive")), ["s.socket: ListenUSBFunction=/opt/none"]);
+    assert_eq!(run("/opt/none/dev (Special)", "active").outcome, OUTCOME_PROVED, "it is open");
+    for sound in ["/dev/ok (Special)", "/run/new.sock (Stream)", "/run/new (FIFO)", "[::]:80 (Stream)"] {
+        assert_eq!(run(sound, "inactive").outcome, OUTCOME_PROVED, "{sound}");
+    }
 }
 
 #[test]

@@ -26,7 +26,7 @@
     "name": "systemctl",
     "args": [
       "show",
-      "--property=Id,Names,LoadState,ActiveState,UnitFileState,FragmentPath,DropInPaths,ConditionResult,AssertResult,Requires,Requisite,BindsTo,Wants,Upholds,Conflicts,OnFailure,OnSuccess,After,Triggers,Accept,What,Type,ExecCondition,ExecStartPre,ExecStart,ExecStartPost,ExecSearchPath,RootDirectory,RootImage,BindPaths,BindReadOnlyPaths,MountImages,ExtensionImages,ExtensionDirectories,EnvironmentFiles,WorkingDirectory,User,Group,SupplementaryGroups,DynamicUser,SocketUser,SocketGroup,RuntimeDirectory,StateDirectory,CacheDirectory,LogsDirectory,ConfigurationDirectory,TemporaryFileSystem,ReadWritePaths,ReadOnlyPaths,InaccessiblePaths,ExecPaths,NoExecPaths,NetworkNamespacePath,IPCNamespacePath,StandardInput,StandardOutput,StandardError,TTYPath",
+      "--property=Id,Names,LoadState,ActiveState,UnitFileState,FragmentPath,DropInPaths,ConditionResult,AssertResult,Requires,Requisite,BindsTo,Wants,Upholds,Conflicts,OnFailure,OnSuccess,After,Triggers,Accept,Listen,What,Type,ExecCondition,ExecStartPre,ExecStart,ExecStartPost,ExecSearchPath,RootDirectory,RootImage,BindPaths,BindReadOnlyPaths,MountImages,ExtensionImages,ExtensionDirectories,EnvironmentFiles,WorkingDirectory,User,Group,SupplementaryGroups,DynamicUser,SocketUser,SocketGroup,RuntimeDirectory,StateDirectory,CacheDirectory,LogsDirectory,ConfigurationDirectory,TemporaryFileSystem,ReadWritePaths,ReadOnlyPaths,InaccessiblePaths,ExecPaths,NoExecPaths,NetworkNamespacePath,IPCNamespacePath,StandardInput,StandardOutput,StandardError,TTYPath",
       "--no-pager",
       "--",
       "default.target",
@@ -40,7 +40,7 @@
     "name": "systemctl",
     "args": [
       "show",
-      "--property=Id,Names,LoadState,ActiveState,UnitFileState,FragmentPath,DropInPaths,ConditionResult,AssertResult,Requires,Requisite,BindsTo,Wants,Upholds,Conflicts,OnFailure,OnSuccess,After,Triggers,Accept,What,Type,ExecCondition,ExecStartPre,ExecStart,ExecStartPost,ExecSearchPath,RootDirectory,RootImage,BindPaths,BindReadOnlyPaths,MountImages,ExtensionImages,ExtensionDirectories,EnvironmentFiles,WorkingDirectory,User,Group,SupplementaryGroups,DynamicUser,SocketUser,SocketGroup,RuntimeDirectory,StateDirectory,CacheDirectory,LogsDirectory,ConfigurationDirectory,TemporaryFileSystem,ReadWritePaths,ReadOnlyPaths,InaccessiblePaths,ExecPaths,NoExecPaths,NetworkNamespacePath,IPCNamespacePath,StandardInput,StandardOutput,StandardError,TTYPath",
+      "--property=Id,Names,LoadState,ActiveState,UnitFileState,FragmentPath,DropInPaths,ConditionResult,AssertResult,Requires,Requisite,BindsTo,Wants,Upholds,Conflicts,OnFailure,OnSuccess,After,Triggers,Accept,Listen,What,Type,ExecCondition,ExecStartPre,ExecStart,ExecStartPost,ExecSearchPath,RootDirectory,RootImage,BindPaths,BindReadOnlyPaths,MountImages,ExtensionImages,ExtensionDirectories,EnvironmentFiles,WorkingDirectory,User,Group,SupplementaryGroups,DynamicUser,SocketUser,SocketGroup,RuntimeDirectory,StateDirectory,CacheDirectory,LogsDirectory,ConfigurationDirectory,TemporaryFileSystem,ReadWritePaths,ReadOnlyPaths,InaccessiblePaths,ExecPaths,NoExecPaths,NetworkNamespacePath,IPCNamespacePath,StandardInput,StandardOutput,StandardError,TTYPath",
       "--no-pager",
       "--",
       "gone.service"

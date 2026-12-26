@@ -48,7 +48,7 @@ finding() {
 }
 
 GRAPH_UNITS=(a.service b.service needs.service noprog.service noenv.service nodir.service nouser.service
-  lost.service gone.socket broken.timer lone.timer nodevice.service nointerp.service requisite.service clash.service clashed.service tray.service lines.service 'esc\x2dapp.service')
+  lost.service gone.socket broken.timer lone.timer nodevice.service nointerp.service requisite.service clash.service clashed.service special.socket tray.service session.service lines.service 'esc\x2dapp.service')
 
 # user_unit <suffix> <line...>
 user_unit() {
@@ -83,6 +83,12 @@ graph_units() {
   user_unit requisite.service '[Unit]' "Requisite=$NAME-idle.service" "After=$NAME-idle.service" "${run[@]}" '[Install]' 'WantedBy=default.target'
   user_unit clash.service '[Unit]' "Conflicts=$NAME-clashed.service" "${run[@]}" '[Install]' 'WantedBy=default.target'
   user_unit clashed.service "${run[@]}" '[Install]' 'WantedBy=default.target'
+  # A socket on a file that is not there.
+  user_unit special.socket '[Socket]' "ListenSpecial=/opt/$NAME/none" '[Install]' 'WantedBy=sockets.target'
+  user_unit special.service "${run[@]}"
+  # Sound: a unit of a session target that systemd does not know, which host() starts.
+  user_unit desktop.target '[Unit]' 'Description=desktop'
+  user_unit session.service '[Service]' 'ExecStart=/bin/sleep 1000' '[Install]' "WantedBy=$NAME-desktop.target"
   # Sound ones: a desktop session's unit that names its target as a requisite, line breaks in an argument, and an escaped name with a
   # drop-in.
   user_unit lines.service '[Service]' "ExecStart=-/opt/$NAME/none \"a\\n\\nRequires=$NAME-missing.service\"" \
@@ -99,11 +105,12 @@ graph_units() {
 
 remove_graph_units() {
   local u
+  systemctl --user stop "$NAME-desktop.target" "$NAME-session.service" >/dev/null 2>&1 || true
   for u in "${GRAPH_UNITS[@]}"; do
     systemctl --user disable "$NAME-$u" >/dev/null 2>&1 || true
     rm -f "${USER_DIR:?}/${NAME:?}-$u"
   done
-  rm -f "${USER_DIR:?}/${NAME:?}-never.target" "${USER_DIR:?}/${NAME:?}-broken.service" "${USER_DIR:?}/${NAME:?}-idle.service" "${USER_DIR:?}/${NAME:?}-script"
+  rm -f "${USER_DIR:?}/${NAME:?}-never.target" "${USER_DIR:?}/${NAME:?}-broken.service" "${USER_DIR:?}/${NAME:?}-idle.service" "${USER_DIR:?}/${NAME:?}-special.service" "${USER_DIR:?}/${NAME:?}-desktop.target" "${USER_DIR:?}/${NAME:?}-script"
   rm -rf "${USER_DIR:?}/${NAME:?}-esc\\x2dapp.service.d"
   systemctl --user daemon-reload || true
 }
@@ -148,6 +155,7 @@ host() {
   # A cycle, a requirement that is not installed, a socket with no service, and a unit hooked to a
   # target nothing starts; systemd itself refuses the two it is asked to start.
   graph_units
+  systemctl --user start "$NAME-desktop.target"
   local got=0
   OUT=$("$SPECTRA" services check --json --domain user) || got=$?
   [ "$got" = 1 ] || fail "services check exited $got, not 1: $OUT"
@@ -157,16 +165,17 @@ host() {
   for u in noprog.service noenv.service nodir.service nouser.service nointerp.service broken.service lone.timer; do
     finding cannot-start "$NAME-$u"
   done
-  for u in nodevice requisite clash; do
-    jq -e --arg u "systemctl show $NAME-$u.service" 'any(.unsupported[]; .source == $u)' <<<"$OUT" >/dev/null ||
-      fail "services check does not list what is open about $NAME-$u.service: $OUT"
+  for u in nodevice.service requisite.service clash.service special.socket; do
+    jq -e --arg u "systemctl show $NAME-$u" 'any(.unsupported[]; .source == $u)' <<<"$OUT" >/dev/null ||
+      fail "services check does not list what is open about $NAME-$u: $OUT"
   done
-  jq -e '[(.witness.findings[].nodes[], .unsupported[].source) | select(test("-(tray|lines|esc)"))] == []' <<<"$OUT" >/dev/null ||
+  jq -e '[(.witness.findings[].nodes[], .unsupported[].source) | select(test("-check-(tray|session|desktop|lines|esc)"))] == []' <<<"$OUT" >/dev/null ||
     fail "services check doubts a sound unit: $OUT"
   finding dangling-socket "$NAME-gone.socket"
   finding unreachable "$NAME-lost.service"
   if systemctl --user start "$NAME-needs.service" 2>/dev/null; then fail "systemd started $NAME-needs.service"; fi
   if systemctl --user start "$NAME-requisite.service" 2>/dev/null; then fail "systemd started $NAME-requisite.service"; fi
+  if systemctl --user start "$NAME-special.socket" 2>/dev/null; then fail "systemd started $NAME-special.socket"; fi
   if systemctl --user start "$NAME-lone.timer" 2>/dev/null; then fail "systemd started $NAME-lone.timer"; fi
   if systemctl --user start "$NAME-gone.socket" 2>/dev/null; then fail "systemd started $NAME-gone.socket"; fi
   remove_graph_units
