@@ -13,7 +13,9 @@ await Promise.all([
   repoRules(),
   lockRules(),
 
-  // The root workspace's tests, on mek's Linux machine and on the owner's Mac (its runner has to be online).
+  // The root workspace's tests, on mek's Linux machine and on the owner's Mac.
   test({ ...ci }),
-  test({ ...ci, on: "mac" }),
+  // Advisory: shown, but not counted in `mek`. With no runner online it answers "No machine", and a Mac's
+  // runner takes no job yet unless it is started with --host-network (mek docs/runners.md).
+  test({ ...ci, on: "mac", advisory: true }),
 ]);
