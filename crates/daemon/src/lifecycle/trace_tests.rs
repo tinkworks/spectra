@@ -186,7 +186,7 @@ impl Daemon {
         let ticks = Arc::new(TraceTicks { rec: Arc::clone(rec), id: slot + 10, permits: AtomicUsize::new(0) });
         {
             let (timer, ticks) = (Arc::clone(&timer), Arc::clone(&ticks));
-            crate::services::watch_while_serving(&server, spectra_base::logger::discard(), move |stop| {
+            crate::services::run_while_serving(&server, "watch", spectra_base::logger::discard(), move |stop| {
                 tick_loop(&ticks, stop, timer.as_ref());
             });
         }
