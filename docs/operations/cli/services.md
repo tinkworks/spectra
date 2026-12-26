@@ -30,9 +30,9 @@ the findings hold without them.
 
 | Finding | systemd | launchd |
 | --- | --- | --- |
-| `cycle` | Units that one start pulls in together and that each wait for the next (`After=`, `Before=`). One cycle is shown for each group of entangled units. | Jobs that each start only while the next is running (`KeepAlive`'s `OtherJobActive`). |
+| `cycle` | Units that one start pulls in together and that each wait for the next (`After=`, `Before=`). Only what is set to start counts. One cycle is shown for each group of entangled units. | Jobs that each start only while the next is running (`KeepAlive`'s `OtherJobActive`). |
 | `unreachable` | An enabled unit that nothing starts: not the boot target, a timer, socket or path, D-Bus, a device, a desktop session, or an event such as sleep. | A job with no start condition, or whose only one waits for a job that is not there. |
-| `cannot-start` | A false condition or assertion, a program, `EnvironmentFile=`, `WorkingDirectory=`, user or group that does not exist, a unit that does not load, a requirement that is missing, masked or cannot start itself, or a timer, path or automount whose unit does not load. | The program does not exist. |
+| `cannot-start` | A false condition or assertion, a program or its `#!` interpreter, `EnvironmentFile=`, `WorkingDirectory=`, user or group that does not exist, a unit that does not load, a requirement that is missing, masked or cannot start itself, or a timer, path or automount whose unit does not load. | The program does not exist. |
 | `dangling-socket` | A socket whose service is missing or masked, or, with `Accept=yes`, whose template is. | A job with `Sockets` whose program does not exist. |
 
 A finding is not always a mistake. A distribution can enable a service that
@@ -56,12 +56,16 @@ guessed at:
   that `BindPaths=` or an extension image may provide, and one given by a name
   that is not in systemd's usual directories. One marked `-` is not judged, as
   its failure does not count.
+- a device that is not there now, but may still appear: one a unit has in
+  `Requires=`, `BindsTo=` or `Requisite=`, or one that a mount or swap uses.
+- systemd programs that cannot be read to look for a `#!` line, and scripts whose
+  interpreter is not an absolute path.
 - systemd inputs that may still appear: a missing `EnvironmentFile=` or
   `WorkingDirectory=`, or a missing program, under `/run`, `/var/run`, `/tmp`
   or `/dev/shm`, and a missing `WorkingDirectory=` that `StateDirectory=` or the
   like, or a mount setting, may create. Also an `EnvironmentFile=` pattern and `WorkingDirectory=~`.
 - the conditions of a timer, socket or path, as above, when what it activates
-  cannot start.
+  cannot start or runs into a cycle.
 - accounts that `getent` cannot look up, and `User=`, `Group=` and
   `SupplementaryGroups=` of the user manager, which may not be allowed to
   switch to them.
@@ -75,6 +79,8 @@ guessed at:
 - unit files and plists that cannot be read, and a manager that does not answer.
 
 Out of scope: failures at run time, timing, file permissions and signatures,
+what a program needs to load (its format, its libraries, a launchd script's
+interpreter),
 what a unit's own sandbox hides from it (`ProtectHome=`, `TemporaryFileSystem=`),
 security profiles, resource limits, sockets passed as a standard stream,
 templates with no instance, units that are not enabled and that only D-Bus, an

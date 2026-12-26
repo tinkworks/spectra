@@ -13,6 +13,9 @@
 //!   so what requires the unit still starts. What a command needs is in [`super::inputs`].
 //! - A timer, path or automount whose unit does not load fails its own start. One whose unit loads
 //!   and then cannot start does not, so that unit is judged as one that is set to start.
+//! - A start waits for a device it requires, and fails when the device does not appear in time. A
+//!   mount or swap needs the device it uses, which `show` may list only in its `After=`. A device
+//!   that is not there now may still appear, so it is never a finding.
 //! - Ordering only matters between units one start pulls in together, so a cycle is reported with
 //!   a unit whose start runs into it.
 
@@ -28,7 +31,8 @@ use super::{Answer, Evidence, Finding, KIND_CANNOT_START, KIND_CYCLE, KIND_DANGL
 use crate::services::systemd::{Properties, SYSTEMCTL, parse_list_unit_files, parse_list_units, parse_show};
 use crate::startup::Deps;
 
-/// The unit types in the graph. Devices and scopes are left out: nothing on disk defines them.
+/// The unit types that are listed. Nothing on disk defines a scope or a device; a device is asked for
+/// when a unit needs it ([`Unit::devices`]).
 const TYPES: [&str; 9] = ["service", "socket", "target", "timer", "path", "mount", "automount", "swap", "slice"];
 
 pub(super) const PROPERTIES: &str = "--property=Id,Names,LoadState,ActiveState,UnitFileState,FragmentPath,DropInPaths,ConditionResult,AssertResult,\
@@ -113,6 +117,9 @@ const SESSION_UNITS: &[&str] = &["graphical-session-pre.target", "graphical-sess
 /// and is reported as [`KIND_DANGLING_SOCKET`].
 const ACTIVATORS: [&str; 3] = [".timer", ".path", ".automount"];
 
+/// What a unit cannot do without.
+const REQUIREMENTS: [&str; 3] = ["Requires", "BindsTo", "Requisite"];
+
 /// What starting a unit starts with it.
 const PULLS: [&str; 4] = ["Requires", "BindsTo", "Wants", "Upholds"];
 
@@ -179,6 +186,24 @@ impl Unit {
     fn has_started(&self) -> bool {
         matches!(self.first("ActiveState"), "active" | "reloading" | "refreshing")
             || (self.first("ConditionResult") == "yes" && self.first("AssertResult") == "yes")
+    }
+
+    /// The devices the unit needs, each with the setting that says so. A mounted file system or a
+    /// swap in use has found its device.
+    fn devices(&self) -> Vec<(&'static str, &str)> {
+        let uses_one = [".mount", ".swap"].iter().any(|t| self.first("Id").ends_with(t));
+        if uses_one && self.first("ActiveState") == "active" {
+            return Vec::new();
+        }
+        let mut found: Vec<(&'static str, &str)> = Vec::new();
+        for key in REQUIREMENTS.into_iter().chain(uses_one.then_some("After")) {
+            for device in self.words(key).filter(|n| is_device(n)) {
+                if !found.iter().any(|(_, d)| *d == device) {
+                    found.push((key, device));
+                }
+            }
+        }
+        found
     }
 
     pub(super) fn files(&self) -> Vec<String> {
@@ -257,7 +282,6 @@ pub fn check(deps: &Deps<'_>, domain: &str, answer: &mut Answer) {
         accounts: BTreeMap::new(),
         answer,
     };
-    c.cycles();
     c.judge_units();
     c.spread_failures();
     c.starts();
@@ -317,14 +341,19 @@ impl Units {
         }
         self.aliases.extend(unit.words("Names").filter(|n| *n != id).map(|n| (n.to_string(), id.clone())));
         let keys = PULLS.iter().chain(&["Requisite", "OnFailure", "OnSuccess", "Triggers"]);
-        let refs = keys.flat_map(|k| unit.words(k)).map(String::from).collect();
+        let named = keys.flat_map(|k| unit.words(k)).filter(|n| !is_device(n));
+        let refs = named.chain(unit.devices().into_iter().map(|(_, d)| d)).map(String::from).collect();
         self.units.insert(id, unit);
         refs
     }
 }
 
 fn in_graph(name: &str) -> bool {
-    name.rsplit_once('.').is_some_and(|(stem, kind)| !stem.is_empty() && TYPES.contains(&kind))
+    name.rsplit_once('.').is_some_and(|(stem, kind)| !stem.is_empty() && (TYPES.contains(&kind) || kind == "device"))
+}
+
+fn is_device(name: &str) -> bool {
+    name.ends_with(".device")
 }
 
 fn is_template(name: &str) -> bool {
@@ -356,24 +385,30 @@ impl<'a> Checker<'a, '_> {
         self.answer.finding(finding, evidence);
     }
 
-    /// One cycle for each knot in the ordering that some start runs into, the boot's first.
-    fn cycles(&mut self) {
-        let ordering = self.units.ordering();
-        let boot = self.units.id(BOOT_TARGET);
+    /// One cycle for each knot in the ordering that the start of a unit in `sure` runs into, the
+    /// boot's first. Returns the units only in `maybe` whose start runs into another.
+    fn cycles(&mut self, sure: &BTreeSet<&'a str>, maybe: &BTreeSet<&'a str>) -> BTreeSet<&'a str> {
+        let units = self.units;
+        let ordering = units.ordering();
+        let boot = units.id(BOOT_TARGET);
+        let mut undecided = BTreeSet::new();
         for knot in graph::cyclic_groups(&ordering) {
             let knot = graph::restrict(&ordering, &knot);
-            let roots = std::iter::once(boot).chain(self.units.units.keys().map(String::as_str));
-            let hit = roots.into_iter().find_map(|root| {
-                let edges = graph::restrict(&knot, &self.units.transaction(root));
+            let hit = |root: &'a str| {
+                let edges = graph::restrict(&knot, &units.transaction(root));
                 let group = graph::cyclic_groups(&edges).into_iter().next()?;
                 Some((root, graph::shortest_cycle(&edges, &group)))
-            });
-            let Some((root, path)) = hit else { continue };
+            };
+            let Some((root, path)) = std::iter::once(boot).chain(sure.iter().copied()).find_map(hit) else {
+                undecided.extend(maybe.difference(sure).copied().filter(|n| hit(n).is_some()));
+                continue;
+            };
             let evidence = path.windows(2).map(|w| shown(w[0], "After", w[1])).collect();
             let reason =
                 format!("starting {root} pulls in units that each wait for the next; systemd drops one of them or refuses the start");
             self.report(KIND_CYCLE, path[..path.len() - 1].to_vec(), path.clone(), reason, evidence);
         }
+        undecided
     }
 
     /// Fills `blocked` and the unknowns with what each unit's own state, conditions and commands
@@ -449,7 +484,7 @@ impl<'a> Checker<'a, '_> {
     /// The units that `unit` activates, as something its own start needs.
     fn activated(&self, unit: &Unit) -> Vec<Input> {
         let loads = |n: &str| self.units.get(n).is_some_and(Unit::loaded);
-        let input = |n: &str| Input { key: "Triggers", value: n.into(), found: Ok(loads(n)), missing: "systemd cannot load it" };
+        let input = |n: &str| Input { key: "Triggers", value: n.into(), found: Ok(loads(n)), missing: "systemd cannot load it".into() };
         unit.words("Triggers").map(input).collect()
     }
 
@@ -463,7 +498,7 @@ impl<'a> Checker<'a, '_> {
                 Ok(true) if self.domain == "user" => Err("a user manager may not be allowed to switch to it".into()),
                 known => known.clone(),
             };
-            out.push(Input { key, value: name, found, missing: "the account does not exist" });
+            out.push(Input { key, value: name, found, missing: "the account does not exist".into() });
         }
         out
     }
@@ -488,7 +523,7 @@ impl<'a> Checker<'a, '_> {
     /// The dependency that keeps `unit` from starting, given what is blocked so far.
     fn blocking(&self, name: &str, unit: &'a Unit) -> Option<(Failure, &'static str, &'a str)> {
         let after: BTreeSet<&str> = unit.words("After").map(|n| self.units.id(n)).collect();
-        for key in ["Requires", "BindsTo", "Requisite"] {
+        for key in REQUIREMENTS {
             for dep in unit.words(key) {
                 let id = self.units.id(dep);
                 let Some(b) = self.blocked.get(id).filter(|_| id != name) else { continue };
@@ -570,13 +605,14 @@ impl<'a> Checker<'a, '_> {
         installed && self.blocked.get(name).is_some_and(|b| b.failure != Failure::Skipped)
     }
 
-    /// Lists the conditions outside the model that decide whether a unit which cannot start is
-    /// ever activated. `sure` are the units that are started whatever those conditions say.
-    fn undecided_activations(&mut self, maybe: &BTreeSet<&'a str>, sure: &BTreeSet<&'a str>) {
+    /// Lists the conditions outside the model that decide whether a unit which cannot start, or
+    /// whose start runs into a cycle (`looping`), is ever activated. `sure` are the units that are
+    /// started whatever those conditions say.
+    fn undecided_activations(&mut self, maybe: &BTreeSet<&'a str>, sure: &BTreeSet<&'a str>, looping: &BTreeSet<&'a str>) {
         for name in maybe {
             let Some(conditions) = self.unknown.get(name) else { continue };
             let behind = self.set_to_start(self.units.linked(name, &["Triggers"]), true);
-            if behind.iter().any(|n| !sure.contains(n) && self.faulty(n)) {
+            if behind.iter().any(|n| !sure.contains(n) && (self.faulty(n) || looping.contains(n))) {
                 for u in conditions {
                     self.answer.unsupported(u.clone());
                 }
@@ -592,10 +628,11 @@ impl<'a> Checker<'a, '_> {
         roots.extend(units.units.iter().filter(|(_, u)| u.enabled()).map(|(n, _)| n.as_str()));
         let sure = self.set_to_start(roots.clone(), false);
         let maybe = self.set_to_start(roots, true);
-        self.undecided_activations(&maybe, &sure);
+        let looping = self.cycles(&sure, &maybe);
+        self.undecided_activations(&maybe, &sure, &looping);
         let started = self.started();
         let (mut absent, mut skipped, mut off) = (0, 0, 0);
-        for (name, unit) in &units.units {
+        for (name, unit) in units.units.iter().filter(|(n, _)| !is_device(n)) {
             let name = name.as_str();
             if !maybe.contains(name) {
                 off += usize::from(unit.loaded());
@@ -627,7 +664,7 @@ impl<'a> Checker<'a, '_> {
         }
     }
 
-    /// Lists the conditions and inputs outside the model that decide whether `name` can start.
+    /// Lists the conditions, inputs and devices outside the model that decide whether `name` can start.
     fn unanswered(&mut self, name: &'a str, unit: &Unit) {
         let units = self.units;
         let needed = graph::reach([name], |n| {
@@ -642,6 +679,16 @@ impl<'a> Checker<'a, '_> {
             let conditions = self.unknown.get(n).filter(|_| n != name || unit.enabled());
             for u in conditions.into_iter().chain(self.unknown_inputs.get(n)).flatten() {
                 self.answer.unsupported(u.clone());
+            }
+            for (key, device) in units.units.get(n).map(Unit::devices).unwrap_or_default() {
+                if units.get(device).is_none_or(|d| d.first("ActiveState") != "active") {
+                    self.answer.unsupported(Unsupported {
+                        construct: format!("{key}={device}"),
+                        source: format!("systemctl show {n}"),
+                        line: 0,
+                        reason: "the device is not there now, but may still appear".into(),
+                    });
+                }
             }
         }
     }

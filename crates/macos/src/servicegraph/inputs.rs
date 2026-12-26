@@ -4,8 +4,10 @@
 //! - The manager reads the environment files itself, so a missing one fails the job of any kind of
 //!   service, even when every command is marked `-` (`Result=resources`).
 //! - The command's own process looks up the accounts (exit status 216 and 217), enters the working
-//!   directory (200) and then runs the program (203). A command marked `-` may fail at any of them.
+//!   directory (200) and then runs the program (203, also when it is a script whose interpreter is
+//!   missing). A command marked `-` may fail at any of them.
 
+use std::borrow::Cow;
 use std::io::ErrorKind;
 use std::path::Path;
 
@@ -53,6 +55,12 @@ const SEARCH_PATH: [&str; 6] = ["/usr/local/sbin", "/usr/local/bin", "/usr/sbin"
 /// Emptied at boot and filled by whatever runs: a file missing there now may be there at the start.
 const VOLATILE: [&str; 4] = ["/run", "/var/run", "/tmp", "/dev/shm"];
 
+/// How much of a program the kernel reads to find the interpreter in its `#!` line.
+const HEAD: usize = 256;
+
+/// How many interpreters that are scripts themselves the kernel follows.
+const MAX_INTERPRETERS: usize = 5;
+
 /// One thing a command needs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Input {
@@ -61,7 +69,7 @@ pub(super) struct Input {
     /// Whether the host has it, or why that is not known.
     pub found: Result<bool, String>,
     /// What to say when it does not.
-    pub missing: &'static str,
+    pub missing: Cow<'static, str>,
 }
 
 impl Input {
@@ -96,8 +104,16 @@ fn there_at_start(fs: &dyn Fs, path: &str, fits: fn(FileType) -> bool) -> Result
 /// The program of one `Exec...=` record, `None` when the record names none.
 pub(super) fn program(fs: &dyn Fs, unit: &Unit, key: &'static str, record: &str) -> Option<Input> {
     let value = record_field(record, "path").filter(|p| !p.is_empty())?;
-    let found = program_exists(fs, unit, &value);
-    Some(Input { key, value, found, missing: "the program does not exist" })
+    let (found, missing) = match find_program(fs, unit, &value) {
+        Ok(Some(path)) => match missing_interpreter(fs, unit, path) {
+            Ok(None) => (Ok(true), Cow::default()),
+            Ok(Some(gone)) => (Ok(false), format!("its interpreter {gone} does not exist").into()),
+            Err(reason) => (Err(reason), Cow::default()),
+        },
+        Ok(None) => (Ok(false), "the program does not exist".into()),
+        Err(reason) => (Err(reason), Cow::default()),
+    };
+    Some(Input { key, value, found, missing })
 }
 
 /// `-` before the program: its failure does not count. The field follows the arguments, which can
@@ -106,21 +122,56 @@ pub(super) fn ignores_failure(record: &str) -> bool {
     record.rsplit_once(" ; ignore_errors=").is_some_and(|(_, rest)| rest.starts_with("yes"))
 }
 
-/// Whether the service `unit` finds `program`, or why that is not known.
-fn program_exists(fs: &dyn Fs, unit: &Unit, program: &str) -> Result<bool, String> {
+/// The file the service `unit` runs as `program`, `None` when it is missing, or why that is not known.
+fn find_program(fs: &dyn Fs, unit: &Unit, program: &str) -> Result<Option<String>, String> {
     if let Some(key) = set(unit, &ROOTS) {
         return Err(format!("{key}= gives the service another root, which is not modelled"));
     }
-    let is_program = |t: FileType| t != FileType::Dir;
-    if !program.starts_with('/') {
-        let found = set(unit, &["ExecSearchPath"]).is_none()
-            && SEARCH_PATH.iter().any(|d| there(fs, &Path::new(d).join(program), is_program) == Ok(true));
-        return if found { Ok(true) } else { Err("not an absolute path, nor a program in systemd's usual directories".into()) };
+    if program.starts_with('/') {
+        return Ok(file_to_run(fs, unit, program)?.then(|| program.to_string()));
     }
-    match (there_at_start(fs, program, is_program), set(unit, &MOUNTS)) {
+    let mut paths = SEARCH_PATH.iter().map(|d| format!("{d}/{program}"));
+    let found = paths.find(|p| there(fs, Path::new(p), is_program) == Ok(true)).filter(|_| set(unit, &["ExecSearchPath"]).is_none());
+    found.map(Some).ok_or_else(|| "not an absolute path, nor a program in systemd's usual directories".into())
+}
+
+fn is_program(t: FileType) -> bool {
+    t != FileType::Dir
+}
+
+/// Whether the absolute `path` is a file the service `unit` can be told to run.
+fn file_to_run(fs: &dyn Fs, unit: &Unit, path: &str) -> Result<bool, String> {
+    match (there_at_start(fs, path, is_program), set(unit, &MOUNTS)) {
         (Ok(false), Some(key)) => Err(format!("missing on the host, but {key}= may provide it")),
         (found, _) => found,
     }
+}
+
+/// The interpreter that the script `program` needs and the host does not have. An interpreter can be a
+/// script too.
+fn missing_interpreter(fs: &dyn Fs, unit: &Unit, program: String) -> Result<Option<String>, String> {
+    let mut script = program;
+    for _ in 0..=MAX_INTERPRETERS {
+        let Some(interpreter) = interpreter(fs, &script)? else { return Ok(None) };
+        if !interpreter.starts_with('/') {
+            return Err(format!("the interpreter in the #! line of {script} is not an absolute path"));
+        }
+        if !file_to_run(fs, unit, &interpreter).map_err(|e| format!("its interpreter {interpreter}: {e}"))? {
+            return Ok(Some(interpreter));
+        }
+        script = interpreter;
+    }
+    Err("its interpreters are scripts that need too many others".into())
+}
+
+/// What the `#!` line of `path` names, `None` when it has no such line.
+fn interpreter(fs: &dyn Fs, path: &str) -> Result<Option<String>, String> {
+    let mut head = [0; HEAD];
+    let read = fs.read_at(Path::new(path), 0, &mut head).map_err(|e| format!("{path} cannot be read to look for a #! line: {e}"))?;
+    let Some(line) = head[..read].strip_prefix(b"#!") else { return Ok(None) };
+    let line = line.split(|b| matches!(b, b'\n' | 0)).next().unwrap_or_default();
+    let mut words = line.split(|b| matches!(b, b' ' | b'\t')).filter(|w| !w.is_empty());
+    Ok(Some(String::from_utf8_lossy(words.next().unwrap_or_default()).into_owned()))
 }
 
 /// The environment files that must be there. `show` prints each as `path (ignore_errors=no)`.
@@ -134,7 +185,7 @@ pub(super) fn environment_files(fs: &dyn Fs, unit: &Unit) -> Vec<Input> {
             } else {
                 there_at_start(fs, path, |t| t != FileType::Dir)
             };
-            Input { key: "EnvironmentFile", value: path.into(), found, missing: "the file does not exist" }
+            Input { key: "EnvironmentFile", value: path.into(), found, missing: "the file does not exist".into() }
         })
         .collect()
 }
@@ -155,7 +206,7 @@ pub(super) fn working_directory(fs: &dyn Fs, unit: &Unit) -> Option<Input> {
             (found, _) => found,
         }
     };
-    Some(Input { key: "WorkingDirectory", value: value.into(), found, missing: "the directory does not exist" })
+    Some(Input { key: "WorkingDirectory", value: value.into(), found, missing: "the directory does not exist".into() })
 }
 
 /// The accounts a unit's commands run as: the setting, the name, and the database that has it.

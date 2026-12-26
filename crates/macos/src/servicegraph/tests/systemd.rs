@@ -85,8 +85,30 @@ fn a_cycle_needs_one_start_that_pulls_it_all_in() {
     let apart = answer(MemFs::new(), &[], &[boot("a.service"), a("b.service"), b.clone(), c.clone()]);
     assert_eq!(apart.outcome, OUTCOME_PROVED, "nothing starts c with the others: {apart:?}");
 
-    let by_hand = answer(MemFs::new(), &[], &[boot(""), a("b.service c.service"), b, c]);
-    assert!(reason(&by_hand, "a.service").starts_with("starting a.service "), "{by_hand:?}");
+    let timer = unit("t.timer", &[ENABLED, ("Triggers", "a.service")]);
+    let ticked = answer(MemFs::new(), &[], &[boot("t.timer"), timer, a("b.service c.service"), b.clone(), c.clone()]);
+    assert!(reason(&ticked, "a.service").starts_with("starting a.service "), "{ticked:?}");
+
+    let off = answer(MemFs::new(), &[], &[boot(""), a("b.service c.service"), b, c]);
+    assert_eq!(off.outcome, OUTCOME_PROVED, "nothing is set to start them: {off:?}");
+}
+
+#[test]
+fn a_cycle_behind_an_unknown_condition_is_left_open() {
+    let fs = MemFs::new();
+    fs.file("/u/t.timer", "[Unit]\nConditionVirtualization=vm\n");
+    let r = answer(
+        fs,
+        &[],
+        &[
+            boot("t.timer"),
+            service("t.timer", &[("Triggers", "a.service")]),
+            service("a.service", &[("Wants", "b.service"), ("After", "b.service")]),
+            service("b.service", &[("After", "a.service")]),
+        ],
+    );
+    let open: Vec<&str> = r.unsupported.iter().map(|u| u.construct.as_str()).collect();
+    assert_eq!((r.outcome.as_str(), open), (OUTCOME_UNSUPPORTED, vec!["ConditionVirtualization=vm"]), "{r:?}");
 }
 
 fn shown_line(unit: &str, text: &str) -> Evidence {
@@ -570,4 +592,74 @@ fn a_program_may_be_created_before_it_runs_but_is_never_a_directory() {
     let made = run("/run/made");
     assert_eq!((made.outcome.as_str(), made.unsupported.len()), (OUTCOME_UNSUPPORTED, 1), "{made:?}");
     assert_eq!(findings(&run("/etc/app")), ["cannot-start: a.service"]);
+}
+
+/// A device unit, which loads whether or not the device is there.
+fn device(state: &str) -> String {
+    unit("dev-x.device", &[("ActiveState", state), ("UnitFileState", "")])
+}
+
+#[test]
+fn a_required_device_that_is_not_there_proves_nothing() {
+    for key in ["Requires", "BindsTo", "Requisite"] {
+        for after in ["", "dev-x.device"] {
+            let run = |state: &str| {
+                let a = service("a.service", &[ENABLED, (key, "dev-x.device"), ("After", after)]);
+                answer(MemFs::new(), &[], &[boot("a.service"), a, device(state)])
+            };
+            let there = run("active");
+            assert_eq!((there.outcome.as_str(), there.skipped.len()), (OUTCOME_PROVED, 0), "{there:?}");
+            for state in ["inactive", "activating"] {
+                let r = run(state);
+                assert_eq!((r.outcome.as_str(), r.unsupported.len()), (OUTCOME_UNSUPPORTED, 1), "{key} {state}: {r:?}");
+                assert_eq!(r.unsupported[0].construct, format!("{key}=dev-x.device"));
+                assert_eq!(r.unsupported[0].source, "systemctl show a.service");
+            }
+        }
+    }
+    let wants = service("a.service", &[ENABLED, ("Wants", "dev-x.device"), ("After", "dev-x.device")]);
+    let r = answer(MemFs::new(), &[], &[boot("a.service"), wants, device("inactive")]);
+    assert_eq!(r.outcome, OUTCOME_PROVED, "a wanted device may be missing: {r:?}");
+    let off = service("a.service", &[("Requires", "dev-x.device")]);
+    assert_eq!(answer(MemFs::new(), &[], &[boot(""), off, device("inactive")]).outcome, OUTCOME_PROVED, "nothing starts a");
+}
+
+#[test]
+fn a_mount_or_swap_needs_its_device() {
+    // As systemd 255 prints them in a user manager: the device is only in `After=`.
+    for name in ["opt-m.mount", "dev-x.swap"] {
+        let run = |state: &str, device_state: &str| {
+            let needs = service("a.service", &[ENABLED, ("Requires", name), ("After", name)]);
+            let mount = unit(name, &[("After", "dev-x.device"), ("ActiveState", state)]);
+            answer(MemFs::new(), &[], &[boot("a.service"), needs, mount, device(device_state)])
+        };
+        let r = run("inactive", "inactive");
+        assert_eq!((r.outcome.as_str(), r.unsupported.len()), (OUTCOME_UNSUPPORTED, 1), "{name}: {r:?}");
+        assert_eq!(r.unsupported[0].source, format!("systemctl show {name}"));
+        assert_eq!(run("inactive", "active").outcome, OUTCOME_PROVED, "{name}");
+        assert_eq!(run("active", "activating").outcome, OUTCOME_PROVED, "{name} is in use, so its device was there");
+    }
+}
+
+#[test]
+fn a_script_needs_its_interpreter() {
+    let run = |head: &str| {
+        let fs = MemFs::new();
+        fs.file("/bin/sh", "\x7fELF").file("/opt/nested", "#!/bin/sh\n").file("/opt/loop", "#!/opt/loop\n");
+        fs.file("/opt/dangling", "#!/opt/none\n").file("/opt/a", head);
+        let a = service("a.service", &[ENABLED, ("Type", "simple"), ("ExecStart", &command("/opt/a", "no"))]);
+        answer(fs, &[], &[boot("a.service"), a])
+    };
+    for sound in ["#!/bin/sh\necho", "#! \t/bin/sh -e\n", "#!/bin/sh", "#!/opt/nested\n", "# /opt/none\n", ""] {
+        assert_eq!(run(sound).outcome, OUTCOME_PROVED, "{sound:?}");
+    }
+    for broken in ["#!/opt/none\n", "#!/opt/none -e\n", "#!/opt/dangling\n"] {
+        let r = run(broken);
+        assert_eq!(findings(&r), ["cannot-start: a.service"], "{broken:?}");
+        assert_eq!(reason(&r, "a.service"), "ExecStart=/opt/a: its interpreter /opt/none does not exist");
+    }
+    for open in ["#!sh\n", "#!\n", "#!/run/made\n", "#!/opt/loop\n"] {
+        let r = run(open);
+        assert_eq!((r.outcome.as_str(), r.unsupported.len()), (OUTCOME_UNSUPPORTED, 1), "{open:?}: {r:?}");
+    }
 }

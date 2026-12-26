@@ -48,7 +48,7 @@ finding() {
 }
 
 GRAPH_UNITS=(a.service b.service needs.service noprog.service noenv.service nodir.service nouser.service
-  lost.service gone.socket broken.timer lone.timer tray.service lines.service 'esc\x2dapp.service')
+  lost.service gone.socket broken.timer lone.timer nodevice.service nointerp.service tray.service lines.service 'esc\x2dapp.service')
 
 # user_unit <suffix> <line...>
 user_unit() {
@@ -73,6 +73,11 @@ graph_units() {
   user_unit broken.service '[Service]' "ExecStart=/opt/$NAME/none"
   user_unit broken.timer '[Timer]' 'OnCalendar=yearly' '[Install]' 'WantedBy=timers.target'
   user_unit lone.timer '[Timer]' 'OnCalendar=yearly' '[Install]' 'WantedBy=timers.target'
+  # A device that is not there, and a script whose interpreter is not.
+  user_unit nodevice.service '[Unit]' "Requires=dev-$NAME.device" "After=dev-$NAME.device" "${run[@]}" '[Install]' 'WantedBy=default.target'
+  printf '#!/opt/%s/none\n' "$NAME" >"$USER_DIR/$NAME-script"
+  chmod +x "$USER_DIR/$NAME-script"
+  user_unit nointerp.service '[Service]' "ExecStart=$USER_DIR/$NAME-script" '[Install]' 'WantedBy=default.target'
   # Sound ones: a desktop session's unit, line breaks in an argument, and an escaped name with a
   # drop-in.
   user_unit lines.service '[Service]' "ExecStart=-/opt/$NAME/none \"a\\n\\nRequires=$NAME-missing.service\"" \
@@ -93,7 +98,7 @@ remove_graph_units() {
     systemctl --user disable "$NAME-$u" >/dev/null 2>&1 || true
     rm -f "${USER_DIR:?}/${NAME:?}-$u"
   done
-  rm -f "${USER_DIR:?}/${NAME:?}-never.target" "${USER_DIR:?}/${NAME:?}-broken.service"
+  rm -f "${USER_DIR:?}/${NAME:?}-never.target" "${USER_DIR:?}/${NAME:?}-broken.service" "${USER_DIR:?}/${NAME:?}-script"
   rm -rf "${USER_DIR:?}/${NAME:?}-esc\\x2dapp.service.d"
   systemctl --user daemon-reload || true
 }
@@ -144,9 +149,11 @@ host() {
   finding cycle "$NAME-a.service"
   finding cannot-start "$NAME-needs.service"
   local u
-  for u in noprog.service noenv.service nodir.service nouser.service broken.service lone.timer; do
+  for u in noprog.service noenv.service nodir.service nouser.service nointerp.service broken.service lone.timer; do
     finding cannot-start "$NAME-$u"
   done
+  jq -e --arg u "systemctl show $NAME-nodevice.service" 'any(.unsupported[]; .source == $u)' <<<"$OUT" >/dev/null ||
+    fail "services check does not list the missing device: $OUT"
   jq -e '[(.witness.findings[].nodes[], .unsupported[].source) | select(test("-(tray|lines|esc)"))] == []' <<<"$OUT" >/dev/null ||
     fail "services check doubts a sound unit: $OUT"
   finding dangling-socket "$NAME-gone.socket"
