@@ -1,7 +1,7 @@
 #![allow(clippy::disallowed_methods)] // real threads, waits and sockets
 
 use std::collections::BTreeMap;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -12,7 +12,7 @@ use spectra_base::hostos::Kind;
 use spectra_base::logger::{Capture, Level};
 use spectra_base::proc::{CancelToken, FakeRunner, Output, match_exact};
 
-use spectra_store::store::{ProcessMetricRow, PruneStep};
+use spectra_store::store::{AlertRow, MARK_BY_MAX, ProcessMetricRow, PruneStep};
 
 use super::at;
 use super::common::{ConstCollector, RunningServer, SequenceCollector, SlowCollector, TestStore, base_sample, test_db, wait_for};
@@ -479,4 +479,52 @@ fn json_of_a_sample_matches_go_field_order_and_nulls() {
     );
     let back: Sample = serde_json::from_str(&got).expect("decode");
     assert_eq!(back, s);
+}
+
+/// A service whose one alert, `a1`, is firing, and its store.
+fn with_a_firing_alert() -> (Arc<Service>, Arc<TestStore>, crate::testutil::ShortDir) {
+    let (db, dir) = test_db();
+    let row = AlertRow { id: "a1".into(), key: "load.high".into(), state: "firing".into(), fired_at: at(0), ..AlertRow::default() };
+    db.upsert_alert(&row).expect("upsert");
+    let store = TestStore::new(db);
+    let svc = Service::new(opts(Arc::clone(&store), Arc::new(ConstCollector)));
+    svc.restore().expect("restore");
+    (svc, store, dir)
+}
+
+#[test]
+fn two_marks_at_once_leave_the_live_view_and_the_store_agreeing() {
+    let (svc, store, _dir) = with_a_firing_alert();
+    let (stored_tx, stored) = std::sync::mpsc::channel();
+    let (second_tx, second) = std::sync::mpsc::channel::<()>();
+    let (second, first) = (Mutex::new(second), AtomicBool::new(true));
+    // Holds the first mark between its store write and the live view, long enough for the second
+    // to get all the way through unless it has to wait for the first.
+    *store.on_marked.lock().expect("lock") = Some(Arc::new(move || {
+        if first.swap(false, Ordering::SeqCst) {
+            stored_tx.send(()).expect("the test waits");
+            let _ = second.lock().expect("lock").recv_timeout(Duration::from_millis(500));
+        }
+    }));
+    let one = Arc::clone(&svc);
+    let t = std::thread::spawn(move || one.mark("a1", "noise", "one", "").map(|_| ()));
+    stored.recv_timeout(Duration::from_secs(10)).expect("the first mark is stored");
+    svc.mark("a1", "useful", "two", "").expect("second mark");
+    let _ = second_tx.send(());
+    t.join().expect("thread").expect("first mark");
+
+    let live = svc.current().1[0].mark.clone().expect("live mark");
+    let kept = svc.alerts("all", 1).expect("alerts")[0].mark.clone().expect("stored mark");
+    assert_eq!((live.label.as_str(), live.by.as_str()), ("useful", "two"));
+    assert_eq!(live, kept);
+}
+
+#[test]
+fn who_set_a_mark_is_capped_in_characters() {
+    let (svc, _store, _dir) = with_a_firing_alert();
+    let long = "\u{e9}".repeat(MARK_BY_MAX);
+    assert_eq!(svc.mark("a1", "noise", &long, "").expect("the longest").mark.expect("mark").by, long);
+    let e = svc.mark("a1", "useful", &format!("{long}x"), "").expect_err("one more");
+    assert!(e.message.contains("mark by longer than 280 characters"), "{e}");
+    assert_eq!(svc.current().1[0].mark.as_ref().map(|m| m.label.as_str()), Some("noise"), "a refused mark changes nothing");
 }

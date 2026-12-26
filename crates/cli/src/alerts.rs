@@ -429,7 +429,9 @@ pub fn parse_options(args: &[String], stderr: &mut dyn Write) -> Option<Options>
     if opt.mode == Mode::Export && opt.mark.is_empty() {
         opt.mark = "marked".into();
     }
-    if !valid_options(&opt, &rest) {
+    let mut mark_only = false;
+    fs.visit(|f| mark_only |= matches!(f.name.as_str(), "note" | "by"));
+    if (mark_only && opt.mode != Mode::Mark) || !valid_options(&opt, &rest) {
         let _ = writeln!(stderr, "{USAGE}");
         return None;
     }

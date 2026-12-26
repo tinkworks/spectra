@@ -311,7 +311,7 @@ for isolated runs. Process metrics are aggregated each minute and kept for seven
 [Database size](#database-size). The RPC methods
 are `watch.current`, `watch.samples` (`since`, `limit`), `alerts.list` (`state`,
 `limit`, `mark`), `alerts.ack` (`id`), `alerts.mark` (`id`, `mark`, `by`, `note`;
-an empty `mark` clears it), `alerts.export` (`mark`, `limit`), `alerts.subscribe` (`samples`), and
+an empty `mark` clears it; `by` and `note` are at most 280 characters each), `alerts.export` (`mark`, `limit`), `alerts.subscribe` (`samples`), and
 `process.history` (`pid`, `limit`), and `process.origins` (`processes`: up to
 4,096 `{pid, start_time}` pairs; a start time matches within two seconds). A subscription sends `alerts.event`
 notifications and optionally `watch.sample` notifications until its connection

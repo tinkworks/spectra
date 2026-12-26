@@ -523,6 +523,31 @@ fn a_mark_on_an_unknown_alert_is_an_error() {
 }
 
 #[test]
+fn a_mark_by_too_long_a_name_is_refused() {
+    let d = live_daemon();
+    let ctx = ctx_with(Arc::new(AtPaths(d.daemon.paths.clone())), &[]);
+    let long = "\u{e9}".repeat(280);
+    assert_eq!(run_alerts(&ctx, &["mark", &d.id, "noise", "--by", &long]).0, 0);
+    let (code, out, err) = run_alerts(&ctx, &["mark", &d.id, "noise", "--by", &format!("{long}x")]);
+    assert!(code == 1 && out.is_empty() && err.contains("by must be at most 280 characters"), "{out}{err}");
+}
+
+// `test_daemon` answers `alerts.list` as a daemon from before marks does: every alert, whatever
+// `mark` asks for.
+#[test]
+fn a_mark_filter_an_older_daemon_ignores_is_an_error() {
+    let d = test_daemon();
+    let ctx = ctx_with(Arc::new(AtPaths(d.paths.clone())), &[]);
+    for filter in ["useful", "noise", "marked"] {
+        let (code, out, err) = run_alerts(&ctx, &["--mark", filter]);
+        assert_eq!((code, out.as_str(), err.trim()), (1, "", watchclient::MARK_FILTER_IGNORED), "{filter}");
+    }
+    // Every alert of such a daemon is unmarked, so this answer is right.
+    let (code, out, err) = run_alerts(&ctx, &["--mark", "unmarked"]);
+    assert!(code == 0 && out.contains("High load"), "{out}{err}");
+}
+
+#[test]
 fn the_mark_arguments_parse() {
     let parse = |args: &[&str]| {
         let args: Vec<String> = args.iter().map(ToString::to_string).collect();
@@ -545,6 +570,10 @@ fn the_mark_arguments_parse() {
         &["export", "--mark", "unmarked"],
         &["--mark", "maybe"],
         &["ack", "a1", "--mark", "noise"],
+        &["--note", "n"],
+        &["--by", "cli"],
+        &["unmark", "a1", "--note", "n"],
+        &["export", "--by", "me"],
     ] {
         assert!(parse(bad).is_none(), "{bad:?} parsed");
     }

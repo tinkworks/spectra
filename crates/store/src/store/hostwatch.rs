@@ -60,6 +60,9 @@ pub const MARK_LABELS: [&str; 2] = ["useful", "noise"];
 /// The longest note a mark keeps, in characters.
 pub const MARK_NOTE_MAX: usize = 280;
 
+/// The longest name of who set a mark, in characters.
+pub const MARK_BY_MAX: usize = 280;
+
 /// How many days of host, JVM and FD samples the daemon keeps.
 pub const SAMPLES_KEEP_DAYS: i64 = 7;
 /// How many days of one-minute process rows ([`super::ProcessMetricRow`]) it keeps.
@@ -257,7 +260,8 @@ impl Db {
 
     /// Sets alert `id`'s mark, replacing any earlier one, or clears it when `mark` is `None`, and
     /// returns the alert; [`Error::NotFound`] for no such id. The label must be one of
-    /// [`MARK_LABELS`] and the note at most [`MARK_NOTE_MAX`] characters.
+    /// [`MARK_LABELS`], the note at most [`MARK_NOTE_MAX`] characters and who set it at most
+    /// [`MARK_BY_MAX`].
     pub fn mark_alert(&self, id: &str, mark: Option<&AlertMarkRow>) -> Result<AlertRow, Error> {
         if let Some(m) = mark {
             if !MARK_LABELS.contains(&m.label.as_str()) {
@@ -265,6 +269,9 @@ impl Db {
             }
             if m.note.chars().count() > MARK_NOTE_MAX {
                 return Err(Error::Other(format!("store: mark note longer than {MARK_NOTE_MAX} characters")));
+            }
+            if m.by.chars().count() > MARK_BY_MAX {
+                return Err(Error::Other(format!("store: mark by longer than {MARK_BY_MAX} characters")));
             }
         }
         let conn = self.conn();

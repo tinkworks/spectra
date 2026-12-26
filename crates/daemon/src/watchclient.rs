@@ -34,6 +34,19 @@ pub fn disabled(env: &dyn Env) -> bool {
     env.var("SPECTRA_NO_DAEMON").is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
 }
 
+/// What [`WatchClient::alerts_marked`] fails with when the daemon predates marks.
+pub const MARK_FILTER_IGNORED: &str = "the running daemon is older than alert marks and ignored the mark filter; restart it with this version (`spectra daemon stop`, then `spectra daemon start`)";
+
+/// Whether `a` is what the mark filter `mark` asks for.
+fn matches_mark(a: &Alert, mark: &str) -> bool {
+    match mark {
+        "" => true,
+        "marked" => a.mark.is_some(),
+        "unmarked" => a.mark.is_none(),
+        label => a.mark.as_ref().is_some_and(|m| m.label == label),
+    }
+}
+
 /// A connection to the running daemon's host-watch methods.
 pub struct WatchClient {
     c: Client,
@@ -113,6 +126,8 @@ impl WatchClient {
     }
 
     /// `alerts.list` filtered by mark (`useful`, `noise`, `marked`, `unmarked`; `""` is any).
+    /// A daemon that predates marks ignores the filter and lists every alert: an answer the filter
+    /// rules out is [`MARK_FILTER_IGNORED`]. To such a daemon every alert is unmarked.
     pub fn alerts_marked(&self, state: &str, mark: &str, limit: i64) -> Result<Option<Vec<Alert>>, CallError> {
         #[derive(Serialize)]
         struct Params<'a> {
@@ -120,7 +135,11 @@ impl WatchClient {
             limit: i64,
             mark: &'a str,
         }
-        self.c.call("alerts.list", Some(&Params { state, limit, mark }), self.timeout())
+        let alerts: Option<Vec<Alert>> = self.c.call("alerts.list", Some(&Params { state, limit, mark }), self.timeout())?;
+        if alerts.iter().flatten().any(|a| !matches_mark(a, mark)) {
+            return Err(CallError::Decode(MARK_FILTER_IGNORED.to_string()));
+        }
+        Ok(alerts)
     }
 
     /// `alerts.mark`: sets alert `id`'s mark (`useful` or `noise`) as `by`, or clears it when
