@@ -275,6 +275,8 @@ pub struct ServiceEnv {
     /// What the services run commands and read files through: this machine's, or a recorded
     /// one's.
     pub host: crate::hostwatch::Host,
+    /// The privileged helper, for its `eslogger` windows (macOS).
+    pub helper: Option<Arc<dyn spectra_host::helperclient::HelperSource>>,
     /// The clock the services stamp and measure with.
     pub clock: Arc<dyn Clock>,
     /// What the host-facts methods collect; the CLI supplies its own collectors.

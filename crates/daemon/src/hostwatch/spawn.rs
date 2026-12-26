@@ -89,6 +89,10 @@ pub(super) struct SpawnTracker {
     previous: Option<BTreeSet<i64>>,
     at: Option<Timestamp>,
     warn_streak: i64,
+    /// When the last eslogger window that a probe has counted ended.
+    window: Option<Timestamp>,
+    /// Whether this probe's rate is high only because of a window that an earlier probe counted.
+    repeated: bool,
     pub(super) argv: Option<BTreeMap<i64, String>>,
     cpu: hostcpu::Sampler,
     newest: Option<Newest>,
@@ -216,6 +220,18 @@ fn storm_row(p: &SpawnProcess) -> Proc {
     }
 }
 
+impl SpawnTracker {
+    /// Raises the probe's rate to that of the last eslogger window, given with the time it ended.
+    /// Many probes see the same window, which counts once towards the warning's streak.
+    pub(super) fn add_window(&mut self, cfg: &Config, state: &mut SpawnState, window: Option<(GoTime, f64)>) {
+        self.repeated = false;
+        let Some((ended, rate)) = window else { return };
+        let seen = self.window.replace(ended.instant) == Some(ended.instant);
+        self.repeated = seen && state.new_per_sec < cfg.spawn.rate_warn;
+        state.new_per_sec = state.new_per_sec.max(rate);
+    }
+}
+
 /// Go's `Duration.Seconds`: whole seconds plus the fraction, which rounds differently from one
 /// division of the total.
 pub(super) fn go_seconds(nanos: i64) -> f64 {
@@ -226,7 +242,7 @@ pub(super) fn go_seconds(nanos: i64) -> f64 {
 pub(super) fn evaluate_spawn(cfg: &Config, tracker: &mut SpawnTracker, state: &SpawnState) -> Vec<Condition> {
     let mut out = Vec::new();
     if state.new_per_sec >= cfg.spawn.rate_warn {
-        tracker.warn_streak += 1;
+        tracker.warn_streak += i64::from(!tracker.repeated);
     } else {
         tracker.warn_streak = 0;
     }

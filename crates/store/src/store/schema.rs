@@ -55,7 +55,7 @@ pub(super) fn has_column(conn: &Connection, table: &str, column: &str) -> bool {
     names.flatten().any(|n| n == column)
 }
 
-/// Go's `schema`, verbatim.
+/// Go's `schema`, and the tables added since (`eslogger_windows`).
 pub(super) const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS hosts (
     machine_uuid  TEXT PRIMARY KEY,
@@ -219,6 +219,12 @@ CREATE TABLE IF NOT EXISTS alerts (
     resolved_at_nano INTEGER,
     acked_at_nano INTEGER
 );
+CREATE TABLE IF NOT EXISTS eslogger_windows (
+    at_nano     INTEGER PRIMARY KEY,
+    bytes       INTEGER NOT NULL,
+    window_json BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_eslogger_windows_bytes ON eslogger_windows(at_nano, bytes);
 CREATE INDEX IF NOT EXISTS idx_alerts_state ON alerts(state, fired_at_nano DESC);
 CREATE INDEX IF NOT EXISTS idx_alerts_resolved ON alerts(resolved_at_nano);
 

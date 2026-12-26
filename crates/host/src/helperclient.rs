@@ -71,6 +71,14 @@ impl HelperError {
     pub fn is_method_not_found(&self) -> bool {
         matches!(self, HelperError::Rpc { code: CODE_METHOD_NOT_FOUND, .. })
     }
+
+    /// Whether `helper.eslogger.sample` was refused because another window is running: one that
+    /// ends within [`eslog::MAX_DURATION_MS`], so asking again soon works.
+    pub fn is_window_busy(&self) -> bool {
+        matches!(self, HelperError::Rpc { message, .. }
+            if message.contains(eslog::METHOD_ESLOGGER_SAMPLE)
+                && (message.contains(eslog::WINDOW_RUNNING) || message.contains(eslog::WINDOWS_BUSY)))
+    }
 }
 
 impl fmt::Display for HelperError {

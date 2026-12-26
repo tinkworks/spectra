@@ -17,6 +17,11 @@ pub const DEFAULT_MAX_EVENTS: i64 = 1_000;
 /// The most events one window may return.
 pub const MAX_EVENTS: i64 = 10_000;
 
+/// How the helper refuses a second window of one uid.
+pub const WINDOW_RUNNING: &str = "a window is already running for this uid";
+/// How it refuses one more window than it runs at once.
+pub const WINDOWS_BUSY: &str = "busy (";
+
 /// Why a window ended.
 pub const STOP_DURATION: &str = "duration";
 /// The window ended at its event cap.

@@ -12,6 +12,7 @@ use spectra_base::idgen::Sequence;
 use super::*;
 use crate::snapshot::Snapshot;
 
+mod eslogger;
 mod marks;
 mod samples;
 mod xdb;

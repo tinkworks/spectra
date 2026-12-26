@@ -14,6 +14,7 @@ use spectra_base::env::Env;
 use spectra_base::idgen::{IdGen, OsRandom, UuidGen};
 
 mod convert;
+mod eslogger;
 pub mod gotime;
 mod hostwatch;
 mod issues;
@@ -27,6 +28,7 @@ mod snapshots;
 mod tests;
 
 pub use convert::{from_snapshot, granted_perms_from_snapshot, login_items_from_snapshot, processes_from_snapshot};
+pub use eslogger::{ESLOGGER_KEEP_BYTES, ESLOGGER_KEEP_DAYS, EsloggerWindowRow};
 pub use hostwatch::{
     ALERT_WINDOW_AFTER_NANOS, ALERT_WINDOW_BEFORE_NANOS, AlertMarkRow, AlertRow, HostSampleRow, MARK_BY_MAX, MARK_LABELS, MARK_NOTE_MAX,
     PROCESS_METRICS_KEEP_DAYS, RESOLVED_ALERTS_KEEP_DAYS, SAMPLES_KEEP_DAYS,
@@ -139,6 +141,7 @@ impl Db {
                 spectra_host::goerr::path_error("mkdir", &dir.display().to_string(), &e)
             ))
         })?;
+        owner_only(path).map_err(|e| Error::Other(format!("store: protect {}: {e}", path.display())))?;
         let conn = Connection::open(path).map_err(|e| Error::Other(format!("store: open {}: {}", path.display(), sqlite_text(&e))))?;
         // modernc.org/sqlite sets no busy timeout: a locked database fails at once.
         conn.busy_timeout(std::time::Duration::ZERO)?;
@@ -185,6 +188,44 @@ fn create_dir_all_0700(dir: &Path) -> std::io::Result<()> {
 #[cfg(not(unix))]
 fn create_dir_all_0700(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)
+}
+
+/// Makes the database at `path` readable by its owner only, creating it so when it is missing: it
+/// holds command lines. SQLite gives the write-ahead log and its index the database's mode; ones
+/// left by an earlier build are changed too. Only a regular file is changed: a folder named by
+/// mistake would lose the bit that lets its owner enter it.
+#[cfg(unix)]
+fn owner_only(path: &Path) -> std::io::Result<()> {
+    use spectra_base::fs::{FileType, Fs, OsFs};
+    use std::os::unix::fs::PermissionsExt;
+    if path == Path::new(":memory:") {
+        return Ok(());
+    }
+    match spectra_base::fsutil::create_new(path, 0o600) {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        // A folder that can't be written: let SQLite say so.
+        _ => return Ok(()),
+    }
+    for suffix in ["", "-wal", "-shm"] {
+        let mut file = path.as_os_str().to_owned();
+        file.push(suffix);
+        let path = Path::new(&file);
+        let protect = OsFs.metadata(path).and_then(|m| match m.file_type {
+            FileType::File => std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)),
+            _ => Ok(()),
+        });
+        match protect {
+            // Another user's file is theirs to protect.
+            Err(e) if !matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied) => return Err(e),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn owner_only(_path: &Path) -> std::io::Result<()> {
+    Ok(())
 }
 
 /// Go's `boolInt`.
