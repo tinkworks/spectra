@@ -271,11 +271,13 @@ mod focus_tests {
              20 1 0.0 200 100 501 me Sat May 2 22:37:01 2026 /Applications/Notes.app/Contents/MacOS/Notes\n\
              30 1 0.0 100 100 501 me Sat May 2 22:37:01 2026 /usr/bin/helper\n",
         );
+        let details = [(10, "Mail"), (20, "Notes"), (30, "helper")]
+            .map(|(pid, name)| (pid, spectra_host::process::Details { bsd_name: name.into(), ..Default::default() }));
         Ctx {
             os,
             env: Arc::new(spectra_base::env::MapEnv::default()),
             runner,
-            processes: Arc::new(spectra_host::process::FixedProcesses::default()),
+            processes: Arc::new(spectra_host::process::FixedProcesses { details: details.into(), ..Default::default() }),
             clock: Arc::new(FakeClock::new("2026-05-03T09:00:00Z".parse().expect("now"))),
             tz: jiff::tz::TimeZone::UTC,
             focus: Arc::new(focus),
@@ -368,5 +370,82 @@ mod focus_tests {
         assert_eq!(procs, before);
         assert!(sort_processes(&mut procs, "last-focused"));
         assert_eq!(procs, before, "a stable sort keeps the order when nothing was focused");
+    }
+}
+
+/// Three macOS processes. `ps` names 40 and 41 by an argument and an environment variable, as for an
+/// empty `argv[0]`; the kernel has a name for the first one only.
+fn named_by_arguments() -> Ctx {
+    use spectra_base::proc::{FakeRunner, match_exact};
+    use spectra_host::process::{Details, FixedProcesses, PS_COLUMNS};
+    let runner = FakeRunner::new();
+    let row = |pid: i64, ppid: i64, cpu: i64, line: &str| format!("{pid} {ppid} {cpu}.0 100 100 501 me Sat May 2 22:37:01 2026 {line}\n");
+    let table = row(1, 0, 0, "/sbin/launchd") + &row(40, 1, 90, "hunter2 --x") + &row(41, 40, 80, "TOKEN=hunter2");
+    runner.on_stdout(match_exact("ps", &["-axwwo", PS_COLUMNS]), table);
+    runner.on_stdout(match_exact("ps", &["-axwwo", "pid=,comm="]), "1 /sbin/launchd\n40 hunter2\n41 TOKEN=hunter2\n");
+    runner.on_stdout(Box::new(|c| c.name == "lsof"), "");
+    runner.on_stdout(match_exact("sysctl", &["-n", "vm.loadavg"]), "{ 1.00 1.00 1.00 }\n");
+    runner.on_stdout(
+        match_exact("vm_stat", &[]),
+        "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                          10000000.\n",
+    );
+    let details = |exe: &str, name: &str| Details { thread_count: 1, bsd_name: name.into(), executable_path: exe.into() };
+    let known = [(1, details("/sbin/launchd", "launchd")), (40, details("/opt/x/srv", "srv"))];
+    Ctx {
+        os: Kind::Darwin,
+        env: Arc::new(spectra_base::env::MapEnv::default()),
+        runner: Arc::new(runner),
+        processes: Arc::new(FixedProcesses { details: known.into(), ..FixedProcesses::default() }),
+        focus: Arc::new(spectra_host::focus::FixedFocus::default()),
+        load: Arc::new(spectra_host::hostload::FixedLoad { cpus: 8, cwd: "/".into(), ..Default::default() }),
+        sleeper: Arc::new(spectra_base::clock::FakeSleeper::new()),
+        reports: Arc::new(crate::reports::NoDaemon),
+        ..Ctx::system("test")
+    }
+}
+
+#[test]
+fn no_command_shows_an_argument_as_a_name() {
+    let ctx = named_by_arguments();
+    for args in [
+        &["process"][..],
+        &["process", "--tree"],
+        &["process", "--group-by", "family"],
+        &["process", "--group-by", "family", "--json"],
+        &["process", "--classify"],
+        &["load", "--sample", "0"],
+        &["load", "--sample", "0", "--json"],
+        &["lineage", "40"],
+        &["lineage", "--json", "40"],
+        &["owner", "40"],
+        &["owner", "--json", "41"],
+    ] {
+        let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = crate::run(&args, &ctx, &mut out, &mut err);
+        let out = String::from_utf8(out).expect("utf8");
+        assert_eq!(code, 0, "{args:?}: {}", String::from_utf8_lossy(&err));
+        assert!(!out.contains("hunter2") && out.contains("srv"), "{args:?}:\n{out}");
+        assert!(args[0] == "owner" || out.contains("unknown"), "{args:?}:\n{out}");
+    }
+    let report = crate::process::collect(&ctx, &Options { sort: "cmd".into(), ..Options::default() }).expect("report");
+    let View::Rows(rows) = report.view else { panic!("{:?}", report.view) };
+    assert_eq!(rows.iter().map(|p| p.command.as_str()).collect::<Vec<_>>(), ["launchd", "srv", "unknown"], "sorted by the names shown");
+    let collect = crate::daemon::collectors::process_collectors(&ctx).collect.expect("process.list is served");
+    let served = collect(&CancelToken::new()).expect("rows");
+    assert_eq!(served.iter().map(|p| p.command.as_str()).collect::<Vec<_>>(), ["launchd", "srv", "unknown"], "process.list");
+}
+
+#[test]
+fn an_older_macos_daemons_load_is_not_shown() {
+    let answer = |json: &str| crate::reports::Answer { json: json.into(), ..Default::default() };
+    let old = r#"{"verdict":"admit","storm_checked":true,"top_cpu":[{"pid":40,"command":"hunter2"}]}"#;
+    let new = r#"{"verdict":"admit","storm_checked":true,"names_from_kernel":true}"#;
+    for (os, json, taken) in [(Kind::Darwin, old, false), (Kind::Darwin, new, true), (Kind::Linux, old, true)] {
+        let ctx = Ctx { os, reports: Arc::new(crate::reports::FixedReports::new(answer(json), None)), ..named_by_arguments() };
+        let mut err = Vec::new();
+        let report = crate::reports::load_via_daemon(&ctx, &crate::load::Options::default(), &mut err);
+        let err = String::from_utf8(err).expect("utf8");
+        assert_eq!((report.is_some(), err.contains("restart it; measuring locally")), (taken, !taken), "{os}: {json}: {err}");
     }
 }

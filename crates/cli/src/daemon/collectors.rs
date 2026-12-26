@@ -132,6 +132,7 @@ fn load(ctx: &Ctx, tracker: &Arc<Tracker>) -> LoadFn {
         let mut report = super::loadtable::report(&held, &c, &req.options, extras).map_err(|e| e.to_string())?;
         let took = i64::try_from(c.clock.now().duration_since(start).as_millis()).unwrap_or(0);
         report.storm_checked = true;
+        report.names_from_kernel = true;
         report.elapsed_ms = report.elapsed_ms.max(took);
         encode(&report)
     })
@@ -187,7 +188,8 @@ pub fn process_collectors(ctx: &Ctx) -> daemonprocess::Collectors {
     let collect: daemonprocess::CollectFn = Arc::new(move |token| {
         let c = bound(&collect_ctx, token);
         let os = c.os.resolve();
-        let procs = process::collect_all(&c.process_seams(os), &CollectOptions::default());
+        let mut procs = process::collect_all(&c.process_seams(os), &CollectOptions::default());
+        spectra_host::outline::name_by_kernel(os, &mut procs);
         if procs.is_empty() {
             return Err(if token.is_cancelled() { "context canceled".to_string() } else { daemonprocess::NO_PROCESSES.to_string() });
         }

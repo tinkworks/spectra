@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use spectra_base::gojson::{self, GoTime};
 use spectra_base::hostos::Kind;
 
+use crate::outline;
 use crate::process::{CollectOptions, Collector, Info};
 
 pub const FLAG_ZOMBIE: &str = "zombie";
@@ -72,9 +73,11 @@ pub struct Lineage {
 }
 
 /// Go's `Collect`: snapshots the processes with `c` and builds `pid`'s lineage for the OS `c`
-/// reads. What `spectra lineage --json` prints.
+/// reads. What `spectra lineage --json` prints. Names are the kernel's ([`outline::name_by_kernel`]).
 pub fn collect(c: &dyn Collector, opts: &CollectOptions, pid: i64) -> Result<Lineage, NotFound> {
-    build_on(c.os(), &c.collect(opts), pid)
+    let mut procs = c.collect(opts);
+    outline::name_by_kernel(c.os(), &mut procs);
+    build_on(c.os(), &procs, pid)
 }
 
 /// Go's `Build`, which flags reparenting by the macOS rule; see [`build_on`].

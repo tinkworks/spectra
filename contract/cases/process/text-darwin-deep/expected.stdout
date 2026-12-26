@@ -13,5 +13,5 @@ PID      THR     RSS         CPU%        FDS    COMMAND
 600      -       40.0M       3.3%        -      launchd_sim
 1        4       20.0M       0.6%        1      launchd
 750      -       7.1M        0.4%        -      stale-agent
-700      -       6.0M        0.2%        2      -zsh
+700      -       6.0M        0.2%        2      zsh
 740      -       -           -           -      <defunct>

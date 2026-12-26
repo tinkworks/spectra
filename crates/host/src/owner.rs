@@ -23,8 +23,9 @@ use spectra_base::proc::{Cmd, Runner};
 use spectra_sys::kernel::Kernel;
 
 use crate::goerr::{parse_int, quote};
+use crate::outline;
 use crate::pressure::gopath;
-use crate::process::Info;
+use crate::process::{Info, ProcessSource};
 
 pub use under::{CwdMatcher, UnderResult, path_under};
 
@@ -223,6 +224,8 @@ pub struct Finder<'a> {
     pub eval_symlinks: &'a dyn Fn(&str) -> std::result::Result<String, String>,
     /// Lists running processes.
     pub procs: &'a dyn Fn() -> Vec<Info>,
+    /// Names a macOS process that `procs` missed.
+    pub source: &'a dyn ProcessSource,
     pub deadline: Option<Deadline<'a>>,
 }
 
@@ -231,13 +234,30 @@ impl Finder<'_> {
         if self.proc_fs.is_empty() { "/proc" } else { self.proc_fs }
     }
 
+    /// The process table, with the kernel's names.
+    fn listed(&self) -> Vec<Info> {
+        let mut procs = (self.procs)();
+        outline::name_by_kernel(self.os, &mut procs);
+        procs
+    }
+
+    /// The name of a process that isn't in the table. A macOS process can write the one `given` by
+    /// `lsof`, so there the kernel is asked.
+    fn unlisted_name(&self, pid: i64, given: &str) -> String {
+        if self.os.resolve() == Kind::Linux {
+            return given.to_string();
+        }
+        let d = self.source.details(&[pid]).remove(&pid).unwrap_or_default();
+        outline::kernel_name(&Info { bsd_name: d.bsd_name, executable_path: d.executable_path, ..Info::default() })
+    }
+
     /// Go's `Find`: answers the query for `t`.
     pub fn find(&self, t: &Target) -> std::result::Result<Report, Error> {
         let osk = self.os.resolve();
         if osk != Kind::Darwin && osk != Kind::Linux {
             return Err(Unsupported::new("owner lookup", osk).into());
         }
-        let procs = (self.procs)();
+        let procs = self.listed();
         let mut res = Report { target: t.clone(), ..Report::default() };
         let mut ambiguous = false;
         match t.kind {
@@ -252,11 +272,33 @@ impl Finder<'_> {
         }
         (res.incomplete, res.hint) = incomplete_hint(res.incomplete, ambiguous);
         res.holders = dedupe(res.holders);
-        enrich(&mut res.holders, &procs);
+        self.enrich(&mut res.holders, &procs);
         if osk == Kind::Linux {
             self.fill_linux_exe(&mut res.holders);
         }
         Ok(res)
+    }
+
+    /// Fills user, name, executable, start time and the parent chain from the process table, keeping
+    /// the fields the finding tool already reported, except a macOS name.
+    fn enrich(&self, hs: &mut [Holder], procs: &[Info]) {
+        let linux = self.os.resolve() == Kind::Linux;
+        let by_pid: BTreeMap<i64, &Info> = procs.iter().map(|p| (p.pid, p)).collect();
+        for h in hs {
+            let Some(p) = by_pid.get(&h.pid) else {
+                h.command = self.unlisted_name(h.pid, &h.command);
+                continue;
+            };
+            if h.user.is_empty() {
+                h.user = p.user.clone();
+            }
+            if h.command.is_empty() || !linux {
+                h.command = p.command.clone();
+            }
+            h.executable = p.executable_path.clone();
+            h.started = p.start_time;
+            h.chain = parent_chain(&by_pid, p.ppid);
+        }
     }
 
     /// Covers the Linux process collector, which leaves the executable path empty. An unreadable
@@ -378,24 +420,6 @@ fn pid_holders(procs: &[Info], pid: i64) -> Vec<Holder> {
 fn dedupe(hs: Vec<Holder>) -> Vec<Holder> {
     let mut seen = HashSet::new();
     hs.into_iter().filter(|h| seen.insert((h.pid, h.hold.clone(), h.mode.clone(), h.detail.clone()))).collect()
-}
-
-/// Fills user, executable, start time and the parent chain from the process table, keeping fields
-/// the finding tool already reported.
-fn enrich(hs: &mut [Holder], procs: &[Info]) {
-    let by_pid: BTreeMap<i64, &Info> = procs.iter().map(|p| (p.pid, p)).collect();
-    for h in hs {
-        let Some(p) = by_pid.get(&h.pid) else { continue };
-        if h.user.is_empty() {
-            h.user = p.user.clone();
-        }
-        if h.command.is_empty() {
-            h.command = p.command.clone();
-        }
-        h.executable = p.executable_path.clone();
-        h.started = p.start_time;
-        h.chain = parent_chain(&by_pid, p.ppid);
-    }
 }
 
 fn parent_chain(by_pid: &BTreeMap<i64, &Info>, ppid: i64) -> Vec<Link> {

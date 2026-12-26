@@ -38,8 +38,9 @@ case-insensitive APFS volume.
 
 Holders come from the cwd source itself, not only from the process table: a
 pid that `lsof` (or `/proc`) reports but `ps` missed, such as one started
-between the two reads, is listed with the command and parent the cwd source
-gave. An empty process table (`ps` or `/proc` unreadable) is an error.
+between the two reads, is listed with the parent the cwd source gave. Its
+command is the kernel's name for it on macOS (`unknown` without one) and its
+`comm` on Linux. An empty process table (`ps` or `/proc` unreadable) is an error.
 
 Flags may come before or after the directories (`--under DIR --json`); use
 `--` to end flags before a directory whose name starts with `-`.

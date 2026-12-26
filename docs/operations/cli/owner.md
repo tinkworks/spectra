@@ -22,3 +22,8 @@ directories. Exit codes: `0` found, `3` none found and every process was read,
 `4` none visible but some processes could not be read, `1` error (including a
 failed `lsof` or an empty process table), `2` usage. See
 [Working-directory owners](../owner-under.md).
+
+A process can write its own name, and `lsof` and `ps` print what it wrote. So on macOS `command`, of a
+holder and in its parent chain, is the kernel's name for the program instead, as in
+[`spectra whois`](whois.md), and `unknown` when it has none. On Linux it is the kernel's `comm`, which a
+process can change; `executable` is the kernel's path of the program and can't be.

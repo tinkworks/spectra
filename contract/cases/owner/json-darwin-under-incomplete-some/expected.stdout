@@ -6,7 +6,8 @@
     {
       "pid": 700,
       "user": "user",
-      "command": "-zsh",
+      "command": "zsh",
+      "executable": "/bin/zsh",
       "started": "2026-11-21T05:00:00-06:00",
       "hold": "cwd",
       "cwd": "/Users/user/wts/lane1",

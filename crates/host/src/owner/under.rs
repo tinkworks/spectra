@@ -14,7 +14,7 @@ use spectra_base::proc::Cmd;
 
 use super::net::{LsofRec, atoi, lsof_name_spellings, parse_lsof_f};
 use super::procfs::same_file;
-use super::{Error, Finder, HOLD_CWD, Holder, enrich, parent_chain};
+use super::{Error, Finder, HOLD_CWD, Holder, parent_chain};
 use crate::goerr::{parse_int, path_error, quote};
 use crate::pressure::gopath;
 use crate::process::Info;
@@ -186,7 +186,7 @@ impl Finder<'_> {
             return Err(Unsupported::new("owner --under", osk).into());
         }
         let roots = self.under_roots(dirs)?;
-        let procs = (self.procs)();
+        let procs = self.listed();
         if let Some(e) = self.deadline.and_then(|d| d.err()) {
             return Err(Error(format!("owner --under: {e}")));
         }
@@ -211,7 +211,8 @@ impl Finder<'_> {
     }
 
     /// Builds holders from the cwd source, not the process table: a pid the cwd source saw but
-    /// the table missed is still reported, with the command and parent the cwd source gave.
+    /// the table missed is still reported, with the parent the cwd source gave and, on Linux, its
+    /// command.
     fn under_holders(&self, entries: &BTreeMap<i64, CwdEntry>, procs: &[Info], roots: &[String]) -> Vec<Holder> {
         let by_pid: BTreeMap<i64, &Info> = procs.iter().map(|p| (p.pid, p)).collect();
         let mut m = self.new_cwd_matcher();
@@ -228,14 +229,14 @@ impl Finder<'_> {
             }
             let mut h = Holder { pid, hold: HOLD_CWD.to_string(), cwd: cwd.to_string(), ..Holder::default() };
             if known.is_none() {
-                h.command = e.command.clone();
+                h.command = self.unlisted_name(pid, &e.command);
                 h.chain = parent_chain(&by_pid, ppid);
                 unknown.push(h);
                 continue;
             }
             hs.push(h);
         }
-        enrich(&mut hs, procs);
+        self.enrich(&mut hs, procs);
         hs.extend(unknown);
         hs.sort_by_key(|h| h.pid);
         hs

@@ -59,6 +59,7 @@ pub fn find_holders(ctx: &Ctx, path: &str, end: Duration) -> Result<(Vec<Holder>
         exclude_pid: 0,
         eval_symlinks: &eval,
         procs: &procs,
+        source: ctx.processes.as_ref(),
         deadline: Some(Deadline { clock: ctx.clock.as_ref(), end }),
     };
     let abs = resolve::abs(path, ctx.load.cwd().as_deref()).ok_or_else(|| format!("resolve {path}: working directory unknown"))?;

@@ -23,3 +23,9 @@ plus `executable_deleted` when the file is gone) with or without
 `spectra process` are otherwise unchanged. The rules
 and precedence are in
 [Running processes](../../inspection/running-processes.md#process-classification).
+
+On macOS `command`, and with it the family names and `--sort cmd`, is the kernel's name for the program,
+as in [`spectra whois`](whois.md): `unknown` when it has none, never what `ps` lists, which can be any
+argument or environment variable. On Linux it is the kernel's `comm`, which a process can change.
+`--json` still has the whole command line in `full_command_line`, and with `--classify` an
+interpreter's `argv`: those can hold a password or a token, so leave them out of what you paste.

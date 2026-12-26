@@ -13,5 +13,5 @@ PID      THR     RSS       FDS    PTY    SOCK   REG    PIPE   CHR    KQ     OTH 
 600      -       40.0M     -      0      0      0      0      0      0      0      launchd_sim
 1        4       20.0M     1      0      0      0      0      0      1      0      launchd
 750      -       7.1M      -      0      0      0      0      0      0      0      stale-agent
-700      -       6.0M      2      1      0      1      0      0      0      0      -zsh
+700      -       6.0M      2      1      0      1      0      0      0      0      zsh
 740      -       -         -      0      0      0      0      0      0      0      <defunct>

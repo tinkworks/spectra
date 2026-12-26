@@ -54,6 +54,11 @@
       "bsd_name": "node",
       "executable_path": "/opt/homebrew/bin/node"
     },
+    "360": {
+      "thread_count": 0,
+      "bsd_name": "zsh",
+      "executable_path": "/bin/zsh"
+    },
     "370": {
       "thread_count": 2,
       "bsd_name": "app",

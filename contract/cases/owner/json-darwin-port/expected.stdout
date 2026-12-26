@@ -9,13 +9,14 @@
       "pid": 710,
       "user": "user",
       "command": "go",
+      "executable": "/usr/local/go/bin/go",
       "started": "2026-11-23T02:30:00-06:00",
       "hold": "listen",
       "detail": "tcp *:8080",
       "chain": [
         {
           "pid": 700,
-          "command": "-zsh"
+          "command": "zsh"
         },
         {
           "pid": 650,
@@ -38,7 +39,7 @@
       "chain": [
         {
           "pid": 700,
-          "command": "-zsh"
+          "command": "zsh"
         },
         {
           "pid": 650,

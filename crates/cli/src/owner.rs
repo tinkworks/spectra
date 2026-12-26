@@ -128,6 +128,7 @@ pub fn resolve_for(ctx: &Ctx, timeout: Duration, query: &Query, exclude_pid: i64
         exclude_pid,
         eval_symlinks: &eval,
         procs: &procs,
+        source: ctx.processes.as_ref(),
         deadline: Some(deadline),
     };
     match query {

@@ -250,6 +250,17 @@ pub fn kernel_name(p: &Info) -> String {
     }
 }
 
+/// Gives each process listed on `os` its [`kernel_name`]. `ps` names a macOS process by its arguments, so
+/// that name can be any of them, or an environment variable. A Linux listing has the kernel's `comm`.
+pub fn name_by_kernel(os: Kind, procs: &mut [Info]) {
+    if os.resolve() == Kind::Linux {
+        return;
+    }
+    for p in procs {
+        p.command = kernel_name(p);
+    }
+}
+
 fn is_defunct(p: &Info) -> bool {
     p.command == DEFUNCT && p.full_command_line == DEFUNCT
 }

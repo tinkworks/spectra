@@ -1,6 +1,7 @@
 Processes working under /Users/user/wts/lane1:
-  700  user  -zsh
+  700  user  zsh
       cwd: /Users/user/wts/lane1
+      exe: /bin/zsh
       started: 2026-11-21T05:00:00-06:00
       parents: Terminal (650) <- launchd (1)
 Note: result may be incomplete: other users' processes are not visible without root; re-run with sudo.

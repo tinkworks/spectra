@@ -8,5 +8,5 @@ PID      PPID     STARTED               ROLE        RUNTIME   SIGN          APP 
 330      1        2026-11-23 03:10      cli         rust      adhoc         -                   rtool
 320      1        2026-11-23 03:00      cli         go        unsigned      -                   gotool
 370      1        2026-11-23 03:30      cli         unknown   -             -                   app
-360      1        2026-11-21 05:00      shell       shell     -             -                   -zsh
+360      1        2026-11-21 05:00      shell       shell     -             -                   zsh
 340      1        2026-11-23 03:20      system      native    apple         -                   ls

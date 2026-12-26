@@ -200,3 +200,27 @@ fn darwin_reparented_unchanged() {
         assert_eq!(reparented(procs.iter().find(|x| x.pid == pid).expect("pid")) == [FLAG_REPARENTED], want, "pid {pid}");
     }
 }
+
+#[test]
+fn collected_names_are_the_kernels() {
+    struct Mac;
+    impl Collector for Mac {
+        fn collect(&self, _: &CollectOptions) -> Vec<Info> {
+            vec![
+                Info { bsd_name: "launchd".into(), ..p(1, 0, "/sbin/launchd", 1, 0.0) },
+                Info { bsd_name: "srv".into(), ..p(10, 1, "hunter2", 1, 0.0) },
+                p(11, 10, "TOKEN=hunter2", 1, 0.0),
+                Info { vsize_kib: 0, bsd_name: "srv".into(), ..p(12, 10, "<defunct>", 0, 0.0) },
+            ]
+        }
+
+        fn os(&self) -> Kind {
+            Kind::Darwin
+        }
+    }
+    let r = collect(&Mac, &CollectOptions::default(), 10).expect("lineage");
+    assert_eq!(r.ancestors.iter().map(|a| a.command.as_str()).collect::<Vec<_>>(), ["srv", "launchd"]);
+    assert_eq!(r.tree.command, "srv");
+    let children: Vec<_> = r.tree.children.iter().map(|c| (c.command.as_str(), c.flags.join(","))).collect();
+    assert_eq!(children, [("unknown", String::new()), ("<defunct>", FLAG_ZOMBIE.to_string())]);
+}

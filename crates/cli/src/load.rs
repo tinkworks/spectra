@@ -18,7 +18,8 @@ use spectra_host::hostload::{
     self, Cgroup, CgroupCpu, Device, Host, InvalidOptions, ProcRow, Report as HostReport, ReportDeps, RootSpotlight, SpotlightProbe,
     resolve,
 };
-use spectra_host::process::{self, CollectOptions, Details, ProcessSource};
+use spectra_host::outline;
+use spectra_host::process::{self, CollectOptions};
 
 use crate::api::{Cli, Ctx};
 use crate::command::{Command, Interface};
@@ -49,26 +50,12 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// The process table without macOS libproc details, which the load check does not need (Go's
-/// `DetailCollector` returning nothing); every other fact comes from the context's source.
-struct NoDetails<'a>(&'a dyn ProcessSource);
-
-impl ProcessSource for NoDetails<'_> {
-    fn details(&self, _pids: &[i64]) -> BTreeMap<i64, Details> {
-        BTreeMap::new()
-    }
-
-    fn memory_bytes(&self) -> u64 {
-        self.0.memory_bytes()
-    }
-
-    fn page_size(&self) -> u64 {
-        self.0.page_size()
-    }
-
-    fn argv(&self, pid: i64) -> Result<Vec<String>, String> {
-        self.0.argv(pid)
-    }
+/// The process table, with the kernel's names. On macOS those need the libproc details.
+fn processes(ctx: &Ctx) -> Vec<process::Info> {
+    let os = ctx.os.resolve();
+    let mut procs = process::collect_all(&ctx.process_seams(os), &CollectOptions::default());
+    outline::name_by_kernel(os, &mut procs);
+    procs
 }
 
 /// What a long-lived caller adds to [`collect`].
@@ -105,9 +92,7 @@ pub struct Table {
 /// Collects the [`Table`] as [`collect`] does: `ps` and `lsof` on macOS, `/proc` on Linux.
 pub fn table(ctx: &Ctx) -> Table {
     let os = ctx.os.resolve();
-    let source = NoDetails(ctx.processes.as_ref());
-    let seams = process::Seams { source: &source, ..ctx.process_seams(os) };
-    let procs = process::collect_all(&seams, &CollectOptions::default());
+    let procs = processes(ctx);
     let host = Host { os, runner: ctx.runner.as_ref(), fs: ctx.fs.as_ref(), cpus: ctx.load.cpus(), cgroup_pid: 0 };
     let pids: Vec<i64> = procs.iter().map(|p| p.pid).collect();
     let cwds = host.cwds(&pids);
@@ -129,11 +114,9 @@ pub fn collect_with(ctx: &Ctx, opts: &Options, extras: &Extras<'_>) -> Result<Re
     {
         watch(&src.stat_dir);
     }
-    let source = NoDetails(ctx.processes.as_ref());
-    let seams = process::Seams { source: &source, ..ctx.process_seams(os) };
     let procs = || match extras.table {
         Some(t) => t().procs.clone(),
-        None => process::collect_all(&seams, &CollectOptions::default()),
+        None => processes(ctx),
     };
     let held_cwds = |_: &[i64]| extras.table.map(|t| t().cwds.clone()).unwrap_or_default();
     let exists = |p: &str| ctx.fs.symlink_metadata(Path::new(p)).is_ok();

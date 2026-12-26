@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde_json::value::RawValue;
 use spectra_base::fs::FileType;
 use spectra_base::gojson::{self, GoDuration};
+use spectra_base::hostos::Kind;
 use spectra_daemon::client::{CallError, Client};
 use spectra_daemon::daemonhost::{METHOD_IDLE, METHOD_LOAD};
 use spectra_daemon::watchclient;
@@ -188,7 +189,8 @@ fn absolute(ctx: &Ctx, roots: &[String]) -> Option<Vec<String>> {
 }
 
 /// Asks the daemon for the load report (Go's `loadViaDaemon`). `None` when the command should
-/// measure itself, after a line on `stderr` if the daemon failed.
+/// measure itself, after a line on `stderr` if the daemon failed or may name processes by their
+/// arguments.
 pub fn load_via_daemon(ctx: &Ctx, opts: &hostload::ReportOptions, stderr: &mut dyn Write) -> Option<hostload::Report> {
     let roots = absolute(ctx, &opts.roots)?;
     let params = LoadParams {
@@ -207,6 +209,14 @@ pub fn load_via_daemon(ctx: &Ctx, opts: &hostload::ReportOptions, stderr: &mut d
     let timeout = std::time::Duration::from_nanos(u64::try_from(opts.sample.0).unwrap_or(0)) + std::time::Duration::from_secs(15);
     let reply = ctx.reports.call(ctx, METHOD_LOAD, &encode(&params)?, timeout);
     let mut report: hostload::Report = decode(reply, "load", stderr)?;
+    // A Linux daemon of any version sends the kernel's names.
+    if !report.names_from_kernel && ctx.os.resolve() != Kind::Linux {
+        let _ = writeln!(
+            stderr,
+            "spectra load: daemon: it is older than this spectra and may send process arguments, so restart it; measuring locally"
+        );
+        return None;
+    }
     if !report.storm_checked {
         report.notes.push("the daemon is older than this spectra and did not look for a process storm; restart it".to_string());
     }

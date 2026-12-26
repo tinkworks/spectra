@@ -8,6 +8,7 @@ use serde_json::value::RawValue;
 use spectra_base::gojson::GoDuration;
 use spectra_base::hostos::{Kind, Unsupported};
 use spectra_base::proc::{Cmd, RunError, Runner};
+use spectra_host::outline;
 use spectra_host::process::{self, CollectOptions, ReportFiles, build_tree, run_sample_report};
 use spectra_macos::nativeprofile::Files;
 
@@ -64,9 +65,10 @@ pub(super) fn tool(deps: &Deps, ctx: &CallCtx, raw: Option<&RawValue>) -> ToolRe
     }
 }
 
-/// The table, with the focused app marked and `last_focused_at` set (macOS).
+/// The table with the kernel's names, as `spectra process` has them, the focused app marked and `last_focused_at` set (macOS).
 fn collect(deps: &Deps, bundle_paths: Vec<String>, deep: bool) -> Vec<process::Info> {
     let mut procs = process::collect_all(&deps.cli.process_seams(deps.os()), &CollectOptions { bundle_paths, deep });
+    outline::name_by_kernel(deps.os(), &mut procs);
     spectra_cli::process::annotate_focus(&deps.cli, deps.os(), &mut procs);
     procs
 }
