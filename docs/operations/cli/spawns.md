@@ -17,4 +17,5 @@ reused within the same second is not distinguished.
 
 On macOS process names are the kernel's names for the programs, as in [`spectra whois`](whois.md):
 `unknown` when it has none, never what `ps` lists, which can be any argument or environment variable.
-A process that ends while the table is being read can show as `unknown`.
+A process that ends while the table is being read can show as `unknown`. Such processes can be different
+programs: the spawns per command count them together, and the respawn loops leave them out.

@@ -140,6 +140,28 @@ fn summary_counts_loops_and_shortest() {
     assert!(out.shortest.len() == 3 && out.shortest[0].lifetime == 100 * MS, "{:?}", out.shortest);
 }
 
+#[test]
+fn starts_without_a_kernel_name_are_no_loop() {
+    let named = |pid, name: &str| Info { bsd_name: name.into(), ..p(pid, 100, name, at(1000)) };
+    // `ps` listed `cc`, `as` and `ld`, which ended before the kernel was asked for their names.
+    let mut procs = vec![p(200, 100, "cc", at(1000)), p(201, 100, "as", at(1000)), p(202, 100, "ld", at(1000))];
+    procs.extend([named(300, "sh"), named(301, "sh"), named(302, "sh")]);
+    crate::outline::name_by_kernel(spectra_base::hostos::Kind::Darwin, &mut procs);
+
+    let mut tr = Tracker::new(0);
+    tr.observe(&base(), at(0));
+    let mut s = Summary::new();
+    for e in tr.observe(&with(base(), procs), at(1500)) {
+        s.add(&e);
+    }
+    let out = s.result();
+    assert_eq!(out.starts, 6);
+    let commands: Vec<_> = out.by_command.iter().map(|c| (c.name.as_str(), c.count)).collect();
+    assert_eq!(commands, [("sh", 3), ("unknown", 3)]);
+    let loops: Vec<_> = out.loops.iter().map(|l| (l.command.as_str(), l.count)).collect();
+    assert_eq!(loops, [("sh", 3)]);
+}
+
 // Go: TestEventJSONShape.
 #[test]
 fn event_json_shape() {

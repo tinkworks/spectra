@@ -18,7 +18,7 @@ const MAX_CHARS: usize = 200;
 /// what macOS's `ps` prints, 31 in macOS's `pbi_name`.
 const CUT_LENGTHS: &[usize] = &[15, 16, 31];
 /// The name of a program that has none to show.
-const UNKNOWN: &str = "unknown";
+pub(crate) const UNKNOWN: &str = "unknown";
 /// What macOS's `ps` gives as the name and the line of a process that ended and wasn't waited for.
 const DEFUNCT: &str = "<defunct>";
 
