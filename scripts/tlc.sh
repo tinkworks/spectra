@@ -111,11 +111,11 @@ tool() {
   fi
 }
 
-# checked_names <cfg>: how many invariants and properties the config names. tlx, as TLC, passes a
-# config that names none.
+# checked_names <cfg>: how many invariants and properties the config names, outside its comments,
+# which nest. tlx, as TLC, passes a config that names none.
 checked_names() {
   perl -0777 -ne '
-    s/\(\*.*?\*\)//gs; s/\\\*[^\n]*//g;
+    s/(\(\*(?:[^(*]++|\((?!\*)|\*(?!\))|(?1))*+\*\))|\\\*[^\n]*/ /g;
     my ($on, $n) = (0, 0);
     for (split) {
       if (/^(INVARIANTS?|PROPERTY|PROPERTIES)$/) { $on = 1 }
@@ -125,7 +125,8 @@ checked_names() {
     print $n' "$1"
 }
 
-# check <model>: 0 only when the checker says it finished, found no error, and saw a state.
+# check <model>: 0 only when the checker says it finished, found no error, saw a state, and had an
+# invariant or property to check. Its own count includes constraints, so checked_names stays.
 check() {
   local model=$1 log="$work/$1.log" names
   if [ ! -f "$work/specs/$model.cfg" ] || [ ! -f "$work/specs/$model.tla" ]; then
@@ -143,6 +144,10 @@ check() {
   if ! grep -q '^Model checking completed\. No error has been found\.' "$log" ||
     ! grep -qE '(^|[^0-9,])[1-9][0-9,]* distinct states found' "$log"; then
     echo "$model: tlx did not report a completed check with at least one state" >&2
+    return 1
+  fi
+  if ! grep -qE '^compile: native code: .*/[1-9][0-9]* (invariants|action properties)' "$log"; then
+    echo "$model: tlx did not report an invariant or property that it checked" >&2
     return 1
   fi
 }
