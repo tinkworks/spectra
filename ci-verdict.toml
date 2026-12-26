@@ -51,6 +51,7 @@ paths = [
     "scripts/cargo-heal.sh",
     "scripts/mobile-bindings.sh",
     "scripts/mobile/**",
+    "scripts/perf.sh",
     "scripts/rust-ci-scope.sh",
     "scripts/with-idle-jvms.sh",
 ]

@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "limits": [
+    { "name": "load, daemon", "percent": 25 },
+    { "name": "load, no daemon, -sample 0", "percent": 25 },
+    { "name": "snapshot", "percent": 25 },
+    { "name": "process", "percent": 25 }
+  ]
+}

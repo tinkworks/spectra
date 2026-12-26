@@ -87,7 +87,7 @@ jobs:
         run: ./scripts/cargo-cold-retry.sh cargo clippy --locked --all-targets --all-features --profile ci -- -D warnings
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
-          tool: cargo-nextest
+          tool: cargo-nextest,hyperfine
       - name: cargo nextest (with JUnit)
         run: ./scripts/cargo-cold-retry.sh cargo nextest run --locked --cargo-profile ci --profile ci --hide-progress-bar --no-tests=warn
       # Every run of the ci profile writes target/nextest/ci/junit.xml: move each report aside
@@ -135,6 +135,9 @@ jobs:
           print(r["outcome"], *(f"{f['kind']}: {f['nodes']}: {f['reason']}" for f in r.get("witness", {}).get("findings", [])), sep="\n")
           assert not [u for u in r["unsupported"] if u["construct"].endswith("launchd domain")], r["unsupported"]
           EOF
+      # The slowdown of #1363 was in macOS code, which the Linux `perf` job doesn't run.
+      - name: spectra load through the daemon stays under 100 ms
+        run: ./scripts/perf.sh --ceiling target/ci/spectra
       # The desktop app (desktop/, its own workspace).
       - name: desktop clippy
         if: steps.scope.outputs.desktop == 'true'
@@ -297,6 +300,85 @@ jobs:
           key: ${{ steps.tear-bin.outputs.cache-primary-key }}
       - name: tear test
         run: ./scripts/cargo-cold-retry.sh make tear
+
+  # Times a small set of commands against main's build on the same runner, in turn, and fails when one
+  # is really slower (#1370; docs/development/performance.md). Not a required check: a slowdown can be
+  # the price of a fix. A push to main only builds, to save the cache.
+  perf:
+    runs-on: ubuntu-latest
+    cache-mode: write
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      PERF_REPORT_REV: e89a1f53fb27feb90ec56297fc59a54c27537567
+      PERF_REPORT_RUST: 1.100.1
+    steps:
+      # A pull request's checkout is its merge commit; its first parent is the base branch.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Whether the change reaches the binary or this check
+        id: scope
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git diff --quiet HEAD^1 HEAD -- \
+            .cargo .github/workflows/ci.yml Cargo.lock Cargo.toml crates rust-toolchain.toml scripts/perf.sh scripts/perf-limits.json; then
+            echo "Nothing to time: the change doesn't reach the binary." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo run=false >> "$GITHUB_OUTPUT"
+          else
+            echo run=true >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.scope.outputs.run == 'true'
+        uses: ./.github/actions/rust-toolchain
+      - if: steps.scope.outputs.run == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: perf
+          save-if: ${{ github.ref == 'refs/heads/main' && env.CARGO_COLD_RETRY != 'true' }}
+      # perf-report has no releases yet; the cache keeps the installed binary.
+      - name: Install perf-report
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          ./scripts/retry.sh rustup toolchain install "$PERF_REPORT_RUST" --profile minimal --no-self-update
+          cargo "+$PERF_REPORT_RUST" install --locked --git https://github.com/tinkworks/perf-report --rev "$PERF_REPORT_REV"
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        if: steps.scope.outputs.run == 'true' && github.event_name == 'pull_request'
+        with:
+          tool: hyperfine
+      # One checkout and one target folder, so both builds share the dependencies. The stamped version
+      # says which commit a binary is of.
+      - name: Build spectra, main's and the change's
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          build() {
+            SPECTRA_VERSION="$1" ./scripts/cargo-cold-retry.sh cargo build --locked --release --bin spectra
+            cp target/release/spectra "$RUNNER_TEMP/spectra-$1"
+            [ "$("$RUNNER_TEMP/spectra-$1" version)" = "$1" ]
+          }
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            change=$(git rev-parse HEAD)
+            git checkout --quiet HEAD^1
+            build main
+            git checkout --quiet "$change"
+          fi
+          build change
+      - name: Compare
+        if: steps.scope.outputs.run == 'true' && github.event_name == 'pull_request'
+        run: |
+          set -o pipefail
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          ./scripts/perf.sh "$RUNNER_TEMP/spectra-main" "$RUNNER_TEMP/spectra-change" target/perf 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.scope.outputs.run == 'true' && github.event_name == 'pull_request' }}
+        with:
+          name: perf
+          path: target/perf
+          if-no-files-found: ignore
+          retention-days: 14
 
   # Builds the static (musl) spectra binaries and the Linux-backend crates' test binaries once;
   # each linux-distros entry runs them inside its distro. Not a required check by itself.
@@ -674,6 +756,8 @@ jobs:
         run: ./scripts/test-ci-plan.sh
       - name: Test which way tear is installed
         run: ./scripts/test-tear-install.sh
+      - name: Test the performance comparison script
+        run: ./scripts/test-perf.sh
       - name: Test the tracker dataset refresh script
         run: ./scripts/test-intel-refresh.sh
       - name: Test the frozen-properties check
