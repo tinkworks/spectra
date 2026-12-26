@@ -483,3 +483,91 @@ fn a_manager_that_does_not_answer_proves_nothing() {
     assert_eq!(r.outcome, OUTCOME_UNSUPPORTED);
     assert_eq!(r.unsupported[0].reason, "exited 1: Failed to connect to bus");
 }
+
+/// The answer for an enabled `x.<kind>` that activates `x.service`, and what else is shown.
+fn activated(kind: &str, activator: &[(&str, &str)], others: &[String]) -> Report {
+    let name = format!("x.{kind}");
+    let props = [&[ENABLED, ("Accept", "no"), ("Triggers", "x.service")], activator].concat();
+    let fs = MemFs::new();
+    fs.file("/bin/ok", "x");
+    answer(fs, &[], &[&[boot(&name), unit(&name, &props)], others].concat())
+}
+
+#[test]
+fn what_a_timer_path_or_socket_activates_must_start() {
+    let (ok, gone) = (command("/bin/ok", "no"), command("/opt/gone", "no"));
+    for kind in ["timer", "path", "socket"] {
+        let sound = activated(kind, &[], &[service("x.service", &[("ExecStart", &ok)])]);
+        assert_eq!((sound.outcome.as_str(), sound.skipped.len()), (OUTCOME_PROVED, 0), "{kind}: {sound:?}");
+        let broken = service("x.service", &[("ExecStart", &gone)]);
+        assert_eq!(findings(&activated(kind, &[], std::slice::from_ref(&broken))), ["cannot-start: x.service"], "{kind}");
+        let wants = [service("x.service", &[("ExecStart", &ok), ("Wants", "y.service")]), service("y.service", &[("ExecStart", &gone)])];
+        assert_eq!(findings(&activated(kind, &[], &wants)), ["cannot-start: y.service"], "{kind}: pulled in by the service");
+        let off = activated(kind, &[("UnitFileState", "disabled"), ("LoadState", "masked")], &[broken]);
+        assert_eq!(off.outcome, OUTCOME_PROVED, "{kind}: nothing activates it");
+    }
+}
+
+#[test]
+fn an_activator_needs_a_unit_that_loads() {
+    for state in ["not-found", "masked", "bad-setting"] {
+        for kind in ["timer", "path", "automount"] {
+            let r = activated(kind, &[], &[unit("x.service", &[("LoadState", state)])]);
+            assert_eq!(findings(&r), [format!("cannot-start: x.{kind}")], "{state}");
+            assert_eq!(reason(&r, &format!("x.{kind}")), "Triggers=x.service: systemd cannot load it");
+        }
+        let r = activated("socket", &[], &[unit("x.service", &[("LoadState", state)])]);
+        assert_eq!(findings(&r), ["dangling-socket: x.socket x.service"], "{state}: reported once");
+        assert!(r.skipped.is_empty(), "{r:?}");
+    }
+}
+
+#[test]
+fn an_activated_service_may_be_skipped_by_its_condition() {
+    let fs = MemFs::new();
+    fs.file("/u/x.service", "[Unit]\nConditionPathExists=/etc/none\n");
+    let timer = unit("x.timer", &[ENABLED, ("Triggers", "x.service")]);
+    let r = answer(fs, &[], &[boot("x.timer"), timer, service("x.service", &[])]);
+    assert_eq!((r.outcome.as_str(), r.skipped.len()), (OUTCOME_PROVED, 1), "{r:?}");
+}
+
+#[test]
+fn an_activator_with_an_unknown_condition_leaves_a_broken_service_open() {
+    let gone = command("/opt/gone", "no");
+    for state in ["enabled", "static"] {
+        let of = |program: &str| {
+            let fs = MemFs::new();
+            fs.file("/bin/ok", "x").file("/u/x.timer", "[Unit]\nConditionVirtualization=vm\n");
+            let timer = service("x.timer", &[("UnitFileState", state), ("Triggers", "x.service")]);
+            answer(
+                fs,
+                &[],
+                &[
+                    boot("x.timer"),
+                    timer,
+                    service("x.service", &[("ExecStart", program), ("Wants", "opt.service")]),
+                    unit("opt.service", &[("LoadState", "not-found")]),
+                ],
+            )
+        };
+        let r = of(&gone);
+        assert_eq!((r.outcome.as_str(), r.unsupported.len()), (OUTCOME_UNSUPPORTED, 1), "{state}: {r:?}");
+        let sound = if state == "enabled" { OUTCOME_UNSUPPORTED } else { OUTCOME_PROVED };
+        assert_eq!(of(&command("/bin/ok", "no")).outcome, sound, "{state}");
+    }
+}
+
+#[test]
+fn what_an_enabled_but_unreachable_unit_pulls_in_is_not_called_unreachable() {
+    let late = service("late.service", &[ENABLED, ("Wants", "helper.service")]);
+    let r = answer(MemFs::new(), &[], &[boot(""), late, service("helper.service", &[])]);
+    assert_eq!(findings(&r), ["unreachable: late.service"]);
+}
+
+#[test]
+fn a_program_may_be_created_before_it_runs_but_is_never_a_directory() {
+    let run = |program: &str| one_service("system", "", &[("ExecStart", &command(program, "no"))]);
+    let made = run("/run/made");
+    assert_eq!((made.outcome.as_str(), made.unsupported.len()), (OUTCOME_UNSUPPORTED, 1), "{made:?}");
+    assert_eq!(findings(&run("/etc/app")), ["cannot-start: a.service"]);
+}

@@ -11,6 +11,8 @@
 //! - A missing program, account or working directory fails the job like an assertion, except in
 //!   the `ExecStart=` of a `simple` or `idle` service: that job is done once the process is forked,
 //!   so what requires the unit still starts. What a command needs is in [`super::inputs`].
+//! - A timer, path or automount whose unit does not load fails its own start. One whose unit loads
+//!   and then cannot start does not, so that unit is judged as one that is set to start.
 //! - Ordering only matters between units one start pulls in together, so a cycle is reported with
 //!   a unit whose start runs into it.
 
@@ -106,6 +108,10 @@ const EVENT_UNITS: &[&str] = &[
 
 /// The targets a desktop session starts in the user manager (systemd.special(7)).
 const SESSION_UNITS: &[&str] = &["graphical-session-pre.target", "graphical-session.target", "xdg-desktop-autostart.target"];
+
+/// The unit types whose start fails when the unit they activate does not load. A socket's does too,
+/// and is reported as [`KIND_DANGLING_SOCKET`].
+const ACTIVATORS: [&str; 3] = [".timer", ".path", ".automount"];
 
 /// What starting a unit starts with it.
 const PULLS: [&str; 4] = ["Requires", "BindsTo", "Wants", "Upholds"];
@@ -398,6 +404,9 @@ impl<'a> Checker<'a, '_> {
         if name.ends_with(".socket") {
             needed.extend(self.accounts(inputs::socket_accounts(unit)).into_iter().map(|i| (Failure::Failed, i)));
         }
+        if ACTIVATORS.iter().any(|t| name.ends_with(t)) {
+            needed.extend(self.activated(unit).into_iter().map(|i| (Failure::Failed, i)));
+        }
         if !commands.is_empty() {
             needed.extend(inputs::environment_files(fs, unit).into_iter().map(|i| (Failure::Failed, i)));
         }
@@ -435,6 +444,13 @@ impl<'a> Checker<'a, '_> {
         if !unknown.is_empty() {
             self.unknown_inputs.insert(name, unknown);
         }
+    }
+
+    /// The units that `unit` activates, as something its own start needs.
+    fn activated(&self, unit: &Unit) -> Vec<Input> {
+        let loads = |n: &str| self.units.get(n).is_some_and(Unit::loaded);
+        let input = |n: &str| Input { key: "Triggers", value: n.into(), found: Ok(loads(n)), missing: "systemd cannot load it" };
+        unit.words("Triggers").map(input).collect()
     }
 
     /// Looks up `wanted`, each account once.
@@ -534,23 +550,63 @@ impl<'a> Checker<'a, '_> {
         })
     }
 
-    /// The units set to start: the enabled ones, and what the boot pulls in.
+    /// What `roots` pull in and activate, themselves included. A unit that cannot start activates
+    /// nothing; one whose conditions are outside the model may, and does so here only if `maybe`.
+    fn set_to_start(&self, roots: Vec<&'a str>, maybe: bool) -> BTreeSet<&'a str> {
+        let units = self.units;
+        graph::reach(roots, |n| {
+            let mut next = units.linked(n, &PULLS);
+            if !self.blocked.contains_key(n) && (maybe || !self.unknown.contains_key(n)) {
+                next.extend(units.linked(n, &["Triggers"]).into_iter().filter(|t| units.get(t).is_some_and(Unit::loaded)));
+            }
+            next
+        })
+    }
+
+    /// Whether `name`, which nobody enabled, is a fault when something starts it. A false condition
+    /// is none, nor is a wanted unit that is not installed.
+    fn faulty(&self, name: &str) -> bool {
+        let installed = self.units.get(name).is_some_and(|u| !u.absent());
+        installed && self.blocked.get(name).is_some_and(|b| b.failure != Failure::Skipped)
+    }
+
+    /// Lists the conditions outside the model that decide whether a unit which cannot start is
+    /// ever activated. `sure` are the units that are started whatever those conditions say.
+    fn undecided_activations(&mut self, maybe: &BTreeSet<&'a str>, sure: &BTreeSet<&'a str>) {
+        for name in maybe {
+            let Some(conditions) = self.unknown.get(name) else { continue };
+            let behind = self.set_to_start(self.units.linked(name, &["Triggers"]), true);
+            if behind.iter().any(|n| !sure.contains(n) && self.faulty(n)) {
+                for u in conditions {
+                    self.answer.unsupported(u.clone());
+                }
+            }
+        }
+    }
+
+    /// The units set to start: the enabled ones, and what they and the boot pull in or activate.
     fn starts(&mut self) {
         let units = self.units;
         let boot = units.id(BOOT_TARGET);
-        let pulled = graph::reach([boot], |n| units.linked(n, &PULLS));
+        let mut roots = vec![boot];
+        roots.extend(units.units.iter().filter(|(_, u)| u.enabled()).map(|(n, _)| n.as_str()));
+        let sure = self.set_to_start(roots.clone(), false);
+        let maybe = self.set_to_start(roots, true);
+        self.undecided_activations(&maybe, &sure);
         let started = self.started();
         let (mut absent, mut skipped, mut off) = (0, 0, 0);
         for (name, unit) in &units.units {
             let name = name.as_str();
-            if !unit.enabled() && !pulled.contains(name) {
+            if !maybe.contains(name) {
                 off += usize::from(unit.loaded());
+            } else if !sure.contains(name) && self.faulty(name) {
+                // Left to `undecided_activations`.
             } else if unit.absent() && name != boot {
                 absent += 1;
             } else if !unit.enabled() && self.blocked.get(name).is_some_and(|b| b.failure == Failure::Skipped) {
                 skipped += 1;
             } else {
-                self.start(name, unit, started.contains(name));
+                self.start(name, unit, started.contains(name) || !unit.enabled());
             }
         }
         let domain = self.domain;

@@ -48,7 +48,7 @@ finding() {
 }
 
 GRAPH_UNITS=(a.service b.service needs.service noprog.service noenv.service nodir.service nouser.service
-  lost.service gone.socket tray.service lines.service 'esc\x2dapp.service')
+  lost.service gone.socket broken.timer lone.timer tray.service lines.service 'esc\x2dapp.service')
 
 # user_unit <suffix> <line...>
 user_unit() {
@@ -69,6 +69,10 @@ graph_units() {
   user_unit noenv.service "${run[@]}" "EnvironmentFile=/opt/$NAME/none" '[Install]' 'WantedBy=default.target'
   user_unit nodir.service "${run[@]}" "WorkingDirectory=/opt/$NAME/none" '[Install]' 'WantedBy=default.target'
   user_unit nouser.service "${run[@]}" "User=$NAME-none" '[Install]' 'WantedBy=default.target'
+  # A timer whose service, which is not enabled, has no program, and one with no service at all.
+  user_unit broken.service '[Service]' "ExecStart=/opt/$NAME/none"
+  user_unit broken.timer '[Timer]' 'OnCalendar=yearly' '[Install]' 'WantedBy=timers.target'
+  user_unit lone.timer '[Timer]' 'OnCalendar=yearly' '[Install]' 'WantedBy=timers.target'
   # Sound ones: a desktop session's unit, line breaks in an argument, and an escaped name with a
   # drop-in.
   user_unit lines.service '[Service]' "ExecStart=-/opt/$NAME/none \"a\\n\\nRequires=$NAME-missing.service\"" \
@@ -89,7 +93,7 @@ remove_graph_units() {
     systemctl --user disable "$NAME-$u" >/dev/null 2>&1 || true
     rm -f "${USER_DIR:?}/${NAME:?}-$u"
   done
-  rm -f "${USER_DIR:?}/${NAME:?}-never.target"
+  rm -f "${USER_DIR:?}/${NAME:?}-never.target" "${USER_DIR:?}/${NAME:?}-broken.service"
   rm -rf "${USER_DIR:?}/${NAME:?}-esc\\x2dapp.service.d"
   systemctl --user daemon-reload || true
 }
@@ -140,12 +144,15 @@ host() {
   finding cycle "$NAME-a.service"
   finding cannot-start "$NAME-needs.service"
   local u
-  for u in noprog noenv nodir nouser; do finding cannot-start "$NAME-$u.service"; done
+  for u in noprog.service noenv.service nodir.service nouser.service broken.service lone.timer; do
+    finding cannot-start "$NAME-$u"
+  done
   jq -e '[(.witness.findings[].nodes[], .unsupported[].source) | select(test("-(tray|lines|esc)"))] == []' <<<"$OUT" >/dev/null ||
     fail "services check doubts a sound unit: $OUT"
   finding dangling-socket "$NAME-gone.socket"
   finding unreachable "$NAME-lost.service"
   if systemctl --user start "$NAME-needs.service" 2>/dev/null; then fail "systemd started $NAME-needs.service"; fi
+  if systemctl --user start "$NAME-lone.timer" 2>/dev/null; then fail "systemd started $NAME-lone.timer"; fi
   if systemctl --user start "$NAME-gone.socket" 2>/dev/null; then fail "systemd started $NAME-gone.socket"; fi
   remove_graph_units
   OUT=$("$SPECTRA" services check --json --domain user) || true

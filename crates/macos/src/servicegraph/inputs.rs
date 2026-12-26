@@ -111,14 +111,15 @@ fn program_exists(fs: &dyn Fs, unit: &Unit, program: &str) -> Result<bool, Strin
     if let Some(key) = set(unit, &ROOTS) {
         return Err(format!("{key}= gives the service another root, which is not modelled"));
     }
-    let exists = |path: &Path| there(fs, path, |_| true);
+    let is_program = |t: FileType| t != FileType::Dir;
     if !program.starts_with('/') {
-        let found = set(unit, &["ExecSearchPath"]).is_none() && SEARCH_PATH.iter().any(|d| exists(&Path::new(d).join(program)) == Ok(true));
+        let found = set(unit, &["ExecSearchPath"]).is_none()
+            && SEARCH_PATH.iter().any(|d| there(fs, &Path::new(d).join(program), is_program) == Ok(true));
         return if found { Ok(true) } else { Err("not an absolute path, nor a program in systemd's usual directories".into()) };
     }
-    match (exists(Path::new(program))?, set(unit, &MOUNTS)) {
-        (false, Some(key)) => Err(format!("missing on the host, but {key}= may provide it")),
-        (found, _) => Ok(found),
+    match (there_at_start(fs, program, is_program), set(unit, &MOUNTS)) {
+        (Ok(false), Some(key)) => Err(format!("missing on the host, but {key}= may provide it")),
+        (found, _) => found,
     }
 }
 
