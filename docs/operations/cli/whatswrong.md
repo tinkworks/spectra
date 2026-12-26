@@ -13,3 +13,6 @@ members; `--json` adds a `families` array. See
 `spectra whatswrong` adds the same attribution, such as `OSLogService (17874)
 busy, driven by CtrlProxyUITests-Runner (17649), launched by xcodebuild (17491)`,
 when the busiest process is over 80% CPU.
+
+On macOS the names from the process list are the kernel's names for the programs, as in [`spectra whois`](whois.md):
+`unknown` when it has none, never what `ps` lists, which can be any argument or environment variable.

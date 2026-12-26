@@ -14,7 +14,8 @@ use std::time::Duration;
 
 use spectra_base::gojson::{self, GoDuration};
 use spectra_host::helperclient::{EsEvent, EsSample, HelperError, eslog};
-use spectra_host::process::{self, CollectOptions, Skeleton};
+use spectra_host::outline;
+use spectra_host::process::{self, CollectOptions};
 use spectra_host::spawntrace::{self, Config, Event, KIND_EXIT, LOOP_THRESHOLD, OptionsError, POLLING_NOTE, Summary};
 
 use crate::api::{Cli, Ctx};
@@ -28,15 +29,19 @@ fn dur(d: i64) -> String {
     goconv::format_duration(GoDuration(d))
 }
 
+/// The process table a trace polls, with the kernel's names. A macOS process that ends while its table is
+/// read has none left.
+pub fn processes(ctx: &Ctx) -> Vec<process::Info> {
+    let os = ctx.os.resolve();
+    let mut procs = process::collect_all(&ctx.process_seams(os), &CollectOptions::default());
+    outline::name_by_kernel(os, &mut procs);
+    procs
+}
+
 /// Go's `spawntrace.Trace` over `ctx`'s seams (Go's `DefaultDeps`): a whole bounded trace in one
 /// document, keeping at most `max_events` events (0 keeps all). `opts` must already be valid.
 pub fn collect(ctx: &Ctx, opts: &Options, max_events: usize) -> Result<TraceReport, TraceError> {
-    let os = ctx.os.resolve();
-    // Spawn tracing needs only pid, ppid, command and start time: skip per-process libproc detail
-    // and the physical-memory lookup.
-    let source = Skeleton(ctx.processes.as_ref());
-    let seams = process::Seams { source: &source, ..ctx.process_seams(os) };
-    let procs = || process::collect_all(&seams, &CollectOptions::default());
+    let procs = || processes(ctx);
     let interrupted = || ctx.interrupt.raised();
     let deps = spawntrace::Deps {
         collect: &procs,
@@ -74,10 +79,7 @@ pub const COMMAND: Command = Command::new(
 pub fn run(cli: &mut Cli<'_>, args: &[String]) -> i32 {
     cli.ctx.interrupt.catch();
     let ctx = cli.ctx;
-    let os = ctx.os.resolve();
-    let source = Skeleton(ctx.processes.as_ref());
-    let seams = process::Seams { source: &source, ..ctx.process_seams(os) };
-    let procs = || process::collect_all(&seams, &CollectOptions::default());
+    let procs = || processes(ctx);
     let interrupted = || ctx.interrupt.raised();
     let hooks = Hooks { collect: &procs, interrupted: &interrupted, ctx, self_pid: ctx.system.pid() };
     run_with(cli, args, &hooks)

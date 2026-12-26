@@ -10,6 +10,7 @@ use spectra_base::clock::Clock;
 use spectra_base::gojson::{GoDuration, GoTime};
 use spectra_base::hostos::Kind;
 use spectra_base::proc::{Cmd, FakeRunner, Output, RunError, Runner, match_prefix};
+use spectra_host::outline;
 use spectra_host::process::{self, CollectOptions, Info as ProcessInfo};
 use spectra_host::sysinfo::power::{PowerState, collect_power};
 use spectra_host::sysload::{self, Load};
@@ -68,7 +69,10 @@ impl Source for HostSource {
     }
 
     fn procs(&self, ctx: &Ctx) -> Vec<ProcessInfo> {
-        process::collect_all(&ctx.process_seams(ctx.os.resolve()), &CollectOptions::default())
+        let os = ctx.os.resolve();
+        let mut procs = process::collect_all(&ctx.process_seams(os), &CollectOptions::default());
+        outline::name_by_kernel(os, &mut procs);
+        procs
     }
 
     fn cpus(&self) -> i64 {

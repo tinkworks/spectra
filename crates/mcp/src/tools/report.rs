@@ -21,7 +21,6 @@ use spectra_cli::flags::goconv;
 use spectra_cli::{devices, idle, load, measure, orphans, owner, spawns};
 use spectra_host::hostload::{self, resolve, resolve_roots};
 use spectra_host::owner::TargetKind;
-use spectra_host::process::{self, CollectOptions, Skeleton};
 use spectra_host::spawntrace::{self, TraceReport};
 
 use crate::args::{Arg, Args, Ty, decode_args};
@@ -327,12 +326,7 @@ pub(super) fn spawns_deadline(raw: Option<&RawValue>) -> Duration {
 /// Go's `spawntrace.Trace` over the call's seams (the CLI's `spawns::collect`), driven by the
 /// call's cancellation instead of Ctrl-C and reporting how far the trace is.
 fn trace(ctx: &Ctx, call: &CallCtx, opts: &spawns::Options) -> Result<TraceReport, spawntrace::TraceError> {
-    let os = ctx.os.resolve();
-    // Spawn tracing needs only pid, ppid, command and start time: skip per-process libproc detail
-    // and the physical-memory lookup.
-    let source = Skeleton(ctx.processes.as_ref());
-    let seams = process::Seams { source: &source, ..ctx.process_seams(os) };
-    let procs = || process::collect_all(&seams, &CollectOptions::default());
+    let procs = || spawns::processes(ctx);
     let interrupted = || call.is_cancelled();
     let format = |d: i64| goconv::format_duration(GoDuration(d));
     let deps = spawntrace::Deps {

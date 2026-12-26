@@ -434,6 +434,16 @@ fn no_command_shows_an_argument_as_a_name() {
     let collect = crate::daemon::collectors::process_collectors(&ctx).collect.expect("process.list is served");
     let served = collect(&CancelToken::new()).expect("rows");
     assert_eq!(served.iter().map(|p| p.command.as_str()).collect::<Vec<_>>(), ["launchd", "srv", "unknown"], "process.list");
+    // The desktop app links their rows to the process list by pid and name.
+    let names = |procs: &[Info]| procs.iter().map(|p| (p.pid, p.command.clone())).collect::<std::collections::BTreeMap<_, _>>();
+    assert_eq!(names(&crate::spawns::processes(&ctx)), names(&served), "spawns");
+    let whatswrong = crate::whatswrong::Source::procs(&crate::whatswrong::HostSource, &ctx);
+    assert_eq!(names(&whatswrong), names(&served), "whatswrong");
+    let ctx = Ctx { clock: Arc::new(spectra_base::clock::FakeClock::new("2026-05-03T00:00:00Z".parse().expect("now"))), ..ctx };
+    let day = crate::timeline::Options { since: GoDuration(24 * HOUR) };
+    let timeline =
+        String::from_utf8(spectra_base::gojson::to_vec(&crate::timeline::collect(&ctx, &day).timeline).expect("json")).expect("utf8");
+    assert!(timeline.contains("srv") && !timeline.contains("hunter2"), "timeline: {timeline}");
 }
 
 #[test]

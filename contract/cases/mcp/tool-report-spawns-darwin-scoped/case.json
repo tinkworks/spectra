@@ -8,6 +8,38 @@
     "os": "darwin",
     "page_size": 4096,
     "self_pid": 4242,
-    "step_ms": 1000
+    "step_ms": 1000,
+    "details": {
+      "1": {
+        "thread_count": 0,
+        "bsd_name": "launchd",
+        "executable_path": "/sbin/launchd"
+      },
+      "100": {
+        "thread_count": 0,
+        "bsd_name": "zsh",
+        "executable_path": "/bin/zsh"
+      },
+      "200": {
+        "thread_count": 0,
+        "bsd_name": "make",
+        "executable_path": "/usr/bin/make"
+      },
+      "210": {
+        "thread_count": 0,
+        "bsd_name": "sh",
+        "executable_path": "/bin/sh"
+      },
+      "211": {
+        "thread_count": 0,
+        "bsd_name": "cc",
+        "executable_path": "/usr/bin/cc"
+      },
+      "300": {
+        "thread_count": 0,
+        "bsd_name": "unrelated",
+        "executable_path": "/usr/bin/unrelated"
+      }
+    }
   }
 }

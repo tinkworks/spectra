@@ -8,7 +8,83 @@
     "--json"
   ],
   "cancel_at": 0,
-  "details": {},
+  "details": {
+    "1": {
+      "thread_count": 0,
+      "bsd_name": "launchd",
+      "executable_path": "/sbin/launchd"
+    },
+    "100": {
+      "thread_count": 0,
+      "bsd_name": "zsh",
+      "executable_path": "/bin/zsh"
+    },
+    "300": {
+      "thread_count": 0,
+      "bsd_name": "unrelated",
+      "executable_path": "/usr/bin/unrelated"
+    },
+    "600": {
+      "thread_count": 0,
+      "bsd_name": "tool00",
+      "executable_path": "/usr/bin/tool00"
+    },
+    "601": {
+      "thread_count": 0,
+      "bsd_name": "tool01",
+      "executable_path": "/usr/bin/tool01"
+    },
+    "602": {
+      "thread_count": 0,
+      "bsd_name": "tool02",
+      "executable_path": "/usr/bin/tool02"
+    },
+    "603": {
+      "thread_count": 0,
+      "bsd_name": "tool03",
+      "executable_path": "/usr/bin/tool03"
+    },
+    "604": {
+      "thread_count": 0,
+      "bsd_name": "tool04",
+      "executable_path": "/usr/bin/tool04"
+    },
+    "605": {
+      "thread_count": 0,
+      "bsd_name": "tool05",
+      "executable_path": "/usr/bin/tool05"
+    },
+    "606": {
+      "thread_count": 0,
+      "bsd_name": "tool06",
+      "executable_path": "/usr/bin/tool06"
+    },
+    "607": {
+      "thread_count": 0,
+      "bsd_name": "tool07",
+      "executable_path": "/usr/bin/tool07"
+    },
+    "608": {
+      "thread_count": 0,
+      "bsd_name": "tool08",
+      "executable_path": "/usr/bin/tool08"
+    },
+    "609": {
+      "thread_count": 0,
+      "bsd_name": "tool09",
+      "executable_path": "/usr/bin/tool09"
+    },
+    "610": {
+      "thread_count": 0,
+      "bsd_name": "tool10",
+      "executable_path": "/usr/bin/tool10"
+    },
+    "611": {
+      "thread_count": 0,
+      "bsd_name": "tool11",
+      "executable_path": "/usr/bin/tool11"
+    }
+  },
   "memory_bytes": 17179869184,
   "now": "2026-11-23T10:00:00Z",
   "os": "darwin",
