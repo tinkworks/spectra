@@ -26,7 +26,7 @@ use spectra_mcp::live::Timing;
 use spectra_mcp::protocol::Protocol;
 use spectra_mcp::tools::{self, Deps};
 use spectra_mcp::{Config, Registry};
-use spectra_store::store::Db;
+use spectra_store::store::{AlertMarkRow, AlertRow, Db};
 
 /// A host whose readings the test sets.
 #[derive(Default)]
@@ -76,21 +76,23 @@ impl Drop for Dir {
 struct Daemon {
     server: Server,
     svc: Arc<Service>,
+    /// The database `svc` reads, when [`Daemon::start`] opened it.
+    db: Option<Arc<Db>>,
     done: mpsc::Receiver<()>,
 }
 
 impl Daemon {
     fn start(dir: &Dir, script: &Arc<Script>) -> Daemon {
-        let db: Arc<dyn SampleStore> = Arc::new(Db::open(&dir.0.join(format!("w{}.db", rand_suffix()))).expect("database"));
+        let db = Arc::new(Db::open(&dir.0.join(format!("w{}.db", rand_suffix()))).expect("database"));
         let svc = Service::new(ServiceOptions {
             collector: Some(Arc::clone(script) as Arc<dyn Sampler>),
-            store: Some(db),
+            store: Some(Arc::clone(&db) as Arc<dyn SampleStore>),
             interval: Duration::from_secs(3600),
             ..ServiceOptions::default()
         });
         let server = Server::new(Options { paths: Paths::in_dir(&dir.str()), version: "dev".into(), ..Options::default() });
         register_methods(&server, &svc);
-        Daemon::run(server, svc, dir)
+        Daemon { db: Some(db), ..Daemon::run(server, svc, dir) }
     }
 
     fn run(server: Server, svc: Arc<Service>, dir: &Dir) -> Daemon {
@@ -102,7 +104,7 @@ impl Daemon {
         });
         let socket = Paths::in_dir(&dir.str()).socket;
         assert!(until(Duration::from_secs(5), || std::os::unix::net::UnixStream::connect(&socket).is_ok()), "daemon did not start");
-        Daemon { server, svc, done }
+        Daemon { server, svc, db: None, done }
     }
 
     fn tick(&self) {
@@ -223,6 +225,27 @@ fn the_alerts_tool_marks_changes_clears_filters_and_exports_alerts() {
 }
 
 #[test]
+fn the_alerts_tool_exports_at_most_a_hundred_alerts_without_a_limit() {
+    let (dir, script) = (Dir::new(), Arc::new(Script::default()));
+    let daemon = Daemon::start(&dir, &script);
+    let db = daemon.db.as_ref().expect("the daemon's database");
+    let at = spectra_base::gojson::GoTime::utc("2026-12-01T12:00:00Z".parse().expect("timestamp"));
+    let mark = AlertMarkRow { label: "noise".into(), by: "test".into(), at, note: String::new() };
+    for i in 0..101 {
+        let id = format!("a{i}");
+        db.upsert_alert(&AlertRow { id: id.clone(), state: "resolved".into(), fired_at: at, ..AlertRow::default() }).expect("upsert");
+        db.mark_alert(&id, Some(&mark)).expect("mark");
+    }
+    let reg = tools::registry(ctx(&dir, false));
+    for (args, want) in [(r#"{"action":"export"}"#, 100), (r#"{"action":"export","limit":101}"#, 101)] {
+        let (err, v) = call(&reg, "alerts", args);
+        assert!(!err, "{v}");
+        assert_eq!(v["raw"].as_array().map(Vec::len), Some(want), "{args}");
+    }
+    daemon.stop();
+}
+
+#[test]
 fn the_alerts_tool_refuses_a_bad_mark_and_an_unknown_alert() {
     let (dir, script) = (Dir::new(), Arc::new(Script::default()));
     script.set(1.5, "critical");
@@ -241,10 +264,22 @@ fn the_alerts_tool_refuses_a_bad_mark_and_an_unknown_alert() {
         (r#"{"action":"mark","mark":"noise"}"#.to_string(), "id is required for mark"),
         (r#"{"mark":"maybe"}"#.to_string(), "mark must be useful, noise, marked, or unmarked"),
         (r#"{"action":"export","mark":"unmarked"}"#.to_string(), "mark must be useful, noise, or marked"),
+        (r#"{"id":"x"}"#.to_string(), "id does not apply to list"),
+        (r#"{"action":"export","id":"x"}"#.to_string(), "id does not apply to export"),
+        (r#"{"action":"ack","id":"x","mark":"noise"}"#.to_string(), "mark does not apply to ack"),
+        (r#"{"action":"unmark","id":"x","mark":"noise"}"#.to_string(), "mark does not apply to unmark"),
+        (r#"{"note":"n"}"#.to_string(), "note does not apply to list"),
+        (r#"{"action":"unmark","id":"x","by":"me"}"#.to_string(), "by does not apply to unmark"),
+        (r#"{"action":"mark","id":"x","mark":"noise","nota":"n"}"#.to_string(), "unknown argument \"nota\""),
+        (format!(r#"{{"action":"mark","id":"x","mark":"noise","by":"{}"}}"#, "b".repeat(281)), "by must be at most 280 characters"),
     ] {
         let (err, v) = call(&reg, "alerts", &args);
-        assert!(err && v.as_str().unwrap_or_default().contains(want), "{args}: {v}");
+        let text = v.as_str().or(v["message"].as_str()).unwrap_or_default();
+        assert!(err && text.contains(want), "{args}: {v}");
     }
+    // Absent, `null` and empty are the same, and a key matches in any case, as for every tool.
+    let (err, v) = call(&reg, "alerts", r#"{"Action":"list","id":"","mark":"","note":"","by":null}"#);
+    assert!(!err && v["raw"].as_array().is_some_and(|a| a.len() == 1), "{v}");
     daemon.stop();
 }
 

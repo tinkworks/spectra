@@ -189,6 +189,8 @@ pub struct Service {
     pub(super) base_interval: Duration,
     pub(super) core: Mutex<Core>,
     sample_mu: Mutex<()>,
+    /// Held from a mark's store write until the engine has it, so both see marks in one order.
+    mark_mu: Mutex<()>,
     maint: Mutex<Maint>,
     pub(super) sustained: Mutex<Option<SustainedState>>,
     pub(super) jvm: Option<JvmSampler>,
@@ -292,6 +294,7 @@ impl Service {
                 cpu_history: Vec::new(),
             }),
             sample_mu: Mutex::new(()),
+            mark_mu: Mutex::new(()),
             maint: Mutex::new(Maint::default()),
             sustained: Mutex::new(None),
             jvm: None,
@@ -607,6 +610,7 @@ impl Service {
     /// Marks alert `id` `label` (`useful` or `noise`) for `by`, replacing an earlier mark, or
     /// clears its mark when `label` is empty. A missing alert is [`StoreError::not_found`].
     pub fn mark(&self, id: &str, label: &str, by: &str, note: &str) -> StoreResult<Alert> {
+        let _guard = lock(&self.mark_mu);
         let at = GoTime::utc(self.clock.now());
         let mark = (!label.is_empty()).then(|| AlertMarkRow { label: label.to_string(), by: by.to_string(), at, note: note.to_string() });
         let row = self.store().map_err(super::store::StoreError::new)?.mark_alert(id, mark.as_ref())?;

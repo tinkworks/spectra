@@ -161,7 +161,7 @@ Start the local service with `spectra daemon start` or install it with
 | Tool | Parameters | Result |
 | --- | --- | --- |
 | `host_health` | `samples` (0–240, optional) | Current host sample, active alerts, and optional recent samples |
-| `alerts` | `action` (`list`, `ack`, `mark`, `unmark` or `export`), `state` (`firing`, `resolved`, `all`), `limit`, `id` for ack, mark and unmark, `mark` (`useful` or `noise` to mark; `useful`, `noise`, `marked` or `unmarked` to filter a list; `useful`, `noise` or `marked` to export), `note` and `by` (default `mcp`) for mark | Alert list, the acknowledged or marked alert, or the marked alerts with their sample windows (as `spectra alerts export`) |
+| `alerts` | `action` (`list`, `ack`, `mark`, `unmark` or `export`), `state` (`firing`, `resolved`, `all`), `limit`, `id` for ack, mark and unmark, `mark` (`useful` or `noise` to mark; `useful`, `noise`, `marked` or `unmarked` to filter a list; `useful`, `noise` or `marked` to export), `note` and `by` (default `mcp`; at most 280 characters each) for mark; an argument the action does not take is refused | Alert list, the acknowledged or marked alert, or the marked alerts with their sample windows (as `spectra alerts export`) |
 | `process` | `operation: "history"`, `pid`, optional `limit` | Recent metrics for the PID |
 
 The `host_health` and `alerts` tools return a structured tool error with a

@@ -120,6 +120,9 @@ pub(super) fn mark_rpc(svc: &Service, req: &Request) -> HandlerResult {
     if note.chars().count() > spectra_store::store::MARK_NOTE_MAX {
         return Err(HandlerError::invalid_params(format!("note must be at most {} characters", spectra_store::store::MARK_NOTE_MAX)));
     }
+    if by.chars().count() > spectra_store::store::MARK_BY_MAX {
+        return Err(HandlerError::invalid_params(format!("by must be at most {} characters", spectra_store::store::MARK_BY_MAX)));
+    }
     let (by, note) =
         if mark.is_empty() { (String::new(), String::new()) } else { (if by.is_empty() { "rpc".to_string() } else { by }, note) };
     match svc.mark(&id, &mark, &by, &note) {
