@@ -89,7 +89,7 @@ mkdir "$work/fake"
 printf '#!/bin/sh\nexit 22\n' >"$work/fake/curl"
 chmod +x "$work/fake/curl"
 TLALA='' PATH="$work/fake:$PATH" RETRY_DELAYS=0 TLA_TOOLS_DIR="$work/tools" \
-  expect tool-missing 2 'no tlala: tlala 0.1.1 could not be fetched' MCPublishCrates
+  expect tool-missing 2 'no tlala: tlala 0.1.2 could not be fetched' MCPublishCrates
 copy tool-replaced
 printf '#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done\necho other >"$2"\n' >"$work/fake/curl"
 TLALA='' PATH="$work/fake:$PATH" RETRY_DELAYS=0 TLA_TOOLS_DIR="$work/tools" \
