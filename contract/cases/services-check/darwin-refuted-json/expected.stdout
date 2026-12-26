@@ -1,0 +1,101 @@
+{
+  "outcome": "refuted",
+  "question": "services",
+  "witness": {
+    "findings": [
+      {
+        "kind": "cannot-start",
+        "domain": "system",
+        "nodes": [
+          "com.example.gone"
+        ],
+        "reason": "/opt/gone/bin/gone does not exist"
+      },
+      {
+        "kind": "unreachable",
+        "domain": "system",
+        "nodes": [
+          "com.example.idle"
+        ],
+        "reason": "its plist has no start condition; only launchctl kickstart starts it"
+      },
+      {
+        "kind": "dangling-socket",
+        "domain": "system",
+        "nodes": [
+          "com.example.sock"
+        ],
+        "reason": "its sockets start a program that cannot run: /opt/gone/bin/sockd does not exist"
+      },
+      {
+        "kind": "unreachable",
+        "domain": "system",
+        "nodes": [
+          "com.example.wait"
+        ],
+        "reason": "its only start condition is never met: com.example.removed is not an enabled job"
+      },
+      {
+        "kind": "cycle",
+        "domain": "system",
+        "nodes": [
+          "com.example.ping",
+          "com.example.pong"
+        ],
+        "path": [
+          "com.example.ping",
+          "com.example.pong",
+          "com.example.ping"
+        ],
+        "reason": "each job starts only while the next is running, so none ever starts"
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "source": "/Library/LaunchDaemons/com.example.gone.plist",
+      "text": "Program=/opt/gone/bin/gone"
+    },
+    {
+      "source": "/Library/LaunchDaemons/com.example.idle.plist",
+      "text": "Label=com.example.idle"
+    },
+    {
+      "source": "/Library/LaunchDaemons/com.example.sock.plist",
+      "text": "Program=/opt/gone/bin/sockd"
+    },
+    {
+      "source": "/Library/LaunchDaemons/com.example.sock.plist",
+      "text": "Sockets=map[Listeners:map[SockServiceName:8080]]"
+    },
+    {
+      "source": "/Library/LaunchDaemons/com.example.wait.plist",
+      "text": "KeepAlive=map[OtherJobEnabled:map[com.example.removed:true]]"
+    },
+    {
+      "source": "/Library/LaunchDaemons/com.example.ping.plist",
+      "text": "KeepAlive=map[OtherJobActive:map[com.example.pong:true]]"
+    },
+    {
+      "source": "/Library/LaunchDaemons/com.example.pong.plist",
+      "text": "KeepAlive=map[OtherJobActive:map[com.example.ping:true]]"
+    }
+  ],
+  "unsupported": [
+    {
+      "construct": "KeepAlive.NetworkState",
+      "source": "/Library/LaunchDaemons/com.example.net.plist",
+      "reason": "whether it starts the job in the first place is not modelled"
+    }
+  ],
+  "skipped": [
+    {
+      "what": "1 system job",
+      "reason": "disabled"
+    },
+    {
+      "what": "1 system job",
+      "reason": "under /System/Library, part of macOS; --include-apple checks them too"
+    }
+  ]
+}

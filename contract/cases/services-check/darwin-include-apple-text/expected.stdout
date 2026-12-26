@@ -1,0 +1,8 @@
+refuted: some services cannot start as configured
+  cannot-start     system  com.apple.x
+      /usr/libexec/x does not exist
+  unreachable      system  com.apple.x
+      its plist has no start condition; only launchctl kickstart starts it
+Evidence:
+  /System/Library/LaunchDaemons/com.apple.x.plist: Program=/usr/libexec/x
+  /System/Library/LaunchDaemons/com.apple.x.plist: Label=com.apple.x

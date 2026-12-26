@@ -1,5 +1,6 @@
 //! - `startup/` and `startup-system/`: `spectra startup`, and its privileged-helper path answered from
 //!   `helper.json`.
+//! - `services-check/`: `spectra services check`, which needs the same recorded identity.
 
 use std::sync::Arc;
 
@@ -34,6 +35,14 @@ fn startup_ctx(case: &Case) -> (Ctx, Vec<String>) {
 #[test]
 fn startup_matches_go_through_dispatch() {
     replay_cases("startup", 57, &startup_ctx);
+}
+
+/// `spectra services check`, JSON and text, on launchd job plists and on systemd units as
+/// `systemctl show` prints them: every kind of finding, a proved answer, a manager that does not
+/// answer, the Apple jobs, and usage errors.
+#[test]
+fn services_check_matches_through_dispatch() {
+    replay_cases("services-check", 12, &startup_ctx);
 }
 
 /// A `startup-system` case's terminal and its input.

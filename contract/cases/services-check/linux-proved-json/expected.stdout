@@ -1,0 +1,12 @@
+{
+  "outcome": "proved",
+  "question": "services",
+  "evidence": [],
+  "unsupported": [],
+  "skipped": [
+    {
+      "what": "1 system unit",
+      "reason": "wanted, but not installed or masked: systemd starts without them"
+    }
+  ]
+}

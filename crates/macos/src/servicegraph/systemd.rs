@@ -1,0 +1,522 @@
+//! systemd's units as a graph. The dependencies come from `systemctl show`, which has already
+//! merged unit files, drop-ins, `.wants` directories and implicit dependencies; conditions and
+//! `[Install]` come from the unit files. Checked against systemd 255:
+//!
+//! - A start is refused when a unit it `Requires=`, `BindsTo=` or `Requisite=` is missing, masked
+//!   or does not load.
+//! - A false condition skips the unit. What only `Requires=` it still starts; what is bound to it
+//!   and ordered after it, or has it as `Requisite=`, does not. A false assertion fails the job,
+//!   and with it everything that requires the unit and is ordered after it. Without the ordering
+//!   that depends on which job runs first, so only the unit with the assertion is reported.
+//! - Ordering only matters between units one start pulls in together, so a cycle is reported with
+//!   a unit whose start runs into it.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use spectra_base::proc::{self, Cmd, RunError};
+
+use super::conditions::{self, Setting, Verdict};
+use super::graph::{self, Edges};
+use super::{Answer, Evidence, Finding, KIND_CANNOT_START, KIND_CYCLE, KIND_DANGLING_SOCKET, KIND_UNREACHABLE, Unsupported};
+use crate::services::systemd::{Properties, SYSTEMCTL, parse_list_unit_files, parse_list_units, parse_show};
+use crate::startup::Deps;
+
+/// The unit types in the graph. Devices and scopes are left out: nothing on disk defines them.
+const TYPES: [&str; 9] = ["service", "socket", "target", "timer", "path", "mount", "automount", "swap", "slice"];
+
+pub(super) const PROPERTIES: &str = "--property=Id,Names,LoadState,ActiveState,UnitFileState,FragmentPath,DropInPaths,ConditionResult,AssertResult,\
+Requires,Requisite,BindsTo,Wants,Upholds,OnFailure,OnSuccess,After,Triggers,Accept";
+
+/// How many units one `systemctl show` is asked for, to stay clear of the argument size limit.
+const SHOW_CHUNK: usize = 500;
+
+const BOOT_TARGET: &str = "default.target";
+
+/// Units that systemd, logind or udev's own rules start on an event, not as part of the boot
+/// (systemd.special(7)).
+const EVENT_UNITS: &[&str] = &[
+    "bluetooth.target",
+    "ctrl-alt-del.target",
+    "emergency.target",
+    "exit.target",
+    "final.target",
+    "halt.target",
+    "hibernate.target",
+    "hybrid-sleep.target",
+    "kbrequest.target",
+    "kexec.target",
+    "poweroff.target",
+    "printer.target",
+    "reboot.target",
+    "rescue.target",
+    "shutdown.target",
+    "sigpwr.target",
+    "sleep.target",
+    "smartcard.target",
+    "soft-reboot.target",
+    "sound.target",
+    "suspend-then-hibernate.target",
+    "suspend.target",
+    "umount.target",
+    "usb-gadget.target",
+];
+
+/// What starting a unit starts with it.
+const PULLS: [&str; 4] = ["Requires", "BindsTo", "Wants", "Upholds"];
+
+struct Unit {
+    props: Properties,
+}
+
+impl Unit {
+    fn first(&self, key: &str) -> &str {
+        self.props.get(key).and_then(|v| v.first()).map_or("", String::as_str)
+    }
+
+    fn words(&self, key: &str) -> impl Iterator<Item = &str> {
+        self.props.get(key).into_iter().flatten().flat_map(|v| v.split_whitespace())
+    }
+
+    fn loaded(&self) -> bool {
+        self.first("LoadState") == "loaded"
+    }
+
+    /// Missing or masked: not there to start, by nobody's mistake or by an administrator's choice.
+    fn absent(&self) -> bool {
+        matches!(self.first("LoadState"), "not-found" | "masked")
+    }
+
+    fn enabled(&self) -> bool {
+        matches!(self.first("UnitFileState"), "enabled" | "enabled-runtime")
+    }
+
+    /// systemd itself has seen the unit's conditions hold on this host.
+    fn has_started(&self) -> bool {
+        matches!(self.first("ActiveState"), "active" | "reloading" | "refreshing")
+            || (self.first("ConditionResult") == "yes" && self.first("AssertResult") == "yes")
+    }
+
+    fn files(&self) -> Vec<String> {
+        [self.first("FragmentPath")].into_iter().filter(|p| !p.is_empty()).chain(self.words("DropInPaths")).map(String::from).collect()
+    }
+}
+
+/// How a unit that cannot start fails, which decides what else it stops.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Failure {
+    /// systemd refuses the start before anything runs.
+    Refused,
+    /// Its job fails.
+    Failed,
+    /// A false condition: skipped, and its job counts as done.
+    Skipped,
+}
+
+struct Blocked {
+    failure: Failure,
+    reason: String,
+    evidence: Vec<Evidence>,
+}
+
+/// One manager's units by their main name.
+struct Units {
+    units: BTreeMap<String, Unit>,
+    /// Every other name a unit goes by.
+    aliases: BTreeMap<String, String>,
+    /// The template files (`name@.service`).
+    templates: BTreeSet<String>,
+}
+
+impl Units {
+    fn id<'a>(&'a self, name: &'a str) -> &'a str {
+        self.aliases.get(name).map_or(name, String::as_str)
+    }
+
+    fn get(&self, name: &str) -> Option<&Unit> {
+        self.units.get(self.id(name))
+    }
+
+    /// The units `keys` name on a loaded `unit`, by main name.
+    fn linked<'a>(&'a self, unit: &'a str, keys: &[&str]) -> Vec<&'a str> {
+        let Some(u) = self.units.get(unit).filter(|u| u.loaded()) else { return Vec::new() };
+        keys.iter().flat_map(|k| u.words(k)).map(|n| self.id(n)).collect()
+    }
+
+    /// The loaded units one start of `root` pulls in, `root` included.
+    fn transaction<'a>(&'a self, root: &'a str) -> BTreeSet<&'a str> {
+        let mut all = graph::reach([root], |n| self.linked(n, &PULLS));
+        all.retain(|n| self.units.get(*n).is_some_and(Unit::loaded));
+        all
+    }
+
+    /// Which unit waits for which.
+    fn ordering(&self) -> Edges<'_> {
+        self.units.keys().map(|n| (n.as_str(), self.linked(n, &["After"]).into_iter().collect())).collect()
+    }
+}
+
+pub fn check(deps: &Deps<'_>, domain: &str, answer: &mut Answer) {
+    let units = match collect(deps, domain) {
+        Ok(u) => u,
+        Err(u) => return answer.unsupported(u),
+    };
+    let mut c = Checker { deps, domain, units: &units, blocked: BTreeMap::new(), unknown: BTreeMap::new(), answer };
+    c.cycles();
+    c.judge_conditions();
+    c.spread_failures();
+    c.starts();
+    c.sockets();
+}
+
+fn systemctl(deps: &Deps<'_>, domain: &str, args: &[&str]) -> Result<Vec<u8>, Unsupported> {
+    let scope = (domain == "user").then_some("--user");
+    let cmd = Cmd::new(SYSTEMCTL, scope.into_iter().chain(args.iter().copied()));
+    proc::output(deps.runner.as_ref(), &cmd).map_err(|e| Unsupported {
+        construct: format!("the {domain} systemd manager"),
+        source: format!("systemctl {}", args[0]),
+        line: 0,
+        // The message without the command line, which can name every unit.
+        reason: match e {
+            RunError::Exit { code, stderr, .. } => format!("exited {code}: {stderr}"),
+            RunError::Spawn { source, .. } | RunError::Io { source, .. } => source.to_string(),
+            other => other.to_string(),
+        },
+    })
+}
+
+fn collect(deps: &Deps<'_>, domain: &str) -> Result<Units, Unsupported> {
+    let types = format!("--type={}", TYPES.join(","));
+    let loaded = systemctl(deps, domain, &["list-units", "--all", &types, "--output=json", "--no-pager"])?;
+    let on_disk = systemctl(deps, domain, &["list-unit-files", &types, "--output=json", "--no-pager"])?;
+    let mut wanted: BTreeSet<String> = parse_list_units(&loaded).into_iter().chain(parse_list_unit_files(&on_disk)).collect();
+    wanted.insert(BOOT_TARGET.into());
+    let mut found = Units { units: BTreeMap::new(), aliases: BTreeMap::new(), templates: BTreeSet::new() };
+    let mut asked: BTreeSet<String> = BTreeSet::new();
+    // Units name others that neither listing has; ask until nothing new turns up.
+    loop {
+        let (templates, names): (Vec<String>, Vec<String>) =
+            wanted.into_iter().filter(|n| in_graph(n) && !asked.contains(n)).partition(|n| is_template(n));
+        found.templates.extend(templates);
+        if names.is_empty() {
+            return Ok(found);
+        }
+        wanted = BTreeSet::new();
+        for chunk in names.chunks(SHOW_CHUNK) {
+            let mut args = vec!["show", PROPERTIES, "--no-pager", "--"];
+            args.extend(chunk.iter().map(String::as_str));
+            for props in parse_show(&systemctl(deps, domain, &args)?) {
+                wanted.extend(found.add(Unit { props }));
+            }
+        }
+        asked.extend(names);
+    }
+}
+
+impl Units {
+    /// Files `unit` under its name and returns the names it refers to.
+    fn add(&mut self, unit: Unit) -> Vec<String> {
+        let id = unit.first("Id").to_string();
+        if id.is_empty() {
+            return Vec::new();
+        }
+        self.aliases.extend(unit.words("Names").filter(|n| *n != id).map(|n| (n.to_string(), id.clone())));
+        let keys = PULLS.iter().chain(&["Requisite", "OnFailure", "OnSuccess", "Triggers"]);
+        let refs = keys.flat_map(|k| unit.words(k)).map(String::from).collect();
+        self.units.insert(id, unit);
+        refs
+    }
+}
+
+fn in_graph(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(stem, kind)| !stem.is_empty() && TYPES.contains(&kind))
+}
+
+fn is_template(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(stem, _)| stem.ends_with('@'))
+}
+
+struct Checker<'a, 'd> {
+    deps: &'a Deps<'d>,
+    domain: &'a str,
+    units: &'a Units,
+    blocked: BTreeMap<&'a str, Blocked>,
+    /// Units whose conditions are outside the model.
+    unknown: BTreeMap<&'a str, Vec<Unsupported>>,
+    answer: &'a mut Answer,
+}
+
+fn shown(unit: &str, key: &str, value: &str) -> Evidence {
+    Evidence { source: format!("systemctl show {unit}"), text: format!("{key}={value}"), ..Evidence::default() }
+}
+
+impl<'a> Checker<'a, '_> {
+    fn report(&mut self, kind: &str, nodes: Vec<&str>, path: Vec<&str>, reason: String, evidence: Vec<Evidence>) {
+        let own = |names: Vec<&str>| names.into_iter().map(String::from).collect();
+        let finding = Finding { kind: kind.into(), domain: self.domain.into(), nodes: own(nodes), path: own(path), reason };
+        self.answer.finding(finding, evidence);
+    }
+
+    /// One cycle for each knot in the ordering that some start runs into, the boot's first.
+    fn cycles(&mut self) {
+        let ordering = self.units.ordering();
+        let boot = self.units.id(BOOT_TARGET);
+        for knot in graph::cyclic_groups(&ordering) {
+            let knot = graph::restrict(&ordering, &knot);
+            let roots = std::iter::once(boot).chain(self.units.units.keys().map(String::as_str));
+            let hit = roots.into_iter().find_map(|root| {
+                let edges = graph::restrict(&knot, &self.units.transaction(root));
+                let group = graph::cyclic_groups(&edges).into_iter().next()?;
+                Some((root, graph::shortest_cycle(&edges, &group)))
+            });
+            let Some((root, path)) = hit else { continue };
+            let evidence = path.windows(2).map(|w| shown(w[0], "After", w[1])).collect();
+            let reason =
+                format!("starting {root} pulls in units that each wait for the next; systemd drops one of them or refuses the start");
+            self.report(KIND_CYCLE, path[..path.len() - 1].to_vec(), path.clone(), reason, evidence);
+        }
+    }
+
+    /// Fills `blocked` and `unknown` with what each unit's own state and conditions say.
+    fn judge_conditions(&mut self) {
+        for (name, unit) in &self.units.units {
+            if !unit.loaded() {
+                let state = unit.first("LoadState");
+                let reason = format!("systemd cannot load it (LoadState={state})");
+                let evidence = vec![shown(name, "LoadState", state)];
+                self.blocked.insert(name, Blocked { failure: Failure::Refused, reason, evidence });
+            } else if !unit.has_started() {
+                self.judge_unit(name, unit);
+            }
+        }
+    }
+
+    fn judge_unit(&mut self, name: &'a str, unit: &Unit) {
+        let fs = self.deps.fs.as_ref();
+        let verdict = conditions::read(fs, &unit.files()).map_or_else(|u| Verdict::Unknown(vec![u]), |s| conditions::judge(fs, &s));
+        match verdict {
+            Verdict::Holds => {}
+            Verdict::Unknown(u) => {
+                self.unknown.insert(name, u);
+            }
+            Verdict::Fails { assert, settings } => {
+                let texts: Vec<String> = settings.iter().map(Setting::text).collect();
+                let failure = if assert { Failure::Failed } else { Failure::Skipped };
+                let reason = format!("{} is false on this host", texts.join(" or "));
+                self.blocked.insert(name, Blocked { failure, reason, evidence: settings.iter().map(Setting::evidence).collect() });
+            }
+        }
+    }
+
+    /// The dependency that keeps `unit` from starting, given what is blocked so far.
+    fn blocking(&self, name: &str, unit: &'a Unit) -> Option<(Failure, &'static str, &'a str)> {
+        let after: BTreeSet<&str> = unit.words("After").map(|n| self.units.id(n)).collect();
+        for key in ["Requires", "BindsTo", "Requisite"] {
+            for dep in unit.words(key) {
+                let id = self.units.id(dep);
+                let Some(b) = self.blocked.get(id).filter(|_| id != name) else { continue };
+                let stops = match b.failure {
+                    Failure::Refused => return Some((Failure::Refused, key, id)),
+                    Failure::Failed => key == "Requisite" || after.contains(id),
+                    Failure::Skipped => key == "Requisite" || (key == "BindsTo" && after.contains(id)),
+                };
+                if stops {
+                    return Some((Failure::Failed, key, id));
+                }
+            }
+        }
+        None
+    }
+
+    /// Carries failures along the requirements until nothing changes. A unit already blocked is
+    /// looked at again only when its start would now be refused outright.
+    fn spread_failures(&mut self) {
+        loop {
+            let mut found = Vec::new();
+            for (name, unit) in self.units.units.iter().filter(|(_, u)| u.loaded()) {
+                let before = self.blocked.get(name.as_str()).map(|b| b.failure);
+                let Some((failure, key, dep)) = self.blocking(name, unit) else { continue };
+                if before.is_none() || (failure == Failure::Refused && before != Some(Failure::Refused)) {
+                    found.push((name.as_str(), failure, key, dep));
+                }
+            }
+            if found.is_empty() {
+                return;
+            }
+            for (name, failure, key, dep) in found {
+                let cause = &self.blocked[dep];
+                let mut evidence = vec![shown(name, key, dep)];
+                evidence.extend(cause.evidence.iter().cloned());
+                let reason = format!("{key}={dep}, which cannot start: {}", cause.reason);
+                self.blocked.insert(name, Blocked { failure, reason, evidence });
+            }
+        }
+    }
+
+    /// Everything that boot, an event or an activation can start.
+    fn started(&self) -> BTreeSet<&'a str> {
+        let units = self.units;
+        let mut roots: Vec<&str> = vec![units.id(BOOT_TARGET)];
+        roots.extend(EVENT_UNITS.iter().map(|n| units.id(n)));
+        let bus = dbus_units(self.deps, self.domain);
+        roots.extend(units.units.keys().map(String::as_str).filter(|n| bus.iter().any(|b| units.id(b) == *n)));
+        graph::reach(roots, |n| {
+            let mut next = units.linked(n, &PULLS);
+            next.extend(units.linked(n, &["OnFailure", "OnSuccess"]));
+            if !self.blocked.contains_key(n) {
+                next.extend(units.linked(n, &["Triggers"]));
+            }
+            next
+        })
+    }
+
+    /// The units set to start: the enabled ones, and what the boot pulls in.
+    fn starts(&mut self) {
+        let units = self.units;
+        let boot = units.id(BOOT_TARGET);
+        let pulled = graph::reach([boot], |n| units.linked(n, &PULLS));
+        let started = self.started();
+        let (mut absent, mut skipped, mut off) = (0, 0, 0);
+        for (name, unit) in &units.units {
+            let name = name.as_str();
+            if !unit.enabled() && !pulled.contains(name) {
+                off += usize::from(unit.loaded());
+            } else if unit.absent() && name != boot {
+                absent += 1;
+            } else if !unit.enabled() && self.blocked.get(name).is_some_and(|b| b.failure == Failure::Skipped) {
+                skipped += 1;
+            } else {
+                self.start(name, unit, started.contains(name));
+            }
+        }
+        let domain = self.domain;
+        self.answer.skip(off, &format!("{domain} unit"), "neither enabled nor pulled in by the boot target");
+        self.answer.skip(absent, &format!("{domain} unit"), "wanted, but not installed or masked: systemd starts without them");
+        self.answer.skip(skipped, &format!("{domain} unit"), "pulled in without being enabled, and skipped by their own condition");
+    }
+
+    fn start(&mut self, name: &'a str, unit: &Unit, started: bool) {
+        if let Some(b) = self.blocked.get(name) {
+            let (reason, evidence) = (b.reason.clone(), b.evidence.clone());
+            self.report(KIND_CANNOT_START, vec![name], Vec::new(), reason, evidence);
+        } else {
+            self.unanswered(name, unit);
+        }
+        if !started && unit.loaded() {
+            self.unreachable(name, unit);
+        }
+    }
+
+    /// Lists the conditions outside the model that decide whether `name` can start.
+    fn unanswered(&mut self, name: &'a str, unit: &Unit) {
+        let units = self.units;
+        let needed = graph::reach([name], |n| {
+            let Some(u) = units.units.get(n) else { return Vec::new() };
+            let after: BTreeSet<&str> = u.words("After").map(|x| units.id(x)).collect();
+            let mut next = units.linked(n, &["Requisite"]);
+            next.extend(units.linked(n, &["Requires", "BindsTo"]).into_iter().filter(|d| after.contains(d)));
+            next
+        });
+        for n in needed {
+            if n == name && !unit.enabled() {
+                continue;
+            }
+            for u in self.unknown.get(n).cloned().unwrap_or_default() {
+                self.answer.unsupported(u);
+            }
+        }
+    }
+
+    fn unreachable(&mut self, name: &str, unit: &Unit) {
+        let settings = match conditions::read(self.deps.fs.as_ref(), &unit.files()) {
+            Ok(s) => s,
+            Err(u) => return self.answer.unsupported(u),
+        };
+        let hooks: Vec<&Setting> = settings
+            .iter()
+            .filter(|s| s.section == "Install" && matches!(s.key.as_str(), "WantedBy" | "RequiredBy" | "UpheldBy") && !s.value.is_empty())
+            .collect();
+        if hooks.iter().flat_map(|s| s.value.split_whitespace()).any(|w| w.ends_with(".device")) {
+            return self.answer.skip(1, &format!("{} unit", self.domain), &format!("{name} is started when its device appears"));
+        }
+        let mut evidence = vec![shown(name, "UnitFileState", unit.first("UnitFileState"))];
+        let pullers: Vec<&str> =
+            self.units.units.keys().map(String::as_str).filter(|p| *p != name && self.units.linked(p, &PULLS).contains(&name)).collect();
+        let reason = if pullers.is_empty() {
+            evidence.extend(hooks.iter().map(|s| s.evidence()));
+            "enabled, but no unit pulls it in and nothing activates it".to_string()
+        } else {
+            evidence.extend(pullers.iter().filter_map(|p| self.pull_evidence(p, name)));
+            format!("enabled, but pulled in only by {}, which neither the boot target nor an activation starts", pullers.join(" "))
+        };
+        self.report(KIND_UNREACHABLE, vec![name], Vec::new(), reason, evidence);
+    }
+
+    /// Which setting of `puller` starts `name`.
+    fn pull_evidence(&self, puller: &str, name: &str) -> Option<Evidence> {
+        PULLS.iter().find(|k| self.units.linked(puller, &[*k]).contains(&name)).map(|k| shown(puller, k, name))
+    }
+
+    /// The sockets something starts. A distribution also ships sockets for services it leaves to
+    /// others (syslog.socket), hooked to nothing.
+    fn sockets(&mut self) {
+        let started = self.started();
+        let used = |n: &str, u: &Unit| u.loaded() && (u.enabled() || u.first("ActiveState") == "active" || started.contains(n));
+        for (name, unit) in self.units.units.iter().filter(|(n, u)| n.ends_with(".socket") && used(n, u)) {
+            if unit.first("Accept") == "yes" {
+                self.accepting_socket(name);
+                continue;
+            }
+            let services: Vec<&str> = unit.words("Triggers").collect();
+            if services.is_empty() {
+                self.answer.unsupported(Unsupported {
+                    construct: format!("the service of {name}"),
+                    source: format!("systemctl show {name}"),
+                    line: 0,
+                    reason: "Triggers= is empty".into(),
+                });
+            }
+            for service in services {
+                let state = self.units.get(service).map_or("not-found", |u| u.first("LoadState"));
+                if state != "loaded" {
+                    let evidence = vec![shown(name, "Triggers", service), shown(service, "LoadState", state)];
+                    let reason = format!("activates {service}, which systemd cannot load (LoadState={state})");
+                    self.report(KIND_DANGLING_SOCKET, vec![name, service], Vec::new(), reason, evidence);
+                }
+            }
+        }
+    }
+
+    /// With `Accept=yes` each connection starts an instance of the template named after the
+    /// socket. The socket itself starts without one, and then drops every connection.
+    fn accepting_socket(&mut self, name: &str) {
+        let stem = name.trim_end_matches(".socket");
+        let template = format!("{}@.service", stem.split('@').next().unwrap_or(stem));
+        if !self.units.templates.contains(&template) {
+            let reason = format!("starts an instance of {template} for each connection, which is not installed");
+            self.report(KIND_DANGLING_SOCKET, vec![name, &template], Vec::new(), reason, vec![shown(name, "Accept", "yes")]);
+        }
+    }
+}
+
+/// The units D-Bus starts on demand: `SystemdService=` in the bus's service files.
+fn dbus_units(deps: &Deps<'_>, domain: &str) -> Vec<String> {
+    let kind = if domain == "user" { "services" } else { "system-services" };
+    let mut roots: Vec<String> = ["/etc", "/run", "/usr/local/share", "/usr/share", "/lib"].map(String::from).into();
+    if domain == "user" {
+        let home = deps.env.var("HOME").unwrap_or_default();
+        roots.push(deps.env.var("XDG_DATA_HOME").filter(|d| !d.is_empty()).unwrap_or_else(|| format!("{home}/.local/share")));
+        roots.extend(deps.env.var("XDG_RUNTIME_DIR"));
+    }
+    let mut units = Vec::new();
+    for root in roots {
+        let dir = format!("{root}/dbus-1/{kind}");
+        for entry in deps.fs.read_dir(Path::new(&dir)).unwrap_or_default() {
+            let file = format!("{dir}/{}", entry.name);
+            let text = deps.fs.read(Path::new(&file)).unwrap_or_default();
+            let settings = conditions::parse(&String::from_utf8_lossy(&text), &file);
+            units.extend(settings.into_iter().filter(|s| s.key == "SystemdService").map(|s| s.value));
+        }
+    }
+    units
+}

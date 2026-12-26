@@ -41,7 +41,45 @@ state() {
   [ "$("${ctl[@]}" is-active "$4" || true)" = "$2" ] || fail "$4 is not $2"
 }
 
+# finding <kind> <unit>: $OUT has a finding of that kind with the unit first.
+finding() {
+  jq -e --arg k "$1" --arg u "$2" 'any(.witness.findings[]; .kind == $k and .nodes[0] == $u)' <<<"$OUT" >/dev/null ||
+    fail "services check has no $1 for $2: $OUT"
+}
+
+# user_unit <suffix> <line...>
+user_unit() {
+  local file="$USER_DIR/$NAME-$1"
+  shift
+  printf '%s\n' "$@" >"$file"
+}
+
+graph_units() {
+  local u run=('[Service]' 'ExecStart=/bin/true')
+  user_unit a.service '[Unit]' "After=$NAME-b.service" "${run[@]}" '[Install]' 'WantedBy=default.target'
+  user_unit b.service '[Unit]' "After=$NAME-a.service" "${run[@]}" '[Install]' 'WantedBy=default.target'
+  user_unit needs.service '[Unit]' "Requires=$NAME-missing.service" "${run[@]}" '[Install]' 'WantedBy=default.target'
+  user_unit lost.service "${run[@]}" '[Install]' "WantedBy=$NAME-never.target"
+  user_unit never.target '[Unit]' 'Description=never'
+  user_unit gone.socket '[Socket]' "ListenStream=%t/$NAME.sock" '[Install]' 'WantedBy=sockets.target'
+  systemctl --user daemon-reload
+  for u in a.service b.service needs.service lost.service gone.socket; do
+    systemctl --user enable "$NAME-$u" 2>/dev/null
+  done
+}
+
+remove_graph_units() {
+  local u
+  for u in a.service b.service needs.service lost.service gone.socket; do
+    systemctl --user disable "$NAME-$u" >/dev/null 2>&1 || true
+    rm -f "${USER_DIR:?}/${NAME:?}-$u"
+  done
+  rm -f "${USER_DIR:?}/${NAME:?}-never.target"
+  systemctl --user daemon-reload || true
+}
+
 cleanup() {
+  remove_graph_units
   systemctl --user disable --now "$NAME.service" "$NAME.timer" >/dev/null 2>&1 || true
   rm -f "${USER_DIR:?}/${NAME:?}.service" "${USER_DIR:?}/${NAME:?}.timer"
   systemctl --user daemon-reload || true
@@ -75,6 +113,28 @@ host() {
   jq -e '[.items[] | [.scope, .label]] | length == (unique | length)' <<<"$OUT" >/dev/null || fail "startup lists a unit twice"
   expect 0 "$SPECTRA" services --json
   jq -e '[.jobs[] | [.domain, .label]] | length > 0 and length == (unique | length)' <<<"$OUT" >/dev/null || fail "services lists a unit twice"
+
+  echo "== service graph"
+  # A cycle, a requirement that is not installed, a socket with no service, and a unit hooked to a
+  # target nothing starts; systemd itself refuses the two it is asked to start.
+  graph_units
+  local got=0
+  OUT=$("$SPECTRA" services check --json --domain user) || got=$?
+  [ "$got" = 1 ] || fail "services check exited $got, not 1: $OUT"
+  finding cycle "$NAME-a.service"
+  finding cannot-start "$NAME-needs.service"
+  finding dangling-socket "$NAME-gone.socket"
+  finding unreachable "$NAME-lost.service"
+  if systemctl --user start "$NAME-needs.service" 2>/dev/null; then fail "systemd started $NAME-needs.service"; fi
+  if systemctl --user start "$NAME-gone.socket" 2>/dev/null; then fail "systemd started $NAME-gone.socket"; fi
+  remove_graph_units
+  OUT=$("$SPECTRA" services check --json --domain user) || true
+  jq -e --arg n "$NAME" '[.witness.findings[]?.nodes[] | select(startswith($n))] == []' <<<"$OUT" >/dev/null ||
+    fail "findings about units that are gone: $OUT"
+  got=0
+  OUT=$("$SPECTRA" services check --json) || got=$?
+  jq -e '.outcome | IN("proved", "refuted", "unsupported")' <<<"$OUT" >/dev/null || fail "services check exited $got: $OUT"
+  jq -e 'all(.unsupported[]; .construct | endswith("systemd manager") | not)' <<<"$OUT" >/dev/null || fail "the system manager was not read: $OUT"
 
   echo "== user units"
   item user "$NAME.service" '.disabled and (.loaded | not) and .trigger == "on_demand"'

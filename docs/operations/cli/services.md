@@ -1,0 +1,70 @@
+# spectra services
+
+`spectra services [--json] [--domain system|user|all] [--label TEXT] [--running]
+[--on-demand]` lists launchd jobs on macOS and systemd services on Linux.
+
+## services check
+
+`spectra services check [--json] [--domain system|user|all] [--include-apple]`
+answers one question: is every service that is set to start started by
+something, and can it start on this host? It reads configuration only and
+starts nothing.
+
+```text
+refuted: some services cannot start as configured
+  cannot-start     system  app.service
+      Requires=db.service, which cannot start: systemd cannot load it (LoadState=not-found)
+Evidence:
+  systemctl show app.service: Requires=db.service
+  systemctl show db.service: LoadState=not-found
+```
+
+| Outcome | Exit code | Meaning |
+| --- | --- | --- |
+| `proved` | `0` | No finding, and everything the answer rests on was read and modelled. |
+| `refuted` | `1` | At least one finding, each with its evidence. |
+| `unsupported` | `3` | No finding, but something listed under `unsupported` could hide one. |
+
+A usage error exits `2`. A refuted answer can list `unsupported` entries too:
+the findings hold without them.
+
+| Finding | systemd | launchd |
+| --- | --- | --- |
+| `cycle` | Units that one start pulls in together and that each wait for the next (`After=`, `Before=`). One cycle is shown for each group of entangled units. | Jobs that each start only while the next is running (`KeepAlive`'s `OtherJobActive`). |
+| `unreachable` | An enabled unit that nothing starts: not the boot target, a timer, socket or path, D-Bus, a device, or an event such as sleep. | A job with no start condition, or whose only one waits for a job that is not there. |
+| `cannot-start` | A false condition or assertion, a unit that does not load, or a requirement that is missing, masked or cannot start itself. | The program does not exist. |
+| `dangling-socket` | A socket whose service is missing or masked, or, with `Accept=yes`, whose template is. | A job with `Sockets` whose program does not exist. |
+
+A finding is not always a mistake. A distribution can enable a service that
+runs only until a file exists: `ssl-cert.service` is reported once its
+certificate is there. The evidence line says which condition it was.
+
+### What is not modelled
+
+These are listed under `unsupported` when the answer depends on them, never
+guessed at:
+
+- systemd conditions other than `PathExists`, `PathIsDirectory`,
+  `PathIsSymbolicLink`, `FileNotEmpty` and `FileIsExecutable`, and any with a
+  `%` specifier. A unit that is running, or whose conditions systemd last saw
+  hold, needs none of them judged.
+- launchd's `LimitLoadToHosts` and `LimitLoadToHardware` and their opposites,
+  `BundleProgram`, `RootDirectory`, programs without an absolute path, and
+  `KeepAlive` conditions other than `SuccessfulExit`, `PathState`,
+  `OtherJobEnabled` and `OtherJobActive`.
+- unit files and plists that cannot be read, and a manager that does not answer.
+
+Out of scope: failures at run time, timing, file permissions and signatures,
+templates with no instance, and other users' services. Disabled services are
+left out, and so are the jobs under `/System/Library` unless `--include-apple`
+is given; `skipped` counts them.
+
+### JSON
+
+The object has `outcome`, `question` (`services`), `witness.findings[]` (only
+when refuted: `kind`, `domain`, `nodes`, `reason`, and `path` for a cycle, whose
+last entry repeats the first), `evidence[]` (`source`, `line` when known,
+`text`), `unsupported[]` (`construct`, `source`, `line`, `reason`) and
+`skipped[]` (`what`, `reason`). It is the envelope of
+[Verified answers](../../design/verified-answers.md). A job's program is shown,
+its arguments never are.

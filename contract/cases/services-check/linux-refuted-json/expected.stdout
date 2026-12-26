@@ -1,0 +1,129 @@
+{
+  "outcome": "refuted",
+  "question": "services",
+  "witness": {
+    "findings": [
+      {
+        "kind": "cycle",
+        "domain": "system",
+        "nodes": [
+          "a.service",
+          "b.service"
+        ],
+        "path": [
+          "a.service",
+          "b.service",
+          "a.service"
+        ],
+        "reason": "starting multi-user.target pulls in units that each wait for the next; systemd drops one of them or refuses the start"
+      },
+      {
+        "kind": "cannot-start",
+        "domain": "system",
+        "nodes": [
+          "app.service"
+        ],
+        "reason": "Requires=db.service, which cannot start: systemd cannot load it (LoadState=not-found)"
+      },
+      {
+        "kind": "unreachable",
+        "domain": "system",
+        "nodes": [
+          "late.service"
+        ],
+        "reason": "enabled, but pulled in only by network-online.target, which neither the boot target nor an activation starts"
+      },
+      {
+        "kind": "unreachable",
+        "domain": "system",
+        "nodes": [
+          "vm.service"
+        ],
+        "reason": "enabled, but no unit pulls it in and nothing activates it"
+      },
+      {
+        "kind": "cannot-start",
+        "domain": "system",
+        "nodes": [
+          "web.service"
+        ],
+        "reason": "ConditionPathExists=/etc/web/site.conf is false on this host"
+      },
+      {
+        "kind": "dangling-socket",
+        "domain": "system",
+        "nodes": [
+          "agent.socket",
+          "agent.service"
+        ],
+        "reason": "activates agent.service, which systemd cannot load (LoadState=not-found)"
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "source": "systemctl show a.service",
+      "text": "After=b.service"
+    },
+    {
+      "source": "systemctl show b.service",
+      "text": "After=a.service"
+    },
+    {
+      "source": "systemctl show app.service",
+      "text": "Requires=db.service"
+    },
+    {
+      "source": "systemctl show db.service",
+      "text": "LoadState=not-found"
+    },
+    {
+      "source": "systemctl show late.service",
+      "text": "UnitFileState=enabled"
+    },
+    {
+      "source": "systemctl show network-online.target",
+      "text": "Wants=late.service"
+    },
+    {
+      "source": "systemctl show vm.service",
+      "text": "UnitFileState=enabled"
+    },
+    {
+      "source": "/etc/systemd/system/vm.service",
+      "line": 5,
+      "text": "WantedBy=other.target"
+    },
+    {
+      "source": "/etc/systemd/system/web.service",
+      "line": 3,
+      "text": "ConditionPathExists=/etc/web/site.conf"
+    },
+    {
+      "source": "systemctl show agent.socket",
+      "text": "Triggers=agent.service"
+    },
+    {
+      "source": "systemctl show agent.service",
+      "text": "LoadState=not-found"
+    }
+  ],
+  "unsupported": [
+    {
+      "construct": "ConditionVirtualization=vm",
+      "source": "/etc/systemd/system/vm.service",
+      "line": 2,
+      "reason": "this kind of condition is not modelled"
+    }
+  ],
+  "skipped": [
+    {
+      "what": "1 system unit",
+      "reason": "neither enabled nor pulled in by the boot target"
+    },
+    {
+      "what": "1 system unit",
+      "reason": "wanted, but not installed or masked: systemd starts without them"
+    }
+  ]
+}

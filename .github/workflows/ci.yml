@@ -127,6 +127,14 @@ jobs:
           cargo build --locked --profile ci --bin spectra
           target/ci/spectra /System/Applications/Calculator.app
           target/ci/spectra --json /System/Applications/Chess.app | python3 -m json.tool
+          # Against the runner's own launchd: any answer, as long as launchctl was read.
+          target/ci/spectra services check --json --domain all --include-apple >services.json || [ $? != 2 ]
+          python3 - services.json <<'EOF'
+          import json, sys
+          r = json.load(open(sys.argv[1]))
+          print(r["outcome"], *(f"{f['kind']}: {f['nodes']}: {f['reason']}" for f in r.get("witness", {}).get("findings", [])), sep="\n")
+          assert not [u for u in r["unsupported"] if u["construct"].endswith("launchd domain")], r["unsupported"]
+          EOF
       # The desktop app (desktop/, its own workspace).
       - name: desktop clippy
         if: steps.scope.outputs.desktop == 'true'

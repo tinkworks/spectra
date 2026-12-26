@@ -142,6 +142,7 @@ nav:
           - owner: operations/cli/owner.md
           - process: operations/cli/process.md
           - sample: operations/cli/sample.md
+          - services: operations/cli/services.md
           - spawns: operations/cli/spawns.md
           - startup: operations/cli/startup.md
           - storage: operations/cli/storage.md
