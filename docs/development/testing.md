@@ -227,7 +227,7 @@ It is not a required check yet: it joins the green-main ruleset after a week of 
 
 ## TLA+ models
 
-Design models in TLA+ (PlusCal), checked by [tlx](https://github.com/tlaplus-x/tlx), cover
+Design models in TLA+ (PlusCal), checked by [tlala](https://github.com/tinkworks/tlala), cover
 flows where ordering and a crash at any step matter. Each model is a PlusCal spec in
 `verification/tla/<Name>.tla` with a frozen `MC<Name>.tla` (constants, invariants, temporal
 properties) and `MC<Name>.cfg` (which of them are checked, and the bounds):
@@ -240,8 +240,8 @@ properties) and `MC<Name>.cfg` (which of them are checked, and the bounds):
 
 The PlusCal translation is not committed: `scripts/tlc.sh` copies the specs to a scratch
 directory, translates them there and checks every `MC*.cfg`, so the checked TLA+ always matches
-the algorithm. No Java runs: [dive](https://github.com/jeffreykentjr/dive) translates and tlx
-checks with `-tlc`, which gives TLC's verdicts and state counts. Both are pinned by version and
+the algorithm. No Java runs: [dive](https://github.com/jeffreykentjr/dive) translates and tlala
+checks, with TLC's verdicts and state counts. Both are pinned by version and
 sha256 in the script:
 
 ```bash
@@ -250,9 +250,10 @@ scripts/tlc.sh MCPublishCrates
 scripts/test-tlc.sh               # what must fail does, and each property catches its mutant, for both models
 ```
 
-The script downloads release binaries. Where there is none for the platform (dive on macOS), or
+The script downloads release binaries. Where there is none of dive for the platform (macOS), or
 its sha256 no longer matches, it builds the same version from crates.io, where a published
-version cannot change.
+version cannot change. tlala has only its release binaries (Linux x86_64 and arm64, macOS arm64):
+elsewhere, build it and name it with `TLALA=<path>`.
 
 A config that names no invariant and no property fails, and so does a name that does not exist, a
 spec that does not parse, a model without states, and a tool that cannot be fetched or built.
@@ -261,7 +262,7 @@ protects.
 
 Before you change either version, compare it once with Java's TLC, by hand: translate each spec
 with `pcal.trans` and with `dive translate --compat=tlc`, and check that the definitions are the
-same and that TLC and tlx report the same verdict and distinct states.
+same and that TLC and tlala report the same verdict and distinct states.
 
 `HelperTokens` abstracts a target's facts to one version per pid, the rate limit to a
 nondeterministic refusal, and the final re-check and signal to one step: the design's remaining

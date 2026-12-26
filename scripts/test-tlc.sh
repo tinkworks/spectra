@@ -88,11 +88,11 @@ copy tool-missing
 mkdir "$work/fake"
 printf '#!/bin/sh\nexit 22\n' >"$work/fake/curl"
 chmod +x "$work/fake/curl"
-PATH="$work/fake:$PATH" RETRY_DELAYS=0 TLA_TOOLS_DIR="$work/tools" \
-  expect tool-missing 2 'no tlx: tlx 0.3.2 could not be fetched' MCPublishCrates
+TLALA='' PATH="$work/fake:$PATH" RETRY_DELAYS=0 TLA_TOOLS_DIR="$work/tools" \
+  expect tool-missing 2 'no tlala: tlala 0.1.2 could not be fetched' MCPublishCrates
 copy tool-replaced
 printf '#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done\necho other >"$2"\n' >"$work/fake/curl"
-PATH="$work/fake:$PATH" RETRY_DELAYS=0 TLA_TOOLS_DIR="$work/tools" \
+TLALA='' PATH="$work/fake:$PATH" RETRY_DELAYS=0 TLA_TOOLS_DIR="$work/tools" \
   expect tool-replaced 2 'could not be fetched' MCPublishCrates
 
 # PublishCrates: one mutant per invariant and property.
@@ -108,7 +108,7 @@ mutant index-ahead "$P" "$M" 'Invariant IndexFollowsRegistry is violated' \
   's/with c \\in registry \\ index do/with c \\in Crates \\ index do/'
 mutant succeeds-early "$P" "$M" 'Invariant SuccessMeansComplete is violated' \
   's/elsif excludes \\cup \{named\} = Crates then/elsif TRUE then/'
-mutant script-may-stop "$P" "$M" 'Temporal property EventuallyPublished was violated' \
+mutant script-may-stop "$P" "$M" 'Temporal property EventuallyPublished is violated' \
   's/fair process Script/process Script/'
 
 # HelperTokens: one mutant per rule of the token flow.
@@ -157,9 +157,9 @@ mutant tick-after-stop "$L" "$ML" 'Invariant NoTickAfterShutdown is violated' \
   's/await tick\[self\] = "none";/await TRUE;/'
 mutant watch-starts-before-lock "$L" "$ML" 'Invariant OnlyTheLockHolderTicks is violated' \
   's/if lock = None then\n        lock := self;\n        socket := self;\n        watch\[self\] := "running";\n    else/watch[self] := "running";\n    if lock = None then\n        lock := self;\n        socket := self;\n    else/'
-mutant shutdown-never-finishes "$L" "$ML" 'Temporal property ShutdownCompletes was violated' \
+mutant shutdown-never-finishes "$L" "$ML" 'Temporal property ShutdownCompletes is violated' \
   's/lock := None;\nend process;/lock := None;\nStuck:\n    await FALSE;\nend process;/'
-mutant client-never-served "$L" "$ML" 'Temporal property Reconnects was violated' \
+mutant client-never-served "$L" "$ML" 'Temporal property Reconnects is violated' \
   's/conns := conns \\cup \{self\};/skip;/g'
 
 # Trace validation: a recorded event the model cannot take is a deadlock at that event: a tick
