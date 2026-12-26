@@ -1007,6 +1007,10 @@ mod tests {
             bsd_name: "Cargo.toml".into(),
             executable_path: exe.into(),
         };
+        let named = |name: &str| Details {
+            bsd_name: name.into(),
+            ..Details::default()
+        };
         Ctx {
             os: spectra_base::hostos::Kind::Darwin,
             env: Arc::new(spectra_base::env::MapEnv::default()),
@@ -1017,7 +1021,7 @@ mod tests {
             )),
             runner,
             processes: Arc::new(FixedProcesses {
-                details: [(20, details)].into(),
+                details: [(1, named("launchd")), (10, named("zsh")), (20, details)].into(),
                 ..FixedProcesses::default()
             }),
             ..Ctx::system("test")
