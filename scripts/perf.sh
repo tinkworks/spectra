@@ -39,7 +39,7 @@ done
 
 work=
 pids=()
-# shellcheck disable=SC2317 # the trap runs it
+# shellcheck disable=SC2317,SC2329 # the trap runs it
 cleanup() {
   for pid in ${pids[@]+"${pids[@]}"}; do
     kill "$pid" 2>/dev/null || true
