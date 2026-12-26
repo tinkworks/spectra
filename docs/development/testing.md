@@ -445,6 +445,7 @@ it goes in prose with its issue in [the Rust port design](../design/rust-port.md
 | `check-licenses` / `security` | `cargo deny check licenses` / `cargo deny check advisories bans sources`; `security` also runs `scripts/check-rules.sh` ([Written rules](#written-rules-and-cargolock-changes)) |
 | `codeql-analysis` | CodeQL for Rust and the workflows; on a pull request only when it changes a path CodeQL reads (`codeql-scope`, `scripts/codeql-scope.sh`) |
 | `ci-plan` | On a pull request, whether the change needed `test` ([Plan for the macOS job](#plan-for-the-macos-job)); not required |
+| `perf` | On a pull request that reaches the binary, `spectra load`, `snapshot` and `process` against main's build ([Performance checks](performance.md)); not required |
 | `core-boundary` | `scripts/check_no_remote_rust.sh` |
 | `docs` | mkdocs nav, lychee and `mkdocs build --strict` |
 
