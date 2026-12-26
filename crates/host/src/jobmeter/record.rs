@@ -63,7 +63,9 @@ pub struct Record {
     pub processes_peak: i64,
     /// Distinct processes the samples saw in the tree.
     pub processes_seen: i64,
-    /// Tree members still running when measuring stopped (a grandchild that outlived the job).
+    /// Tree members still running at the scan after the job's exit (a grandchild that outlived it),
+    /// plus any found later by their mark; after a signal, those that did not exit in the moment
+    /// they are given. For a followed pid: at the last scan.
     pub survivors: i64,
     pub samples: i64,
     pub interval_ms: i64,

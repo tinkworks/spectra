@@ -1127,3 +1127,203 @@ fn setting_the_clock_changes_neither_the_samples_nor_the_time() {
     assert_eq!(measure(-1), undisturbed);
     assert_eq!(measure(1), undisturbed);
 }
+
+/// Runs a job (10) that used nothing itself over `frames`, one per scan: the first while it runs,
+/// the second after its exit and any more for the looks after that. `marks` answers for a pid and
+/// the number of the scan that asks.
+fn after_the_job(
+    frames: Vec<Vec<Row>>,
+    marks: impl Fn(i64, usize) -> Marked + Send + Sync + 'static,
+    disk: impl Fn(i64, usize) -> u64 + Send + Sync + 'static,
+) -> super::Record {
+    struct ByScan<F>(Frames, F);
+    impl<F: Fn(i64, usize) -> Marked + Send + Sync> Source for ByScan<F> {
+        fn scan(&self) -> Result<Vec<Row>, String> {
+            self.0.scan()
+        }
+        fn scan_with(&self, known: &[Row]) -> Result<super::Scan, String> {
+            self.0.scan_with(known)
+        }
+        fn detail(&self, row: &Row) -> Detail {
+            Source::detail(&self.0, row)
+        }
+        fn semantics(&self) -> super::Semantics {
+            self.0.sem
+        }
+        fn marked(&self, pid: i64, _: &Mark) -> Marked {
+            (self.1)(pid, *self.0.n.lock().expect("lock") - 1)
+        }
+    }
+    let sim = Sim::new();
+    let src = ByScan(Frames::new(frames).detail(move |r, frame| write_bytes(disk(r.pid, frame))), marks);
+    let usage = Usage { user_micros: 0, system_micros: 0, max_rss_kib: 10 };
+    run_command(&job(10, 0, Some(usage)), &cmd(), mark(), &params(&src, &sim, &never)).expect("record")
+}
+
+fn root() -> Row {
+    row(10, 1, 100, 10, (0, 0, 0, 0))
+}
+
+#[test]
+fn a_parent_told_after_its_child_does_not_count_the_child_again() {
+    // 20 left the tree and 21 is its child. 20 is told at `told`, and has reaped 21 by the second scan.
+    let child = row(21, 20, 111, 10, (500, 0, 0, 0));
+    let parent = |reaped| row(20, 1, 110, 10, (1, 0, reaped, 0));
+    let disk = |pid, frame| match (pid, frame) {
+        (20, 0) => 10_000,
+        (20, _) => 21_000,
+        (21, _) => 11_000,
+        _ => 0,
+    };
+    let told_at = |told: usize| move |pid, scan| if pid == 20 && scan < told { Marked::NotYet } else { Marked::Yes };
+    // Told at the scan after the job, at an extra look, or at once but listed after its child.
+    for told in [1, 2, 0] {
+        let rec = after_the_job(vec![vec![root(), child.clone(), parent(0)], vec![parent(500)]], told_at(told), disk);
+        assert_eq!(rec.cpu_user_ms, Some(501), "told at {told}: {rec:?}");
+        assert_eq!(rec.disk_write_bytes, Some(21_000), "told at {told}: {rec:?}");
+        assert_eq!((rec.processes_seen, rec.survivors), (3, 1), "told at {told}: {rec:?}");
+    }
+    // Reaped between the scan after the job, which saw it alive, and the look that tells its parent.
+    let frames = vec![vec![root(), child.clone(), parent(0)], vec![child.clone(), parent(0)], vec![parent(500)]];
+    let rec = after_the_job(frames, told_at(2), move |pid, frame| disk(pid, frame / 2));
+    assert_eq!((rec.cpu_user_ms, rec.disk_write_bytes), (Some(501), Some(21_000)), "{rec:?}");
+    assert_eq!(rec.survivors, 2, "a look takes no survivor away: {rec:?}");
+}
+
+#[test]
+fn a_child_whose_parent_is_never_told_still_counts() {
+    // The parent writes over its environment area; its child inherited the mark.
+    let table = vec![root(), row(20, 1, 110, 10, (7, 0, 0, 0)), row(21, 20, 111, 10, (500, 0, 0, 0))];
+    let rec =
+        after_the_job(vec![table.clone(), table[1..].to_vec()], |pid, _| if pid == 21 { Marked::Yes } else { Marked::NotYet }, |_, _| 0);
+    assert_eq!((rec.cpu_user_ms, rec.survivors), (Some(500), 1), "{rec:?}");
+}
+
+#[test]
+fn a_later_process_with_the_parents_pid_is_not_its_parent() {
+    // 20 exits untold with 21 still its child at that scan; pid 20 is then another process.
+    let child = row(21, 20, 111, 10, (500, 0, 0, 0));
+    let frames = vec![vec![root(), row(20, 1, 110, 10, (1, 0, 0, 0)), child], vec![row(20, 1, 300, 10, (1, 0, 600, 0))]];
+    let rec = after_the_job(frames, |pid, scan| if pid == 20 && scan == 0 { Marked::NotYet } else { Marked::Yes }, |_, _| 0);
+    assert_eq!(rec.cpu_user_ms, Some(500 + 601), "{rec:?}");
+}
+
+#[test]
+fn a_child_that_a_process_outside_the_roots_tree_did_not_reap_counts_once() {
+    let parent = row(20, 1, 110, 10, (1, 0, 0, 0));
+    let frames = vec![vec![root(), parent.clone(), row(21, 20, 111, 10, (500, 0, 0, 0))], vec![parent.clone()], vec![parent]];
+    let sim = Sim::new();
+    let src = Frames::new(frames).marks(|pid| if pid == 20 { Marked::Yes } else { Marked::No });
+    let usage = Usage { user_micros: 0, system_micros: 0, max_rss_kib: 10 };
+    let rec = run_command(&job(10, 12, Some(usage)), &cmd(), mark(), &params(&src, &sim, &never)).expect("record");
+    assert_eq!(rec.cpu_user_ms, Some(501), "{rec:?}");
+    assert!(rec.notes.iter().any(|n| n.contains("ignores SIGCHLD")), "{:?}", rec.notes);
+}
+
+#[test]
+fn a_child_and_its_own_child_gone_between_two_scans_count_once() {
+    let sim = Sim::new();
+    let src = Frames::new(vec![
+        vec![root(), row(11, 10, 101, 10, (1, 0, 0, 0)), row(12, 11, 102, 10, (500, 0, 0, 0))],
+        vec![row(10, 1, 100, 10, (0, 0, 501, 0))],
+    ]);
+    let rec = run_pid(10, Some(Duration::from_millis(25)), &params(&src, &sim, &never)).expect("record");
+    assert_eq!(rec.cpu_user_ms, Some(501), "{rec:?}");
+}
+
+/// Pid 20, told only at the first look after the job's exit, with a child (21) and its child (22).
+fn found_late() -> super::Record {
+    let late = vec![row(20, 1, 110, 10, (1, 0, 0, 0)), row(21, 20, 111, 10, (20, 0, 0, 0)), row(22, 21, 112, 10, (300, 0, 0, 0))];
+    let mut first = late.clone();
+    first.push(root());
+    after_the_job(
+        vec![first, late],
+        |pid, scan| match pid {
+            20 if scan >= 2 => Marked::Yes,
+            20 => Marked::NotYet,
+            _ => Marked::No,
+        },
+        |_, _| 1000,
+    )
+}
+
+#[test]
+fn what_is_beneath_a_process_found_late_is_added_too() {
+    let rec = found_late();
+    assert_eq!((rec.samples, rec.processes_seen, rec.survivors), (3, 4, 3), "{rec:?}");
+    assert_eq!((rec.cpu_user_ms, rec.disk_write_bytes), (Some(321), Some(4000)), "{rec:?}");
+}
+
+#[test]
+fn the_most_processes_at_once_has_those_found_late() {
+    assert_eq!(found_late().processes_peak, 3, "20, 21 and 22 at the look that told 20");
+    // A survivor that is gone by that look was not alive at the same time.
+    let (survivor, late) = (row(11, 1, 101, 10, (0, 0, 0, 0)), row(20, 1, 110, 10, (0, 0, 0, 0)));
+    for (still_there, peak) in [(true, 3), (false, 2)] {
+        let two = row(12, 1, 102, 10, (0, 0, 0, 0));
+        let before = vec![survivor.clone(), two.clone(), late.clone()];
+        let look = if still_there { before.clone() } else { vec![two, late.clone()] };
+        let told = |pid, scan| if pid == 20 && scan < 2 { Marked::NotYet } else { Marked::Yes };
+        let rec = after_the_job(vec![vec![root(), late.clone()], before, look], told, |_, _| 0);
+        assert_eq!((rec.processes_peak, rec.survivors), (peak, 3), "{rec:?}");
+    }
+}
+
+#[test]
+fn a_look_after_the_job_asks_only_what_could_not_be_told() {
+    // 21 was told not to be the job's, 22's mark cannot be read and 23 starts after the job's exit.
+    let asked = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let log = std::sync::Arc::clone(&asked);
+    let others = |pids: std::ops::RangeInclusive<i64>| pids.map(|pid| row(pid, 1, 90 + pid as u64, 10, (1, 0, 0, 0))).collect::<Vec<_>>();
+    let mut first = others(20..=22);
+    first.push(root());
+    let marks = move |pid, scan| {
+        if scan >= 2 {
+            log.lock().expect("lock").push(pid);
+        }
+        match pid {
+            20 => Marked::NotYet,
+            22 => Marked::Unreadable,
+            _ => Marked::No,
+        }
+    };
+    let rec = after_the_job(vec![first, others(20..=22), others(20..=23)], marks, |_, _| 0);
+    assert_eq!(rec.samples, 22, "{rec:?}");
+    assert_eq!(*asked.lock().expect("lock"), [20; 20]);
+}
+
+/// A job with a process that is never told. `at_exit` signals have arrived when the job is seen to
+/// have exited, and one more at the third look after that.
+fn signalled_during_the_looks(at_exit: u32) -> super::Record {
+    let sim = Sim::new();
+    let late = row(20, 1, 110, 10, (1, 0, 0, 0));
+    let src = Frames::new(vec![vec![root(), late.clone()], vec![late]]).marks(|_| Marked::NotYet);
+    // One question while the job runs, then one before each look.
+    let asked = Cell::new(0);
+    let irq = || {
+        asked.set(asked.get() + 1);
+        Interrupt { count: at_exit + u32::from(asked.get() >= 4), signal: SIGTERM }
+    };
+    run_command(&job(10, 1, None), &cmd(), mark(), &params(&src, &sim, &irq)).expect("record")
+}
+
+#[test]
+fn a_signal_ends_the_looks_after_the_job() {
+    for (at_exit, end) in [(0, END_EXITED), (1, END_INTERRUPTED)] {
+        let rec = signalled_during_the_looks(at_exit);
+        // While it ran, after its exit, and the two looks before the signal.
+        assert_eq!((rec.samples, rec.end.as_str()), (4, end), "{rec:?}");
+        assert!(rec.notes.iter().any(|n| n.contains("a signal ended the looks") && !n.contains("20 more looks")), "{:?}", rec.notes);
+    }
+}
+
+#[test]
+fn the_survivors_note_says_when_they_were_seen() {
+    let noted = |rec: super::Record| rec.notes.into_iter().find(|n| n.contains("still running")).expect("a note");
+    assert!(noted(found_late()).ends_with("at the scan after the job's exit, or were found later by their mark"));
+    assert!(noted(signalled_with_a_child_that_lingers(usize::MAX, None, true)).ends_with("at the last look after the job's exit"));
+    let sim = Sim::new();
+    let src = Frames::new(vec![vec![root(), row(11, 10, 101, 10, (0, 0, 0, 0))]]);
+    let rec = run_pid(10, Some(Duration::from_millis(10)), &params(&src, &sim, &never)).expect("record");
+    assert!(noted(rec).ends_with("at the last scan"));
+}

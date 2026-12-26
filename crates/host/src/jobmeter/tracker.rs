@@ -37,8 +37,9 @@ pub(super) struct Member {
     pub pid: i64,
     pub start: u64,
     pub command: String,
-    /// Index of the member whose child this was when it joined; `None` for the root and for a
-    /// process that joined by its environment mark.
+    /// Index of the member whose child this was when it joined, or that joined after it (see
+    /// `link_late_parents`); `None` for the root and for a process that joined by its environment
+    /// mark and whose parent is not in the tree.
     parent: Option<usize>,
     /// Its parent pid at the last scan that saw it: another pid than the tracked parent's means
     /// it was reparented, and the tracked parent no longer reaps it.
@@ -242,6 +243,7 @@ impl Tracker {
         self.scan += 1;
         let by_pid: HashMap<i64, &Row> = rows.iter().map(|r| (r.pid, r)).collect();
         self.refresh_liveness(&by_pid);
+        let first_new = self.members.len();
         self.grow(rows, source);
         let mut sum = 0;
         let mut alive = 0;
@@ -262,6 +264,7 @@ impl Tracker {
                 alive += 1;
             }
         }
+        self.link_late_parents(first_new, &by_pid);
         self.peak_sum_kib = self.peak_sum_kib.max(sum);
         self.peak_processes = self.peak_processes.max(alive);
         let root = &self.members[self.root];
@@ -343,6 +346,39 @@ impl Tracker {
             let Some(row) = by_pid.get(&m.pid) else { continue };
             let detail = if row.zombie { Detail::default() } else { source.detail(row) };
             m.take(row, detail, self.scan, false);
+        }
+        self.link_late_parents(first_new, &by_pid);
+        // Of the members already known, those this table still lists: alive at the same time as
+        // what it added.
+        let listed = |m: &&Member| m.alive && by_pid.get(&m.pid).is_some_and(|r| r.start == m.start && !r.zombie);
+        let alive = self.members.iter().filter(listed).count();
+        self.peak_processes = self.peak_processes.max(i64::try_from(alive).unwrap_or(i64::MAX));
+    }
+
+    /// Gives a member that joined by its own mark the parent that joined after it: one whose mark
+    /// could not be told before, or that the table lists later. The parent's counters hold the
+    /// child once it is reaped, so without the link the child would count in both. `first_new` is
+    /// the first member this look added.
+    fn link_late_parents(&mut self, first_new: usize, by_pid: &HashMap<i64, &Row>) {
+        let joined: HashMap<i64, (usize, u64)> =
+            self.members.iter().enumerate().skip(first_new).map(|(i, m)| (m.pid, (i, m.start))).collect();
+        if joined.is_empty() {
+            return;
+        }
+        for (i, m) in self.members.iter_mut().enumerate() {
+            if i == self.root || m.parent.is_some() {
+                continue;
+            }
+            // A parent that started after its child is another process with a reused pid.
+            let Some(&(parent, _)) = joined.get(&m.last_ppid).filter(|(p, start)| *p != i && *start <= m.start) else { continue };
+            m.parent = Some(parent);
+            if by_pid.get(&m.pid).is_none_or(|r| r.start != m.start) {
+                // Reaped before its parent was ever read, so that first reading may hold all of it.
+                // `alive` stays: a look after the job ended takes no survivor away.
+                m.gone = true;
+                m.gone_scan.get_or_insert(self.scan);
+                m.parent_w_before = Some(0);
+            }
         }
     }
 
@@ -429,7 +465,7 @@ impl Tracker {
         let mut children = vec![0u64; n];
         let mut absorbed: Vec<Vec<(u64, u64)>> = vec![Vec::new(); n];
         let mut out = 0u64;
-        for i in (0..n).rev() {
+        for i in self.parents_first().into_iter().rev() {
             let m = &self.members[i];
             let reading = m.write_bytes.unwrap_or(0);
             let total = reading.saturating_sub(self.absorbed_by(i, reading, &absorbed[i])) + children[i];
@@ -474,8 +510,13 @@ impl Tracker {
         let mut gone_after_read = vec![[0u64; 2]; n];
         let mut out = [0u64; 2];
         let mut unreaped = false;
-        // A child joins after its parent, so walking backwards finishes every child first.
-        for i in (0..n).rev() {
+        let order = self.parents_first();
+        // Whether `wait4` covers what the member and its parents reaped.
+        let mut under_root = vec![false; n];
+        for &i in &order {
+            under_root[i] = i == self.root || self.attached_to(i).is_some_and(|p| under_root[p]);
+        }
+        for i in order.into_iter().rev() {
             let m = &self.members[i];
             let own = [m.cpu.user_ms, m.cpu.system_ms];
             let reaped_children = [m.cpu.child_user_ms, m.cpu.child_system_ms];
@@ -487,7 +528,8 @@ impl Tracker {
             let missing = [0, 1].map(|k| gone_after_read[i][k].saturating_sub(reaped_children[k]));
             if self.sem.cpu_includes_reaped_children && missing != [0, 0] {
                 unreaped = true;
-                if !include_root {
+                // Outside the root's tree the children's own times are in `total` already.
+                if !include_root && under_root[i] {
                     for k in 0..2 {
                         out[k] += missing[k];
                     }
@@ -501,7 +543,8 @@ impl Tracker {
                     for k in 0..2 {
                         child_sum[p][k] += total[k];
                         if m.gone {
-                            reaped_incl[p][k] += m.inclusive()[k];
+                            // With what is beneath it, which may have gone since its last reading.
+                            reaped_incl[p][k] += total[k];
                             if after_read {
                                 gone_after_read[p][k] += m.inclusive()[k];
                             }
@@ -517,6 +560,25 @@ impl Tracker {
             }
         }
         (out, unreaped)
+    }
+
+    /// Every member after the one it is attached to, so that walking it backwards finishes every
+    /// child first. The order they joined in is not enough: a parent can join after its child.
+    fn parents_first(&self) -> Vec<usize> {
+        let mut children: Vec<Vec<usize>> = vec![Vec::new(); self.members.len()];
+        let mut order = Vec::with_capacity(self.members.len());
+        for i in 0..self.members.len() {
+            match self.attached_to(i) {
+                Some(p) => children[p].push(i),
+                None => order.push(i),
+            }
+        }
+        let mut next = 0;
+        while let Some(&i) = order.get(next) {
+            order.append(&mut children[i]);
+            next += 1;
+        }
+        order
     }
 
     /// The tracked parent of member `i`, while that parent is still the one that reaps it.

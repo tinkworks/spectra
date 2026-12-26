@@ -138,6 +138,8 @@ struct Outcome {
     /// What a command-mode record would hold: `wait4`'s total plus the tracker's extras.
     cpu: [u64; 2],
     flagged: bool,
+    /// What a record that follows the root's pid would hold: the samples alone.
+    followed: [u64; 2],
     disk: u64,
     /// Children that exited under a parent that did not reap them, were seen alive, and whose
     /// parent was read after they went: the cases the flag can know about.
@@ -239,7 +241,14 @@ fn run(model: &mut Model, rng: &mut Rng, scan_every: u64, sem: Semantics) -> Out
         knowable |= seen_used[i] > 0 && siblings_seen && first_gone.is_some_and(|g| listed[par].iter().skip(g + 1).any(|&l| l));
     }
     let disk = tracker.totals().write_bytes.unwrap_or(0);
-    Outcome { cpu: [wait4[0] + extra[0], wait4[1] + extra[1]], flagged, disk, knowable_unreaped: knowable, any_unreaped: any }
+    Outcome {
+        cpu: [wait4[0] + extra[0], wait4[1] + extra[1]],
+        flagged,
+        followed: tracker.cpu_ms(true).0,
+        disk,
+        knowable_unreaped: knowable,
+        any_unreaped: any,
+    }
 }
 
 const LINUX: Semantics =
@@ -257,6 +266,19 @@ fn every_parent_reaps_so_the_cpu_is_the_truth_and_nothing_is_flagged() {
             let out = run(&mut m, &mut rng, scan_every, sem);
             assert_eq!(out.cpu, m.true_cpu(), "seed {seed} every {scan_every} {sem:?}");
             assert!(!out.flagged, "seed {seed}: a note on a complete total");
+        }
+    }
+}
+
+#[test]
+fn the_cpu_of_a_followed_pid_is_never_above_the_truth() {
+    for seed in 1..600u64 {
+        for (sem, reaping) in [(LINUX, 100), (LINUX, 40), (MACOS, 100), (MACOS, 40)] {
+            let mut rng = Rng(seed * 15_485_863);
+            let mut m = Model::random(&mut rng, reaping);
+            let every = 1 + rng.below(4);
+            let (got, truth) = (run(&mut m, &mut rng, every, sem).followed, m.true_cpu());
+            assert!(got[0] <= truth[0] && got[1] <= truth[1], "seed {seed} {sem:?} reaping {reaping}: {got:?} above {truth:?}");
         }
     }
 }

@@ -78,6 +78,8 @@ struct Ended {
     interrupted: Option<i32>,
     /// The signal that was passed on to the tree, if one was.
     forwarded: Option<i32>,
+    /// How many signals were acted on while the job ran.
+    handled: u32,
 }
 
 /// Milliseconds from `from` to `to`, both on [`Clock::steady`].
@@ -100,13 +102,15 @@ struct Meter {
     samples: i64,
     failed: i64,
     last_error: Option<String>,
+    /// Whether a signal ended the looks at candidates that could not be told yet.
+    looks_cut_short: bool,
 }
 
 impl Meter {
     fn new(pid: i64, mark: Option<Mark>, sem: Semantics) -> Meter {
         let placeholder = Row { pid, ..Row::default() };
         let tree = Tracker::begin(pid, &[placeholder], None, Semantics::default()).expect("the placeholder row is the root");
-        Meter { tree, pid, mark, ready: false, sem, samples: 0, failed: 0, last_error: None }
+        Meter { tree, pid, mark, ready: false, sem, samples: 0, failed: 0, last_error: None, looks_cut_short: false }
     }
 
     fn sample(&mut self, p: &Params<'_>) {
@@ -168,6 +172,11 @@ pub fn run_command(spawner: &dyn Spawner, cmd: &Cmd, mark: Mark, p: &Params<'_>)
         if meter.tree.pending() == 0 {
             break;
         }
+        // The job is over, so a signal that arrives now only asks for the record.
+        if (p.interrupt)().count > ended.handled {
+            meter.looks_cut_short = true;
+            break;
+        }
         p.sleeper.sleep(EXIT_POLL);
         meter.look_again(p, |tree, rows| tree.look_again(rows, p.source));
     }
@@ -209,7 +218,7 @@ fn wait_for_job(job: &mut dyn Job, meter: &mut Meter, cmd: &Cmd, p: &Params<'_>)
         };
         if let Some(exit) = exit.map_err(|e| Error::Wait(format!("wait for {}: {e}", cmd.display())))? {
             let reason = if interrupted.is_some() { END_INTERRUPTED } else { END_EXITED };
-            return Ok(Ended { reason, exit: Some(exit), interrupted, forwarded });
+            return Ok(Ended { reason, exit: Some(exit), interrupted, forwarded, handled });
         }
         let irq = (p.interrupt)();
         if irq.count > handled {
@@ -254,7 +263,7 @@ pub fn run_pid(pid: i64, limit: Option<Duration>, p: &Params<'_>) -> Result<Reco
         return Err(Error::NotFound(pid));
     }
     tree.observe(&rows, &mut Default::default(), p.source);
-    let mut meter = Meter { tree, pid, mark: None, ready: true, sem, samples: 1, failed: 0, last_error: None };
+    let mut meter = Meter { tree, pid, mark: None, ready: true, sem, samples: 1, failed: 0, last_error: None, looks_cut_short: false };
     let mut last_alive = p.clock.steady();
     let reason = loop {
         if (p.interrupt)().count > 0 {
@@ -275,7 +284,7 @@ pub fn run_pid(pid: i64, limit: Option<Duration>, p: &Params<'_>) -> Result<Reco
     let end = if reason == END_GONE { last_alive } else { p.clock.steady() };
     let wall = ms_between(began, end);
     let name = meter.tree.root().command.clone();
-    Ok(finish(&meter, MODE_PID, &name, wall, &Ended { reason, exit: None, interrupted: None, forwarded: None }, p))
+    Ok(finish(&meter, MODE_PID, &name, wall, &Ended { reason, exit: None, interrupted: None, forwarded: None, handled: 0 }, p))
 }
 
 /// Folds the tree and the kernel's own accounting into the record.
@@ -332,13 +341,22 @@ fn notes(rec: &mut Record, meter: &Meter, ended: &Ended, p: &Params<'_>, unaccou
     }
     let unresolved = meter.tree.unresolved();
     if unresolved > 0 {
+        let until = if meter.looks_cut_short {
+            "a signal ended the looks after the job".to_string()
+        } else {
+            format!("{PENDING_LOOKS} more looks, {} ms apart, had passed", EXIT_POLL.as_millis())
+        };
         rec.notes.push(format!(
-            "{unresolved} process(es) that started during the job could not be told to be its or not: their environment read empty or cut short until they exited or {PENDING_LOOKS} more looks, {} ms apart, had passed; they are not counted",
-            EXIT_POLL.as_millis()
+            "{unresolved} process(es) that started during the job could not be told to be its or not: their environment read empty or cut short until they exited or {until}; they are not counted"
         ));
     }
     if rec.survivors > 0 {
-        rec.notes.push(format!("{} process(es) of the tree were still running when measuring stopped", rec.survivors));
+        let when = match (rec.mode.as_str(), ended.interrupted) {
+            (MODE_PID, _) => "at the last scan",
+            (_, None) => "at the scan after the job's exit, or were found later by their mark",
+            (_, Some(_)) => "at the last look after the job's exit",
+        };
+        rec.notes.push(format!("{} process(es) of the tree were still running {when}", rec.survivors));
     }
     match (ended.forwarded, ended.interrupted) {
         (Some(sig), _) => rec.notes.push(format!("signal {sig} was passed on to the job's processes, and the job was waited for")),

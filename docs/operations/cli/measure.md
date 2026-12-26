@@ -64,7 +64,7 @@ process is not this run's to signal.
 | `peak_process_rss_kib` | The largest peak resident set of any one process in the tree: what `/usr/bin/time -v` reports as "Maximum resident set size", but never spectra's own memory (see [below](#peak-memory-and-spectras-own)). |
 | `cpu_user_ms`, `cpu_system_ms` | CPU time of the tree. |
 | `disk_write_bytes` | Bytes the tree caused to be written to storage (Linux: `write_bytes` in `/proc/<pid>/io`; macOS: `ri_diskio_byteswritten`). |
-| `processes_peak`, `processes_seen`, `survivors` | Most processes alive at one sample; distinct processes seen; tree members still running when measuring stopped. |
+| `processes_peak`, `processes_seen`, `survivors` | Most processes alive at one sample; distinct processes seen; tree members still running at the scan after the job's exit, plus any found later by their mark ([below](#which-processes-are-in-the-tree)). |
 | `samples`, `interval_ms`, `scans_failed` | How many scans of the process table were folded in, their interval, and how many failed. |
 | `precision` | Per field, `reaped`, `measured` or `sampled` (below). |
 | `unavailable` | Per field that is `null`, why it could not be read. |
@@ -162,6 +162,10 @@ What follows:
   its samples (at least), the field becomes `sampled`, and a note says so. A
   parent read only before the child went is never judged. No note is made when
   the total is complete.
+- **A parent found after its child:** a process that left the tree is found by
+  its mark, and its child can be found first (the parent was in the middle of
+  `execve`, or the table lists it later). The child is attached to the parent
+  when that joins, so what the parent reaped of it is not counted twice.
 - **CPU, macOS:** children's times are not read, so no such note is derived;
   the note that every macOS record carries says what cannot be seen.
 
@@ -185,8 +189,9 @@ or is reparented, so:
   to pid 1 or a subreaper) is followed, counted, and reported in `survivors`;
   measuring stops when the job's own process exits, it does not wait for them.
   `survivors` are the members alive at the one scan taken after that exit, plus
-  any process the extra looks below find by its mark; those looks never take a
-  survivor away, and what a survivor uses during them is not counted. Only when
+  any process the extra looks below find by its mark, and what is beneath it;
+  those looks never take a survivor away, and what a survivor uses during them
+  is not counted. With `--pid` they are the members alive at the last scan. Only when
   a signal arrived, survivors get up to 200 ms more to exit, looked at every
   2 ms: the signal can end the job before the processes under it;
 - a process that moves to another session or process group (`setsid`, a double
@@ -200,7 +205,9 @@ or is reparented, so:
   and left out. One whose `environ` reads empty or cut short (no NUL at the end),
   as a process in the middle of `execve` does, cannot be told yet: it is asked
   again at the next scan and, after the job's own process exits, up to 20 more
-  times, 2 ms apart, each a read of the process table. A process that is still
+  times, 2 ms apart, each a read of the process table. A signal that arrives
+  during these looks ends them, and the record is written with what was found; it
+  is not passed on, as the job is over. A process that is still
   not told then, or that exits first, is left out and a note gives their number.
   Some never can be told: one started with `env -i`, or a program that writes
   over its environment area;
@@ -223,8 +230,10 @@ x86-64 release build, measuring `sleep 5` costs the measuring process:
 
 After the job's own process exits there is one more scan, and while some
 process started during the job cannot be told to carry the job's mark yet
-(above), up to 20 more reads of the process table, 2 ms apart: at most about
-40 ms plus the reads. They happen only on Linux, and only while such a process
+(above), up to 20 more reads of the process table, 2 ms apart. Most of their cost
+is the reads, not the 40 ms of waiting: by the table above a read at 519
+processes takes about 15 ms, so 20 looks would be about 0.3 s (worked out, not
+measured). They happen only on Linux, and only while such a process
 exists; on macOS, and for processes whose `environ` cannot be read, there are
 none. After a signal, while a process of the tree is still running, there are
 up to 100 more reads, on macOS too, and none starts once 200 ms and the 2 ms
