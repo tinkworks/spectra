@@ -124,6 +124,19 @@ adds them up. A sample can therefore be a little above the total for the very
 same process. Up to 1 MiB, the field stays `reaped` and holds the larger number.
 A process with threads on many CPUs can differ by more; then it says `sampled`.
 
+Measured on Linux 6.18 (4 CPUs, x86-64, 2026-12-26) with a small static C program
+that read `/proc/<pid>/status` in a loop until the exit and then took `wait4`'s
+`ru_maxrss` (#1397):
+
+- `sh -c true` by `posix_spawn`, 3000 starts: the highest `VmHWM` was above the
+  total in 2940, by 184 KiB in the median and 252 KiB at most. No sample saw
+  the child before its exec, so this is the count's inexactness alone.
+- A job stopped at its peak, 400 starts each: at most 152 KiB with one thread,
+  and 416 KiB with four threads on four CPUs.
+- `true` held before its exec by a starter that peaked at 65 MiB, 300 starts: the
+  sample and the total were both about 64 MiB. The total keeps the starter's
+  memory, which is why it is not used for so small a job.
+
 macOS does neither: `/usr/bin/true` had a peak of 1216 KiB from a parent of
 0 MiB and of 300 MiB, by `posix_spawn` and by `fork`, ten runs each, the same as
 `/usr/bin/time -l` says (macOS 26, Apple silicon, 2026-12-22).

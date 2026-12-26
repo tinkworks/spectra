@@ -112,6 +112,19 @@ fn a_child_that_exits_before_the_parent_counts_toward_the_peak_and_cpu() {
 }
 
 #[test]
+fn a_sample_of_the_job_at_its_peak_does_not_make_the_kernels_total_sampled() {
+    // `dd` is the job itself and stays at its peak for several samples. Since Linux 6.16 their
+    // `VmHWM` is a little above the total of the same process: that is no larger process. How much
+    // depends on where the kernel's per-CPU parts stand, so several jobs are started.
+    for _ in 0..8 {
+        let r = measure("exec dd if=/dev/zero of=/dev/null bs=120M count=4 2>/dev/null");
+        let peak = r.peak_process_rss_kib.expect("peak");
+        assert!((120 * 1024..160 * 1024).contains(&peak), "{peak}");
+        assert_eq!(r.precision["peak_process_rss_kib"], "reaped", "{r:?}");
+    }
+}
+
+#[test]
 fn a_grandchild_that_outlives_the_job_is_counted_and_reported() {
     let r = measure("sleep 1 & exit 0");
     assert_eq!(r.survivors, 1, "{r:?}");
