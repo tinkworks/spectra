@@ -172,6 +172,20 @@ fn family_evidence(f: &Family) -> String {
     out
 }
 
+/// Whether `ps` could name `p` so on macOS: by the file name of its `argv[0]`, such as `-zsh` for a
+/// login shell. The daemon's alerts have these names, and the process list has the kernel's.
+fn named_by_ps(p: &Info, name: &str) -> bool {
+    // The command line begins with argv[0], which can hold spaces, so any run of its first words
+    // may be argv[0]. A word that begins with `/` starts the next argument.
+    let line = p.full_command_line.as_str();
+    let argv0 = line.find(" /").map_or(line, |end| &line[..end]);
+    argv0
+        .match_indices(' ')
+        .map(|(end, _)| &argv0[..end])
+        .chain([argv0])
+        .any(|start| start.rsplit('/').next() == Some(name))
+}
+
 /// Whether `p` is still the process Spectra named `command`: the same file name, allowing for
 /// the 15 or 16 characters the kernel keeps of a long one. An empty name says nothing either way.
 fn same_name(p: &Info, command: &str) -> bool {
@@ -181,7 +195,7 @@ fn same_name(p: &Info, command: &str) -> bool {
             .unwrap_or(s)
             .to_owned()
     };
-    if command.is_empty() {
+    if command.is_empty() || named_by_ps(p, command) {
         return true;
     }
     let (a, b) = (base(&p.name()), base(command));
@@ -967,6 +981,38 @@ pub(crate) mod tests {
             0,
         );
         assert_eq!(got[0].action, Action::Process(1300));
+    }
+
+    #[test]
+    fn an_alert_that_names_a_process_as_ps_does_is_linked() {
+        let listed = |name: &str, line: &str| {
+            let mut p = proc(1300, name, 138.0, 10.0);
+            p.full_command_line = line.into();
+            p
+        };
+        let action = |named: &str, p: Info| {
+            let r = Report {
+                causes: vec![cause(
+                    "medium",
+                    "A process is using heavy CPU",
+                    &format!("{named} (pid 1300) at 138% CPU"),
+                )],
+                ..Report::default()
+            };
+            let findings = vec![finding(1300, "proc-busy-cpu", "")];
+            let got = items(&r, &findings, &[p], 0);
+            (got[0].action.clone(), got[0].covers.len())
+        };
+        let linked = (Action::Process(1300), 1);
+        assert_eq!(action("-zsh", listed("zsh", "-zsh")), linked);
+        assert_eq!(action("npm run dev", listed("node", "npm run dev")), linked);
+        let python = || listed("Python", "/usr/bin/python3 /srv/app.py --fast");
+        assert_eq!(action("python3", python()), linked);
+        assert_eq!(
+            action("app.py", python()),
+            (Action::Machine, 0),
+            "an argument is no name"
+        );
     }
 
     #[test]
