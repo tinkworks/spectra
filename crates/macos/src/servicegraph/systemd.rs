@@ -8,25 +8,48 @@
 //!   and ordered after it, or has it as `Requisite=`, does not. A false assertion fails the job,
 //!   and with it everything that requires the unit and is ordered after it. Without the ordering
 //!   that depends on which job runs first, so only the unit with the assertion is reported.
+//! - A missing program (exit status 203) fails the job like an assertion, except in the
+//!   `ExecStart=` of a `simple` or `idle` service: that job is done once the process is forked, so
+//!   what requires the unit still starts.
 //! - Ordering only matters between units one start pulls in together, so a cycle is reported with
 //!   a unit whose start runs into it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::ErrorKind;
 use std::path::Path;
 
+use spectra_base::fs::Fs;
 use spectra_base::proc::{self, Cmd, RunError};
 
 use super::conditions::{self, Setting, Verdict};
 use super::graph::{self, Edges};
 use super::{Answer, Evidence, Finding, KIND_CANNOT_START, KIND_CYCLE, KIND_DANGLING_SOCKET, KIND_UNREACHABLE, Unsupported};
-use crate::services::systemd::{Properties, SYSTEMCTL, parse_list_unit_files, parse_list_units, parse_show};
+use crate::services::systemd::{Properties, SYSTEMCTL, parse_list_unit_files, parse_list_units, parse_show, record_field};
 use crate::startup::Deps;
 
 /// The unit types in the graph. Devices and scopes are left out: nothing on disk defines them.
 const TYPES: [&str; 9] = ["service", "socket", "target", "timer", "path", "mount", "automount", "swap", "slice"];
 
 pub(super) const PROPERTIES: &str = "--property=Id,Names,LoadState,ActiveState,UnitFileState,FragmentPath,DropInPaths,ConditionResult,AssertResult,\
-Requires,Requisite,BindsTo,Wants,Upholds,OnFailure,OnSuccess,After,Triggers,Accept";
+Requires,Requisite,BindsTo,Wants,Upholds,OnFailure,OnSuccess,After,Triggers,Accept,\
+Type,ExecCondition,ExecStartPre,ExecStart,ExecStartPost,ExecSearchPath,\
+RootDirectory,RootImage,BindPaths,BindReadOnlyPaths,MountImages,ExtensionImages,ExtensionDirectories";
+
+/// The properties `show` prints as a list of words, quoting the ones that need it.
+const WORD_LISTS: [&str; 11] =
+    ["Names", "DropInPaths", "Requires", "Requisite", "BindsTo", "Wants", "Upholds", "OnFailure", "OnSuccess", "After", "Triggers"];
+
+/// The commands a start runs, in order.
+const COMMANDS: [&str; 4] = ["ExecCondition", "ExecStartPre", "ExecStart", "ExecStartPost"];
+
+/// Settings that give the service another root.
+const ROOTS: [&str; 2] = ["RootDirectory", "RootImage"];
+
+/// Settings that can put a program where the host has none.
+const MOUNTS: [&str; 5] = ["BindPaths", "BindReadOnlyPaths", "MountImages", "ExtensionImages", "ExtensionDirectories"];
+
+/// Where systemd looks for a program given by name alone.
+const SEARCH_PATH: [&str; 6] = ["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"];
 
 /// How many units one `systemctl show` is asked for, to stay clear of the argument size limit.
 const SHOW_CHUNK: usize = 500;
@@ -40,6 +63,7 @@ const EVENT_UNITS: &[&str] = &[
     "ctrl-alt-del.target",
     "emergency.target",
     "exit.target",
+    "factory-reset.target",
     "final.target",
     "halt.target",
     "hibernate.target",
@@ -56,26 +80,59 @@ const EVENT_UNITS: &[&str] = &[
     "smartcard.target",
     "soft-reboot.target",
     "sound.target",
+    "storage-target-mode.target",
     "suspend-then-hibernate.target",
     "suspend.target",
+    "system-update.target",
     "umount.target",
     "usb-gadget.target",
 ];
+
+/// The targets a desktop session starts in the user manager (systemd.special(7)).
+const SESSION_UNITS: &[&str] = &["graphical-session-pre.target", "graphical-session.target", "xdg-desktop-autostart.target"];
 
 /// What starting a unit starts with it.
 const PULLS: [&str; 4] = ["Requires", "BindsTo", "Wants", "Upholds"];
 
 struct Unit {
     props: Properties,
+    /// [`WORD_LISTS`], split and unquoted.
+    words: BTreeMap<&'static str, Vec<String>>,
+}
+
+/// Splits a list as `show` prints it: a word with special characters, such as the backslash of an
+/// escaped name, is in double quotes with those characters escaped.
+fn split_words(list: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut quoted = false;
+    let mut chars = list.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => quoted = !quoted,
+            '\\' if quoted => word.extend(chars.next()),
+            c if c.is_whitespace() && !quoted => words.push(std::mem::take(&mut word)),
+            c => word.push(c),
+        }
+    }
+    words.push(word);
+    words.retain(|w| !w.is_empty());
+    words
 }
 
 impl Unit {
+    fn new(props: Properties) -> Unit {
+        let list = |key: &str| props.get(key).into_iter().flatten().flat_map(|v| split_words(v)).collect();
+        let words = WORD_LISTS.iter().map(|k| (*k, list(k))).collect();
+        Unit { props, words }
+    }
+
     fn first(&self, key: &str) -> &str {
         self.props.get(key).and_then(|v| v.first()).map_or("", String::as_str)
     }
 
     fn words(&self, key: &str) -> impl Iterator<Item = &str> {
-        self.props.get(key).into_iter().flatten().flat_map(|v| v.split_whitespace())
+        self.words.get(key).into_iter().flatten().map(String::as_str)
     }
 
     fn loaded(&self) -> bool {
@@ -111,6 +168,8 @@ enum Failure {
     Failed,
     /// A false condition: skipped, and its job counts as done.
     Skipped,
+    /// Its job counts as done, and then the unit fails.
+    FailedLater,
 }
 
 struct Blocked {
@@ -161,9 +220,17 @@ pub fn check(deps: &Deps<'_>, domain: &str, answer: &mut Answer) {
         Ok(u) => u,
         Err(u) => return answer.unsupported(u),
     };
-    let mut c = Checker { deps, domain, units: &units, blocked: BTreeMap::new(), unknown: BTreeMap::new(), answer };
+    let mut c = Checker {
+        deps,
+        domain,
+        units: &units,
+        blocked: BTreeMap::new(),
+        unknown: BTreeMap::new(),
+        unknown_programs: BTreeMap::new(),
+        answer,
+    };
     c.cycles();
-    c.judge_conditions();
+    c.judge_units();
     c.spread_failures();
     c.starts();
     c.sockets();
@@ -206,7 +273,7 @@ fn collect(deps: &Deps<'_>, domain: &str) -> Result<Units, Unsupported> {
             let mut args = vec!["show", PROPERTIES, "--no-pager", "--"];
             args.extend(chunk.iter().map(String::as_str));
             for props in parse_show(&systemctl(deps, domain, &args)?) {
-                wanted.extend(found.add(Unit { props }));
+                wanted.extend(found.add(Unit::new(props)));
             }
         }
         asked.extend(names);
@@ -243,6 +310,8 @@ struct Checker<'a, 'd> {
     blocked: BTreeMap<&'a str, Blocked>,
     /// Units whose conditions are outside the model.
     unknown: BTreeMap<&'a str, Vec<Unsupported>>,
+    /// Units whose programs are.
+    unknown_programs: BTreeMap<&'a str, Vec<Unsupported>>,
     answer: &'a mut Answer,
 }
 
@@ -277,21 +346,60 @@ impl<'a> Checker<'a, '_> {
         }
     }
 
-    /// Fills `blocked` and `unknown` with what each unit's own state and conditions say.
-    fn judge_conditions(&mut self) {
+    /// Fills `blocked` and the unknowns with what each unit's own state, conditions and programs
+    /// say.
+    fn judge_units(&mut self) {
         for (name, unit) in &self.units.units {
             if !unit.loaded() {
                 let state = unit.first("LoadState");
                 let reason = format!("systemd cannot load it (LoadState={state})");
                 let evidence = vec![shown(name, "LoadState", state)];
                 self.blocked.insert(name, Blocked { failure: Failure::Refused, reason, evidence });
-            } else if !unit.has_started() {
-                self.judge_unit(name, unit);
+                continue;
+            }
+            if !unit.has_started() {
+                self.judge_conditions(name, unit);
+            }
+            if !self.blocked.contains_key(name.as_str()) {
+                self.judge_programs(name, unit);
             }
         }
     }
 
-    fn judge_unit(&mut self, name: &'a str, unit: &Unit) {
+    /// Looks for the programs of the unit's commands, up to the first that is missing.
+    fn judge_programs(&mut self, name: &'a str, unit: &Unit) {
+        let mut unknown = Vec::new();
+        for (key, record) in COMMANDS.iter().flat_map(|k| unit.props.get(*k).into_iter().flatten().map(move |r| (*k, r))) {
+            // `-` before the program: its failure does not count.
+            if record_field(record, "ignore_errors").as_deref() == Some("yes") {
+                continue;
+            }
+            let Some(program) = record_field(record, "path").filter(|p| !p.is_empty()) else { continue };
+            let command = format!("{key}={program}");
+            match program_exists(self.deps.fs.as_ref(), unit, &program) {
+                Ok(true) => {}
+                // Its own condition may skip a unit nobody enabled before the program matters.
+                Ok(false) if !unit.enabled() && self.unknown.contains_key(name) => {
+                    unknown.extend(self.unknown[name].iter().cloned());
+                }
+                Ok(false) => {
+                    let forked = key == "ExecCondition" || (key == "ExecStart" && matches!(unit.first("Type"), "simple" | "idle"));
+                    let failure = if forked { Failure::FailedLater } else { Failure::Failed };
+                    let reason = format!("{command}: the program does not exist");
+                    self.blocked.insert(name, Blocked { failure, reason, evidence: vec![shown(name, key, &program)] });
+                    return;
+                }
+                Err(reason) => {
+                    unknown.push(Unsupported { construct: command, source: format!("systemctl show {name}"), line: 0, reason });
+                }
+            }
+        }
+        if !unknown.is_empty() {
+            self.unknown_programs.insert(name, unknown);
+        }
+    }
+
+    fn judge_conditions(&mut self, name: &'a str, unit: &Unit) {
         let fs = self.deps.fs.as_ref();
         let verdict = conditions::read(fs, &unit.files()).map_or_else(|u| Verdict::Unknown(vec![u]), |s| conditions::judge(fs, &s));
         match verdict {
@@ -318,7 +426,7 @@ impl<'a> Checker<'a, '_> {
                 let stops = match b.failure {
                     Failure::Refused => return Some((Failure::Refused, key, id)),
                     Failure::Failed => key == "Requisite" || after.contains(id),
-                    Failure::Skipped => key == "Requisite" || (key == "BindsTo" && after.contains(id)),
+                    Failure::Skipped | Failure::FailedLater => key == "Requisite" || (key == "BindsTo" && after.contains(id)),
                 };
                 if stops {
                     return Some((Failure::Failed, key, id));
@@ -358,6 +466,9 @@ impl<'a> Checker<'a, '_> {
         let units = self.units;
         let mut roots: Vec<&str> = vec![units.id(BOOT_TARGET)];
         roots.extend(EVENT_UNITS.iter().map(|n| units.id(n)));
+        if self.domain == "user" {
+            roots.extend(SESSION_UNITS.iter().map(|n| units.id(n)));
+        }
         let bus = dbus_units(self.deps, self.domain);
         roots.extend(units.units.keys().map(String::as_str).filter(|n| bus.iter().any(|b| units.id(b) == *n)));
         graph::reach(roots, |n| {
@@ -407,7 +518,7 @@ impl<'a> Checker<'a, '_> {
         }
     }
 
-    /// Lists the conditions outside the model that decide whether `name` can start.
+    /// Lists the conditions and programs outside the model that decide whether `name` can start.
     fn unanswered(&mut self, name: &'a str, unit: &Unit) {
         let units = self.units;
         let needed = graph::reach([name], |n| {
@@ -418,11 +529,10 @@ impl<'a> Checker<'a, '_> {
             next
         });
         for n in needed {
-            if n == name && !unit.enabled() {
-                continue;
-            }
-            for u in self.unknown.get(n).cloned().unwrap_or_default() {
-                self.answer.unsupported(u);
+            // A unit pulled in without being enabled may be skipped by its own condition.
+            let conditions = self.unknown.get(n).filter(|_| n != name || unit.enabled());
+            for u in conditions.into_iter().chain(self.unknown_programs.get(n)).flatten() {
+                self.answer.unsupported(u.clone());
             }
         }
     }
@@ -496,6 +606,27 @@ impl<'a> Checker<'a, '_> {
             let reason = format!("starts an instance of {template} for each connection, which is not installed");
             self.report(KIND_DANGLING_SOCKET, vec![name, &template], Vec::new(), reason, vec![shown(name, "Accept", "yes")]);
         }
+    }
+}
+
+/// Whether the service `unit` finds `program`, or why that is not known.
+fn program_exists(fs: &dyn Fs, unit: &Unit, program: &str) -> Result<bool, String> {
+    let set = |keys: &[&'static str]| keys.iter().copied().find(|k| !unit.first(k).is_empty());
+    if let Some(key) = set(&ROOTS) {
+        return Err(format!("{key}= gives the service another root, which is not modelled"));
+    }
+    let exists = |path: &Path| match fs.metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(false),
+        Err(e) => Err(format!("the program cannot be checked: {e}")),
+    };
+    if !program.starts_with('/') {
+        let found = set(&["ExecSearchPath"]).is_none() && SEARCH_PATH.iter().any(|d| exists(&Path::new(d).join(program)) == Ok(true));
+        return if found { Ok(true) } else { Err("not an absolute path, nor a program in systemd's usual directories".into()) };
+    }
+    match (exists(Path::new(program))?, set(&MOUNTS)) {
+        (false, Some(key)) => Err(format!("missing on the host, but {key}= may provide it")),
+        (found, _) => Ok(found),
     }
 }
 

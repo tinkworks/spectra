@@ -47,6 +47,8 @@ finding() {
     fail "services check has no $1 for $2: $OUT"
 }
 
+GRAPH_UNITS=(a.service b.service needs.service noprog.service lost.service gone.socket tray.service 'esc\x2dapp.service')
+
 # user_unit <suffix> <line...>
 user_unit() {
   local file="$USER_DIR/$NAME-$1"
@@ -62,19 +64,26 @@ graph_units() {
   user_unit lost.service "${run[@]}" '[Install]' "WantedBy=$NAME-never.target"
   user_unit never.target '[Unit]' 'Description=never'
   user_unit gone.socket '[Socket]' "ListenStream=%t/$NAME.sock" '[Install]' 'WantedBy=sockets.target'
+  user_unit noprog.service '[Service]' "ExecStart=/opt/$NAME/none" '[Install]' 'WantedBy=default.target'
+  # Sound ones: a desktop session's unit, and an escaped name with a drop-in.
+  user_unit tray.service "${run[@]}" '[Install]' 'WantedBy=graphical-session.target'
+  user_unit 'esc\x2dapp.service' "${run[@]}" '[Install]' 'WantedBy=default.target'
+  mkdir -p "$USER_DIR/$NAME-esc\\x2dapp.service.d"
+  printf '[Unit]\nDescription=drop-in\n' >"$USER_DIR/$NAME-esc\\x2dapp.service.d/o.conf"
   systemctl --user daemon-reload
-  for u in a.service b.service needs.service lost.service gone.socket; do
+  for u in "${GRAPH_UNITS[@]}"; do
     systemctl --user enable "$NAME-$u" 2>/dev/null
   done
 }
 
 remove_graph_units() {
   local u
-  for u in a.service b.service needs.service lost.service gone.socket; do
+  for u in "${GRAPH_UNITS[@]}"; do
     systemctl --user disable "$NAME-$u" >/dev/null 2>&1 || true
     rm -f "${USER_DIR:?}/${NAME:?}-$u"
   done
   rm -f "${USER_DIR:?}/${NAME:?}-never.target"
+  rm -rf "${USER_DIR:?}/${NAME:?}-esc\\x2dapp.service.d"
   systemctl --user daemon-reload || true
 }
 
@@ -123,6 +132,9 @@ host() {
   [ "$got" = 1 ] || fail "services check exited $got, not 1: $OUT"
   finding cycle "$NAME-a.service"
   finding cannot-start "$NAME-needs.service"
+  finding cannot-start "$NAME-noprog.service"
+  jq -e '[(.witness.findings[].nodes[], .unsupported[].source) | select(test("-(tray|esc)"))] == []' <<<"$OUT" >/dev/null ||
+    fail "services check doubts a sound unit: $OUT"
   finding dangling-socket "$NAME-gone.socket"
   finding unreachable "$NAME-lost.service"
   if systemctl --user start "$NAME-needs.service" 2>/dev/null; then fail "systemd started $NAME-needs.service"; fi

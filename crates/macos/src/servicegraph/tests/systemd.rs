@@ -186,6 +186,107 @@ fn an_enabled_unit_nothing_starts_is_unreachable() {
     assert_eq!(r.evidence[1], shown_line("network-online.target", "Wants=lost.service"));
 }
 
+/// An `Exec...=` record as `systemctl show` prints it.
+fn command(program: &str, ignore: &str) -> String {
+    format!("{{ path={program} ; argv[]={program} --token=secret ; ignore_errors={ignore} ; pid=0 ; code=(null) ; status=0/0 }}")
+}
+
+#[test]
+fn a_missing_program_cannot_start() {
+    let host = || {
+        let fs = MemFs::new();
+        fs.file("/bin/ok", "x");
+        fs
+    };
+    let one = |props: &[(&str, &str)]| {
+        answer(host(), &[], &[boot("a.service"), service("a.service", &[&[ENABLED, ("Type", "simple")], props].concat())])
+    };
+    let (ok, gone, ignored) = (command("/bin/ok", "no"), command("/opt/gone", "no"), command("/opt/gone", "yes"));
+    assert_eq!(one(&[("ExecStart", &ok), ("ExecStartPre", &ignored)]).outcome, OUTCOME_PROVED);
+    for key in ["ExecStart", "ExecStartPre", "ExecStartPost", "ExecCondition"] {
+        let r = one(&[("ActiveState", "active"), (key, &gone)]);
+        assert_eq!(findings(&r), ["cannot-start: a.service"], "{key}");
+        assert_eq!(reason(&r, "a.service"), format!("{key}=/opt/gone: the program does not exist"));
+        assert_eq!(r.evidence, [shown_line("a.service", &format!("{key}=/opt/gone"))], "arguments are not shown");
+    }
+
+    assert_eq!(one(&[("ExecStart", &command("ok", "no"))]).outcome, OUTCOME_PROVED, "/bin is searched");
+    for outside in [
+        &[("ExecStart", command("nosuch", "no"))][..],
+        &[("ExecStart", command("ok", "no")), ("ExecSearchPath", "/opt".to_string())],
+        &[("ExecStart", ok), ("RootDirectory", "/srv".to_string())],
+        &[("ExecStart", gone), ("BindPaths", "/usr:/opt:rbind".to_string())],
+    ] {
+        let props: Vec<(&str, &str)> = outside.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let r = one(&props);
+        assert_eq!((r.outcome.as_str(), r.unsupported.len()), (OUTCOME_UNSUPPORTED, 1), "{outside:?}: {r:?}");
+    }
+}
+
+#[test]
+fn a_missing_program_waits_for_the_condition_of_a_unit_nobody_enabled() {
+    let run = |state: &str| {
+        let fs = MemFs::new();
+        fs.file("/u/a.service", "[Unit]\nConditionFileNotEmpty=/lib/modules/%v/modules.devname\n");
+        let props = [("UnitFileState", state), ("Type", "oneshot"), ("ExecStart", &*command("/opt/gone", "no"))];
+        answer(fs, &[], &[boot("a.service"), service("a.service", &props)])
+    };
+    let r = run("static");
+    assert_eq!((r.outcome.as_str(), r.unsupported.len()), (OUTCOME_UNSUPPORTED, 1), "{r:?}");
+    assert_eq!(r.unsupported[0].construct, "ConditionFileNotEmpty=/lib/modules/%v/modules.devname");
+    assert_eq!(findings(&run("enabled")), ["cannot-start: a.service"]);
+}
+
+#[test]
+fn a_missing_program_stops_dependents_by_when_the_job_fails() {
+    let gone = command("/opt/gone", "no");
+    let on = |id: &str, key: &str, dep: &str| service(id, &[ENABLED, (key, dep), ("After", dep)]);
+    let r = answer(
+        MemFs::new(),
+        &[],
+        &[
+            boot("a.service b.service c.service"),
+            service("simple.service", &[("Type", "simple"), ("ExecStart", &gone)]),
+            service("oneshot.service", &[("Type", "oneshot"), ("ExecStart", &gone)]),
+            on("a.service", "Requires", "simple.service"),
+            on("b.service", "BindsTo", "simple.service"),
+            on("c.service", "Requires", "oneshot.service"),
+        ],
+    );
+    let want = ["b", "c", "oneshot", "simple"].map(|u| format!("cannot-start: {u}.service"));
+    assert_eq!(findings(&r), want, "a still starts, as on systemd 255");
+}
+
+#[test]
+fn a_desktop_session_starts_its_targets_in_the_user_manager() {
+    let units = || [boot(""), unit("graphical-session.target", &[("Wants", "tray.service")]), service("tray.service", &[ENABLED])].concat();
+    for (domain, outcome) in [("user", OUTCOME_PROVED), ("system", OUTCOME_REFUTED)] {
+        let runner = FakeRunner::new();
+        let verbs: &[&str] = if domain == "user" { &["--user"] } else { &[] };
+        runner.on_stdout(match_prefix(SYSTEMCTL, &[verbs, &["list-units"]].concat()), "[]");
+        runner.on_stdout(match_prefix(SYSTEMCTL, &[verbs, &["list-unit-files"]].concat()), "[]");
+        runner.on_stdout(match_prefix(SYSTEMCTL, &[verbs, &["show"]].concat()), units());
+        let fs = MemFs::new();
+        fs.file("/u/tray.service", "");
+        let r = check_on(Kind::Linux, fs, runner, &Options { domain: domain.into(), ..Options::default() });
+        assert_eq!(r.outcome, outcome, "{domain}: {r:?}");
+    }
+}
+
+#[test]
+fn escaped_names_are_unquoted() {
+    let fs = MemFs::new();
+    fs.file(r"/u/esc\x2dapp.service.d/o.conf", "[Unit]\nConditionPathExists=/none\n");
+    // The quoting is as systemd 255 prints it.
+    let app = service(
+        r"esc\x2dapp.service",
+        &[ENABLED, ("Names", r#""esc\\x2dapp.service""#), ("DropInPaths", r#""/u/esc\\x2dapp.service.d/o.conf""#)],
+    );
+    let r = answer(fs, &[], &[boot(r#""esc\\x2dapp.service" b.service"#), app, service("b.service", &[ENABLED])]);
+    assert_eq!(findings(&r), [r"cannot-start: esc\x2dapp.service"], "{r:?}");
+    assert_eq!(r.evidence[0].source, r"/u/esc\x2dapp.service.d/o.conf");
+}
+
 #[test]
 fn an_enabled_unit_without_a_puller_shows_its_install_section() {
     let fs = MemFs::new();

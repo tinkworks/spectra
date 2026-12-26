@@ -5,6 +5,8 @@ refuted: some services cannot start as configured
       Requires=db.service, which cannot start: systemd cannot load it (LoadState=not-found)
   unreachable      system  late.service
       enabled, but pulled in only by network-online.target, which neither the boot target nor an activation starts
+  cannot-start     system  prog.service
+      ExecStart=/opt/gone/prog: the program does not exist
   unreachable      system  vm.service
       enabled, but no unit pulls it in and nothing activates it
   cannot-start     system  web.service
@@ -18,6 +20,7 @@ Evidence:
   systemctl show db.service: LoadState=not-found
   systemctl show late.service: UnitFileState=enabled
   systemctl show network-online.target: Wants=late.service
+  systemctl show prog.service: ExecStart=/opt/gone/prog
   systemctl show vm.service: UnitFileState=enabled
   /etc/systemd/system/vm.service:5: WantedBy=other.target
   /etc/systemd/system/web.service:3: ConditionPathExists=/etc/web/site.conf

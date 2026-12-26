@@ -31,8 +31,8 @@ the findings hold without them.
 | Finding | systemd | launchd |
 | --- | --- | --- |
 | `cycle` | Units that one start pulls in together and that each wait for the next (`After=`, `Before=`). One cycle is shown for each group of entangled units. | Jobs that each start only while the next is running (`KeepAlive`'s `OtherJobActive`). |
-| `unreachable` | An enabled unit that nothing starts: not the boot target, a timer, socket or path, D-Bus, a device, or an event such as sleep. | A job with no start condition, or whose only one waits for a job that is not there. |
-| `cannot-start` | A false condition or assertion, a unit that does not load, or a requirement that is missing, masked or cannot start itself. | The program does not exist. |
+| `unreachable` | An enabled unit that nothing starts: not the boot target, a timer, socket or path, D-Bus, a device, a desktop session, or an event such as sleep. | A job with no start condition, or whose only one waits for a job that is not there. |
+| `cannot-start` | A false condition or assertion, a program that does not exist, a unit that does not load, or a requirement that is missing, masked or cannot start itself. | The program does not exist. |
 | `dangling-socket` | A socket whose service is missing or masked, or, with `Accept=yes`, whose template is. | A job with `Sockets` whose program does not exist. |
 
 A finding is not always a mistake. A distribution can enable a service that
@@ -48,6 +48,10 @@ guessed at:
   `PathIsSymbolicLink`, `FileNotEmpty` and `FileIsExecutable`, and any with a
   `%` specifier. A unit that is running, or whose conditions systemd last saw
   hold, needs none of them judged.
+- systemd programs of a unit with `RootDirectory=` or `RootImage=`, a missing one
+  that `BindPaths=` or an extension image may provide, and one given by a name
+  that is not in systemd's usual directories. One marked `-` is not judged, as
+  its failure does not count.
 - launchd's `LimitLoadToHosts` and `LimitLoadToHardware` and their opposites,
   `BundleProgram`, `RootDirectory`, programs without an absolute path, and
   `KeepAlive` conditions other than `SuccessfulExit`, `PathState`,

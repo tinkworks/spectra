@@ -34,6 +34,14 @@
         "reason": "enabled, but pulled in only by network-online.target, which neither the boot target nor an activation starts"
       },
       {
+        "kind": "cannot-start",
+        "domain": "system",
+        "nodes": [
+          "prog.service"
+        ],
+        "reason": "ExecStart=/opt/gone/prog: the program does not exist"
+      },
+      {
         "kind": "unreachable",
         "domain": "system",
         "nodes": [
@@ -84,6 +92,10 @@
     {
       "source": "systemctl show network-online.target",
       "text": "Wants=late.service"
+    },
+    {
+      "source": "systemctl show prog.service",
+      "text": "ExecStart=/opt/gone/prog"
     },
     {
       "source": "systemctl show vm.service",

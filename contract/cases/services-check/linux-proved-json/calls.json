@@ -26,7 +26,7 @@
     "name": "systemctl",
     "args": [
       "show",
-      "--property=Id,Names,LoadState,ActiveState,UnitFileState,FragmentPath,DropInPaths,ConditionResult,AssertResult,Requires,Requisite,BindsTo,Wants,Upholds,OnFailure,OnSuccess,After,Triggers,Accept",
+      "--property=Id,Names,LoadState,ActiveState,UnitFileState,FragmentPath,DropInPaths,ConditionResult,AssertResult,Requires,Requisite,BindsTo,Wants,Upholds,OnFailure,OnSuccess,After,Triggers,Accept,Type,ExecCondition,ExecStartPre,ExecStart,ExecStartPost,ExecSearchPath,RootDirectory,RootImage,BindPaths,BindReadOnlyPaths,MountImages,ExtensionImages,ExtensionDirectories",
       "--no-pager",
       "--",
       "default.target",
@@ -40,7 +40,7 @@
     "name": "systemctl",
     "args": [
       "show",
-      "--property=Id,Names,LoadState,ActiveState,UnitFileState,FragmentPath,DropInPaths,ConditionResult,AssertResult,Requires,Requisite,BindsTo,Wants,Upholds,OnFailure,OnSuccess,After,Triggers,Accept",
+      "--property=Id,Names,LoadState,ActiveState,UnitFileState,FragmentPath,DropInPaths,ConditionResult,AssertResult,Requires,Requisite,BindsTo,Wants,Upholds,OnFailure,OnSuccess,After,Triggers,Accept,Type,ExecCondition,ExecStartPre,ExecStart,ExecStartPost,ExecSearchPath,RootDirectory,RootImage,BindPaths,BindReadOnlyPaths,MountImages,ExtensionImages,ExtensionDirectories",
       "--no-pager",
       "--",
       "gone.service"
