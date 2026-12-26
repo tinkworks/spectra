@@ -8,23 +8,22 @@
 //!   and ordered after it, or has it as `Requisite=`, does not. A false assertion fails the job,
 //!   and with it everything that requires the unit and is ordered after it. Without the ordering
 //!   that depends on which job runs first, so only the unit with the assertion is reported.
-//! - A missing program (exit status 203) fails the job like an assertion, except in the
-//!   `ExecStart=` of a `simple` or `idle` service: that job is done once the process is forked, so
-//!   what requires the unit still starts.
+//! - A missing program, account or working directory fails the job like an assertion, except in
+//!   the `ExecStart=` of a `simple` or `idle` service: that job is done once the process is forked,
+//!   so what requires the unit still starts. What a command needs is in [`super::inputs`].
 //! - Ordering only matters between units one start pulls in together, so a cycle is reported with
 //!   a unit whose start runs into it.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::ErrorKind;
 use std::path::Path;
 
-use spectra_base::fs::Fs;
 use spectra_base::proc::{self, Cmd, RunError};
 
 use super::conditions::{self, Setting, Verdict};
 use super::graph::{self, Edges};
+use super::inputs::{self, Input};
 use super::{Answer, Evidence, Finding, KIND_CANNOT_START, KIND_CYCLE, KIND_DANGLING_SOCKET, KIND_UNREACHABLE, Unsupported};
-use crate::services::systemd::{Properties, SYSTEMCTL, parse_list_unit_files, parse_list_units, parse_show, record_field};
+use crate::services::systemd::{Properties, SYSTEMCTL, parse_list_unit_files, parse_list_units, parse_show};
 use crate::startup::Deps;
 
 /// The unit types in the graph. Devices and scopes are left out: nothing on disk defines them.
@@ -33,23 +32,40 @@ const TYPES: [&str; 9] = ["service", "socket", "target", "timer", "path", "mount
 pub(super) const PROPERTIES: &str = "--property=Id,Names,LoadState,ActiveState,UnitFileState,FragmentPath,DropInPaths,ConditionResult,AssertResult,\
 Requires,Requisite,BindsTo,Wants,Upholds,OnFailure,OnSuccess,After,Triggers,Accept,\
 Type,ExecCondition,ExecStartPre,ExecStart,ExecStartPost,ExecSearchPath,\
-RootDirectory,RootImage,BindPaths,BindReadOnlyPaths,MountImages,ExtensionImages,ExtensionDirectories";
+RootDirectory,RootImage,BindPaths,BindReadOnlyPaths,MountImages,ExtensionImages,ExtensionDirectories,\
+EnvironmentFiles,WorkingDirectory,User,Group,SupplementaryGroups,DynamicUser,SocketUser,SocketGroup,\
+RuntimeDirectory,StateDirectory,CacheDirectory,LogsDirectory,ConfigurationDirectory,TemporaryFileSystem,\
+ReadWritePaths,ReadOnlyPaths,InaccessiblePaths,ExecPaths,NoExecPaths,NetworkNamespacePath,IPCNamespacePath,\
+StandardInput,StandardOutput,StandardError,TTYPath";
 
 /// The properties `show` prints as a list of words, quoting the ones that need it.
-const WORD_LISTS: [&str; 11] =
-    ["Names", "DropInPaths", "Requires", "Requisite", "BindsTo", "Wants", "Upholds", "OnFailure", "OnSuccess", "After", "Triggers"];
+const WORD_LISTS: &[&str] = &[
+    "Names",
+    "DropInPaths",
+    "Requires",
+    "Requisite",
+    "BindsTo",
+    "Wants",
+    "Upholds",
+    "OnFailure",
+    "OnSuccess",
+    "After",
+    "Triggers",
+    "SupplementaryGroups",
+    "ReadWritePaths",
+    "ReadOnlyPaths",
+    "InaccessiblePaths",
+    "ExecPaths",
+    "NoExecPaths",
+    "BindPaths",
+    "BindReadOnlyPaths",
+    "MountImages",
+    "ExtensionImages",
+    "ExtensionDirectories",
+];
 
 /// The commands a start runs, in order.
 const COMMANDS: [&str; 4] = ["ExecCondition", "ExecStartPre", "ExecStart", "ExecStartPost"];
-
-/// Settings that give the service another root.
-const ROOTS: [&str; 2] = ["RootDirectory", "RootImage"];
-
-/// Settings that can put a program where the host has none.
-const MOUNTS: [&str; 5] = ["BindPaths", "BindReadOnlyPaths", "MountImages", "ExtensionImages", "ExtensionDirectories"];
-
-/// Where systemd looks for a program given by name alone.
-const SEARCH_PATH: [&str; 6] = ["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"];
 
 /// How many units one `systemctl show` is asked for, to stay clear of the argument size limit.
 const SHOW_CHUNK: usize = 500;
@@ -94,7 +110,7 @@ const SESSION_UNITS: &[&str] = &["graphical-session-pre.target", "graphical-sess
 /// What starting a unit starts with it.
 const PULLS: [&str; 4] = ["Requires", "BindsTo", "Wants", "Upholds"];
 
-struct Unit {
+pub(super) struct Unit {
     props: Properties,
     /// [`WORD_LISTS`], split and unquoted.
     words: BTreeMap<&'static str, Vec<String>>,
@@ -127,11 +143,16 @@ impl Unit {
         Unit { props, words }
     }
 
-    fn first(&self, key: &str) -> &str {
-        self.props.get(key).and_then(|v| v.first()).map_or("", String::as_str)
+    pub(super) fn first(&self, key: &str) -> &str {
+        self.all(key).next().unwrap_or_default()
     }
 
-    fn words(&self, key: &str) -> impl Iterator<Item = &str> {
+    /// Every value of a property that `show` repeats.
+    pub(super) fn all(&self, key: &str) -> impl Iterator<Item = &str> {
+        self.props.get(key).into_iter().flatten().map(String::as_str)
+    }
+
+    pub(super) fn words(&self, key: &str) -> impl Iterator<Item = &str> {
         self.words.get(key).into_iter().flatten().map(String::as_str)
     }
 
@@ -154,7 +175,7 @@ impl Unit {
             || (self.first("ConditionResult") == "yes" && self.first("AssertResult") == "yes")
     }
 
-    fn files(&self) -> Vec<String> {
+    pub(super) fn files(&self) -> Vec<String> {
         [self.first("FragmentPath")].into_iter().filter(|p| !p.is_empty()).chain(self.words("DropInPaths")).map(String::from).collect()
     }
 }
@@ -226,7 +247,8 @@ pub fn check(deps: &Deps<'_>, domain: &str, answer: &mut Answer) {
         units: &units,
         blocked: BTreeMap::new(),
         unknown: BTreeMap::new(),
-        unknown_programs: BTreeMap::new(),
+        unknown_inputs: BTreeMap::new(),
+        accounts: BTreeMap::new(),
         answer,
     };
     c.cycles();
@@ -310,8 +332,10 @@ struct Checker<'a, 'd> {
     blocked: BTreeMap<&'a str, Blocked>,
     /// Units whose conditions are outside the model.
     unknown: BTreeMap<&'a str, Vec<Unsupported>>,
-    /// Units whose programs are.
-    unknown_programs: BTreeMap<&'a str, Vec<Unsupported>>,
+    /// Units with something their commands need that is.
+    unknown_inputs: BTreeMap<&'a str, Vec<Unsupported>>,
+    /// Whether the host has an account, by database and name.
+    accounts: BTreeMap<(&'static str, String), Result<bool, String>>,
     answer: &'a mut Answer,
 }
 
@@ -346,7 +370,7 @@ impl<'a> Checker<'a, '_> {
         }
     }
 
-    /// Fills `blocked` and the unknowns with what each unit's own state, conditions and programs
+    /// Fills `blocked` and the unknowns with what each unit's own state, conditions and commands
     /// say.
     fn judge_units(&mut self) {
         for (name, unit) in &self.units.units {
@@ -361,42 +385,71 @@ impl<'a> Checker<'a, '_> {
                 self.judge_conditions(name, unit);
             }
             if !self.blocked.contains_key(name.as_str()) {
-                self.judge_programs(name, unit);
+                self.judge_inputs(name, unit);
             }
         }
     }
 
-    /// Looks for the programs of the unit's commands, up to the first that is missing.
-    fn judge_programs(&mut self, name: &'a str, unit: &Unit) {
+    /// Looks for what the unit's commands need, up to the first thing that is missing.
+    fn judge_inputs(&mut self, name: &'a str, unit: &Unit) {
+        let fs = self.deps.fs.as_ref();
+        let commands: Vec<(&'static str, &str)> = COMMANDS.iter().flat_map(|k| unit.all(k).map(move |r| (*k, r))).collect();
+        let mut needed: Vec<(Failure, Input)> = Vec::new();
+        if name.ends_with(".socket") {
+            needed.extend(self.accounts(inputs::socket_accounts(unit)).into_iter().map(|i| (Failure::Failed, i)));
+        }
+        if !commands.is_empty() {
+            needed.extend(inputs::environment_files(fs, unit).into_iter().map(|i| (Failure::Failed, i)));
+        }
+        let counted: Vec<_> = commands.into_iter().filter(|(_, r)| !inputs::ignores_failure(r)).collect();
         let mut unknown = Vec::new();
-        for (key, record) in COMMANDS.iter().flat_map(|k| unit.props.get(*k).into_iter().flatten().map(move |r| (*k, r))) {
-            // `-` before the program: its failure does not count.
-            if record_field(record, "ignore_errors").as_deref() == Some("yes") {
-                continue;
+        if !counted.is_empty() {
+            let mut shared = self.accounts(inputs::accounts(unit));
+            shared.extend(inputs::working_directory(fs, unit));
+            for (key, record) in counted {
+                let failure = command_failure(key, unit);
+                needed.extend(shared.iter().cloned().chain(inputs::program(fs, unit, key, record)).map(|i| (failure, i)));
             }
-            let Some(program) = record_field(record, "path").filter(|p| !p.is_empty()) else { continue };
-            let command = format!("{key}={program}");
-            match program_exists(self.deps.fs.as_ref(), unit, &program) {
+            unknown = inputs::missing_paths(fs, name, unit);
+        }
+        for (failure, input) in needed {
+            match &input.found {
                 Ok(true) => {}
-                // Its own condition may skip a unit nobody enabled before the program matters.
+                // Its own condition may skip a unit nobody enabled before the input matters.
                 Ok(false) if !unit.enabled() && self.unknown.contains_key(name) => {
                     unknown.extend(self.unknown[name].iter().cloned());
                 }
                 Ok(false) => {
-                    let forked = key == "ExecCondition" || (key == "ExecStart" && matches!(unit.first("Type"), "simple" | "idle"));
-                    let failure = if forked { Failure::FailedLater } else { Failure::Failed };
-                    let reason = format!("{command}: the program does not exist");
-                    self.blocked.insert(name, Blocked { failure, reason, evidence: vec![shown(name, key, &program)] });
+                    let reason = format!("{}: {}", input.text(), input.missing);
+                    self.blocked.insert(name, Blocked { failure, reason, evidence: vec![shown(name, input.key, &input.value)] });
                     return;
                 }
-                Err(reason) => {
-                    unknown.push(Unsupported { construct: command, source: format!("systemctl show {name}"), line: 0, reason });
-                }
+                Err(reason) => unknown.push(Unsupported {
+                    construct: input.text(),
+                    source: format!("systemctl show {name}"),
+                    line: 0,
+                    reason: reason.clone(),
+                }),
             }
         }
         if !unknown.is_empty() {
-            self.unknown_programs.insert(name, unknown);
+            self.unknown_inputs.insert(name, unknown);
         }
+    }
+
+    /// Looks up `wanted`, each account once.
+    fn accounts(&mut self, wanted: Vec<(&'static str, String, &'static str)>) -> Vec<Input> {
+        let mut out = Vec::new();
+        for (key, name, database) in wanted {
+            let runner = self.deps.runner.as_ref();
+            let known = self.accounts.entry((database, name.clone())).or_insert_with(|| inputs::account_exists(runner, database, &name));
+            let found = match known {
+                Ok(true) if self.domain == "user" => Err("a user manager may not be allowed to switch to it".into()),
+                known => known.clone(),
+            };
+            out.push(Input { key, value: name, found, missing: "the account does not exist" });
+        }
+        out
     }
 
     fn judge_conditions(&mut self, name: &'a str, unit: &Unit) {
@@ -518,7 +571,7 @@ impl<'a> Checker<'a, '_> {
         }
     }
 
-    /// Lists the conditions and programs outside the model that decide whether `name` can start.
+    /// Lists the conditions and inputs outside the model that decide whether `name` can start.
     fn unanswered(&mut self, name: &'a str, unit: &Unit) {
         let units = self.units;
         let needed = graph::reach([name], |n| {
@@ -531,7 +584,7 @@ impl<'a> Checker<'a, '_> {
         for n in needed {
             // A unit pulled in without being enabled may be skipped by its own condition.
             let conditions = self.unknown.get(n).filter(|_| n != name || unit.enabled());
-            for u in conditions.into_iter().chain(self.unknown_programs.get(n)).flatten() {
+            for u in conditions.into_iter().chain(self.unknown_inputs.get(n)).flatten() {
                 self.answer.unsupported(u.clone());
             }
         }
@@ -609,25 +662,10 @@ impl<'a> Checker<'a, '_> {
     }
 }
 
-/// Whether the service `unit` finds `program`, or why that is not known.
-fn program_exists(fs: &dyn Fs, unit: &Unit, program: &str) -> Result<bool, String> {
-    let set = |keys: &[&'static str]| keys.iter().copied().find(|k| !unit.first(k).is_empty());
-    if let Some(key) = set(&ROOTS) {
-        return Err(format!("{key}= gives the service another root, which is not modelled"));
-    }
-    let exists = |path: &Path| match fs.metadata(path) {
-        Ok(_) => Ok(true),
-        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(false),
-        Err(e) => Err(format!("the program cannot be checked: {e}")),
-    };
-    if !program.starts_with('/') {
-        let found = set(&["ExecSearchPath"]).is_none() && SEARCH_PATH.iter().any(|d| exists(&Path::new(d).join(program)) == Ok(true));
-        return if found { Ok(true) } else { Err("not an absolute path, nor a program in systemd's usual directories".into()) };
-    }
-    match (exists(Path::new(program))?, set(&MOUNTS)) {
-        (false, Some(key)) => Err(format!("missing on the host, but {key}= may provide it")),
-        (found, _) => Ok(found),
-    }
+/// What a failure of one of the unit's `key` commands does to its job.
+fn command_failure(key: &str, unit: &Unit) -> Failure {
+    let forked = key == "ExecCondition" || (key == "ExecStart" && matches!(unit.first("Type"), "simple" | "idle"));
+    if forked { Failure::FailedLater } else { Failure::Failed }
 }
 
 /// The units D-Bus starts on demand: `SystemdService=` in the bus's service files.

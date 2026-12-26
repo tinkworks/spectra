@@ -215,12 +215,149 @@ fn a_missing_program_cannot_start() {
         &[("ExecStart", command("nosuch", "no"))][..],
         &[("ExecStart", command("ok", "no")), ("ExecSearchPath", "/opt".to_string())],
         &[("ExecStart", ok), ("RootDirectory", "/srv".to_string())],
-        &[("ExecStart", gone), ("BindPaths", "/usr:/opt:rbind".to_string())],
+        &[("ExecStart", gone), ("BindPaths", "/bin/ok:/opt:rbind".to_string())],
     ] {
         let props: Vec<(&str, &str)> = outside.iter().map(|(k, v)| (*k, v.as_str())).collect();
         let r = one(&props);
         assert_eq!((r.outcome.as_str(), r.unsupported.len()), (OUTCOME_UNSUPPORTED, 1), "{outside:?}: {r:?}");
     }
+}
+
+/// The answer for one enabled service with `props`. The host has `/bin/ok`, `/etc/app/env`, the user
+/// `app` and the group `staff`.
+fn one_service(domain: &str, file: &str, props: &[(&str, &str)]) -> Report {
+    let fs = MemFs::new();
+    fs.file("/bin/ok", "x").dir("/etc/app").file("/etc/app/env", "A=b").file("/u/a.service", file);
+    let runner = FakeRunner::new();
+    let ok = command("/bin/ok", "no");
+    let base = [ENABLED, ("Type", "simple"), ("ExecStart", ok.as_str())];
+    let shown = [boot("a.service"), service("a.service", &[&base, props].concat())].concat();
+    let scope: &[&str] = if domain == "user" { &["--user"] } else { &[] };
+    for (verb, out) in [("list-units", "[]"), ("list-unit-files", "[]"), ("show", shown.as_str())] {
+        runner.on_stdout(match_prefix(SYSTEMCTL, &[scope, &[verb]].concat()), out);
+    }
+    runner.on_stdout(match_prefix("getent", &["passwd", "app"]), "app:x:900:900::/:/bin/false\n");
+    runner.on_stdout(match_prefix("getent", &["group", "staff"]), "staff:x:50:\n");
+    runner.on(match_prefix("getent", &["passwd", "broken"]), Output { exit_code: 1, ..Output::default() });
+    runner.on(match_prefix("getent", &[]), Output { exit_code: 2, ..Output::default() });
+    check_on(Kind::Linux, fs, runner, &Options { domain: domain.into(), ..Options::default() })
+}
+
+#[test]
+fn what_a_command_needs_must_be_there() {
+    for sound in [
+        ("EnvironmentFiles", "/etc/app/env (ignore_errors=no)"),
+        ("EnvironmentFiles", "/opt/none/env (ignore_errors=yes)"),
+        ("WorkingDirectory", "/etc/app"),
+        ("WorkingDirectory", "!/opt/none"),
+        ("User", "app"),
+        ("User", "nobody"),
+        ("Group", "staff"),
+        ("SupplementaryGroups", "staff root"),
+        ("ReadWritePaths", "-/opt/none +/etc/app"),
+    ] {
+        let r = one_service("system", "", &[sound]);
+        assert_eq!(r.outcome, OUTCOME_PROVED, "{sound:?}: {r:?}");
+    }
+    for (props, text) in [
+        (("EnvironmentFiles", "/opt/none/env (ignore_errors=no)"), "EnvironmentFile=/opt/none/env: the file does not exist"),
+        (("EnvironmentFiles", "/etc/app (ignore_errors=no)"), "EnvironmentFile=/etc/app: the file does not exist"),
+        (("WorkingDirectory", "/opt/none"), "WorkingDirectory=/opt/none: the directory does not exist"),
+        (("WorkingDirectory", "/etc/app/env"), "WorkingDirectory=/etc/app/env: the directory does not exist"),
+        (("User", "nosuchuser"), "User=nosuchuser: the account does not exist"),
+        (("Group", "app"), "Group=app: the account does not exist"),
+        (("SupplementaryGroups", "staff nogroup"), "SupplementaryGroups=nogroup: the account does not exist"),
+    ] {
+        let r = one_service("system", "", &[props]);
+        assert_eq!(findings(&r), ["cannot-start: a.service"], "{props:?}");
+        assert_eq!(reason(&r, "a.service"), text);
+    }
+    let dynamic = one_service("system", "", &[("User", "nosuchuser"), ("DynamicUser", "yes")]);
+    assert_eq!(dynamic.outcome, OUTCOME_PROVED, "{dynamic:?}");
+}
+
+#[test]
+fn a_command_whose_failure_is_ignored_still_needs_its_environment() {
+    let ignored = command("/bin/ok", "yes");
+    let run = |prop| one_service("system", "", &[("ExecStart", ignored.as_str()), prop]);
+    assert_eq!(run(("WorkingDirectory", "/opt/none")).outcome, OUTCOME_PROVED);
+    assert_eq!(run(("User", "nosuchuser")).outcome, OUTCOME_PROVED);
+    assert_eq!(findings(&run(("EnvironmentFiles", "/opt/none/env (ignore_errors=no)"))), ["cannot-start: a.service"]);
+}
+
+#[test]
+fn a_missing_environment_file_fails_the_job_itself() {
+    let run = |key: &str, value: &str| {
+        let props = [("Type", "simple"), ("ExecStart", &*command("/bin/sh", "no")), (key, value)];
+        let needs = service("b.service", &[ENABLED, ("Requires", "a.service"), ("After", "a.service")]);
+        let fs = MemFs::new();
+        fs.file("/bin/sh", "x");
+        findings(&answer(fs, &[], &[boot("b.service"), service("a.service", &props), needs]))
+    };
+    let both = ["cannot-start: a.service", "cannot-start: b.service"];
+    assert_eq!(run("EnvironmentFiles", "/opt/none (ignore_errors=no)"), both);
+    assert_eq!(run("WorkingDirectory", "/opt/none"), both[..1], "b still starts, as on systemd 255");
+}
+
+type Props<'a> = &'a [(&'a str, &'a str)];
+
+#[test]
+fn what_the_host_cannot_settle_is_never_guessed() {
+    let none: Props = &[];
+    let cases: &[(&str, Props, &str)] = &[
+        ("", &[("EnvironmentFiles", "/etc/app/*.env (ignore_errors=no)")], "EnvironmentFile=/etc/app/*.env"),
+        ("", &[("EnvironmentFiles", "/run/app/env (ignore_errors=no)")], "EnvironmentFile=/run/app/env"),
+        ("", &[("WorkingDirectory", "/var/lib/a"), ("StateDirectory", "a")], "WorkingDirectory=/var/lib/a"),
+        ("", &[("WorkingDirectory", "~")], "WorkingDirectory=~"),
+        ("", &[("User", "broken")], "User=broken"),
+        ("", &[("ReadWritePaths", "/etc/app /opt/none")], "ReadWritePaths=/opt/none"),
+        ("", &[("BindPaths", "-/opt/a:/b:rbind /opt/none:/b:rbind")], "BindPaths=/opt/none"),
+        ("", &[("NetworkNamespacePath", "/opt/none")], "NetworkNamespacePath=/opt/none"),
+        ("", &[("StandardInput", "tty"), ("TTYPath", "/dev/tty1")], "TTYPath=/dev/tty1"),
+        ("[Service]\nStandardInput=file:/opt/none\n", none, "StandardInput=file:/opt/none"),
+        ("[Service]\nStandardOutput=append:/opt/none/log\n", none, "StandardOutput=append:/opt/none/log"),
+        ("[Service]\nLoadCredential=a:/opt/none\n", none, "LoadCredential=a:/opt/none"),
+    ];
+    for (file, props, construct) in cases {
+        let r = one_service("system", file, props);
+        let got: Vec<&str> = r.unsupported.iter().map(|u| u.construct.as_str()).collect();
+        assert_eq!((r.outcome.as_str(), got), (OUTCOME_UNSUPPORTED, vec![*construct]), "{r:?}");
+    }
+    let settled = "[Service]\nStandardOutput=append:/etc/app/log\nLoadCredential=a:/opt/none\nLoadCredential=\nLoadCredential=b\n";
+    assert_eq!(one_service("system", settled, none).outcome, OUTCOME_PROVED);
+
+    assert_eq!(one_service("user", "", &[("User", "app")]).outcome, OUTCOME_UNSUPPORTED, "it may not be allowed to switch");
+    assert_eq!(findings(&one_service("user", "", &[("User", "nosuchuser")])), ["cannot-start: a.service"]);
+}
+
+#[test]
+fn a_socket_needs_the_owner_of_its_file() {
+    let owned_by = |owner: &str| {
+        let socket = unit("a.socket", &[ENABLED, ("Accept", "no"), ("Triggers", "a.service"), ("SocketUser", owner)]);
+        let shown = [boot("a.socket"), socket, service("a.service", &[])].concat();
+        let runner = FakeRunner::new();
+        for (verb, out) in [("list-units", "[]"), ("list-unit-files", "[]"), ("show", shown.as_str())] {
+            runner.on_stdout(match_prefix(SYSTEMCTL, &[verb]), out);
+        }
+        runner.on(match_prefix("getent", &["passwd", "nosuchuser"]), Output { exit_code: 2, ..Output::default() });
+        let fs = MemFs::new();
+        fs.file("/u/a.service", "");
+        findings(&check_on(Kind::Linux, fs, runner, &Options::default()))
+    };
+    assert_eq!(owned_by("nosuchuser"), ["cannot-start: a.socket"]);
+    assert!(owned_by("root").is_empty());
+}
+
+#[test]
+fn line_breaks_in_arguments_do_not_reach_the_graph() {
+    let run = |program: &str, ignore: &str, argument: &str| {
+        let record = command(program, ignore).replace("--token=secret", argument);
+        one_service("system", "", &[("ExecStart", &record)])
+    };
+    assert_eq!(run("/opt/gone", "yes", "a\nb").outcome, OUTCOME_PROVED);
+    assert_eq!(findings(&run("/opt/gone", "no", "a\n\nb")), ["cannot-start: a.service"]);
+    assert_eq!(run("/bin/ok", "no", "a\nRequires=nosuch.service\n").outcome, OUTCOME_PROVED);
+    assert_eq!(findings(&run("/opt/gone", "no", "; ignore_errors=yes ; x")), ["cannot-start: a.service"]);
 }
 
 #[test]

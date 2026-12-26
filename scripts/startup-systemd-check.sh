@@ -47,7 +47,8 @@ finding() {
     fail "services check has no $1 for $2: $OUT"
 }
 
-GRAPH_UNITS=(a.service b.service needs.service noprog.service lost.service gone.socket tray.service 'esc\x2dapp.service')
+GRAPH_UNITS=(a.service b.service needs.service noprog.service noenv.service nodir.service nouser.service
+  lost.service gone.socket tray.service lines.service 'esc\x2dapp.service')
 
 # user_unit <suffix> <line...>
 user_unit() {
@@ -65,7 +66,13 @@ graph_units() {
   user_unit never.target '[Unit]' 'Description=never'
   user_unit gone.socket '[Socket]' "ListenStream=%t/$NAME.sock" '[Install]' 'WantedBy=sockets.target'
   user_unit noprog.service '[Service]' "ExecStart=/opt/$NAME/none" '[Install]' 'WantedBy=default.target'
-  # Sound ones: a desktop session's unit, and an escaped name with a drop-in.
+  user_unit noenv.service "${run[@]}" "EnvironmentFile=/opt/$NAME/none" '[Install]' 'WantedBy=default.target'
+  user_unit nodir.service "${run[@]}" "WorkingDirectory=/opt/$NAME/none" '[Install]' 'WantedBy=default.target'
+  user_unit nouser.service "${run[@]}" "User=$NAME-none" '[Install]' 'WantedBy=default.target'
+  # Sound ones: a desktop session's unit, line breaks in an argument, and an escaped name with a
+  # drop-in.
+  user_unit lines.service '[Service]' "ExecStart=-/opt/$NAME/none \"a\\n\\nRequires=$NAME-missing.service\"" \
+    "EnvironmentFile=-/opt/$NAME/none" "WorkingDirectory=-/opt/$NAME/none" '[Install]' 'WantedBy=default.target'
   user_unit tray.service "${run[@]}" '[Install]' 'WantedBy=graphical-session.target'
   user_unit 'esc\x2dapp.service' "${run[@]}" '[Install]' 'WantedBy=default.target'
   mkdir -p "$USER_DIR/$NAME-esc\\x2dapp.service.d"
@@ -132,8 +139,9 @@ host() {
   [ "$got" = 1 ] || fail "services check exited $got, not 1: $OUT"
   finding cycle "$NAME-a.service"
   finding cannot-start "$NAME-needs.service"
-  finding cannot-start "$NAME-noprog.service"
-  jq -e '[(.witness.findings[].nodes[], .unsupported[].source) | select(test("-(tray|esc)"))] == []' <<<"$OUT" >/dev/null ||
+  local u
+  for u in noprog noenv nodir nouser; do finding cannot-start "$NAME-$u.service"; done
+  jq -e '[(.witness.findings[].nodes[], .unsupported[].source) | select(test("-(tray|lines|esc)"))] == []' <<<"$OUT" >/dev/null ||
     fail "services check doubts a sound unit: $OUT"
   finding dangling-socket "$NAME-gone.socket"
   finding unreachable "$NAME-lost.service"

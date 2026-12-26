@@ -9,6 +9,7 @@
 
 mod conditions;
 mod graph;
+mod inputs;
 mod launchd;
 mod systemd;
 
