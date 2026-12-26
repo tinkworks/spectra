@@ -22,7 +22,7 @@
 set -euo pipefail
 
 # Exact pins. Before a bump, compare with Java's TLC: docs/development/testing.md, "TLA+ models".
-TLALA_VERSION=0.1.2
+TLALA_VERSION=0.1.3
 TLALA_URL="https://github.com/tinkworks/tlala/releases/download/v$TLALA_VERSION"
 DIVE_VERSION=0.2.1
 DIVE_CRATE_SHA256=e7f12df0466bc725cc09842297d5604580b223650d23e4aba2a4ccad14f9967f
@@ -33,19 +33,19 @@ tlala_file='' tlala_sha='' dive_file='' dive_sha=''
 case "$(uname -s) $(uname -m)" in
   "Linux x86_64")
     tlala_file=tlala-x86_64-unknown-linux-musl-v$TLALA_VERSION.tar.gz
-    tlala_sha=beb17682953549527e102ed385a9b82013494675fa57313474cc4e7470c9b948
+    tlala_sha=6b70df77b81fb64d7a88434736dc4b7184fbd8de93bfcbb6d9283934311feea1
     dive_file=dive-v$DIVE_VERSION-x86_64-unknown-linux-gnu.tar.gz
     dive_sha=8abcda6054362f0a34fd7a72c026d3b058650e901ea4d29b196c6ffdb77d737b
     ;;
   "Linux aarch64")
     tlala_file=tlala-aarch64-unknown-linux-musl-v$TLALA_VERSION.tar.gz
-    tlala_sha=f3f1e5e7c3291b699c037f4e5ee09ea9480ff8e0bdb0a520692f0633b6e85c76
+    tlala_sha=134a87476d36e56ca5cbd2513e1402daae919dbd717ecd43f59d25e9a372bc5b
     dive_file=dive-v$DIVE_VERSION-aarch64-unknown-linux-gnu.tar.gz
     dive_sha=0170fb6275727a0455186ad8f0fcaf0068b26eaacd9101980c9230793a3d9c87
     ;;
   "Darwin arm64")
     tlala_file=tlala-aarch64-apple-darwin-v$TLALA_VERSION.tar.gz
-    tlala_sha=0b090851d215e1f0df02ceed946ecdf04044a104e34ca5c85470fbc31305cd32
+    tlala_sha=515faf574f7164582a20e42abd03558c5aa0deb2b2057295fe515459f1887d75
     ;;
 esac
 
@@ -124,30 +124,13 @@ tlala_tool() {
   runs tlala || die "tlala does not run"
 }
 
-# checked_names <cfg>: how many invariants and properties the config names. tlala, as TLC, passes a
-# config that names none.
-checked_names() {
-  perl -0777 -ne '
-    s/\(\*.*?\*\)//gs; s/\\\*[^\n]*//g;
-    my ($on, $n) = (0, 0);
-    for (split) {
-      if (/^(INVARIANTS?|PROPERTY|PROPERTIES)$/) { $on = 1 }
-      elsif (/^(SPECIFICATION|INIT|NEXT|CONSTANTS?|(ACTION_)?CONSTRAINTS?|SYMMETRY|VIEW|ALIAS|POSTCONDITION|CHECK_DEADLOCK)$/) { $on = 0 }
-      elsif ($on) { $n++ }
-    }
-    print $n' "$1"
-}
-
-# check <model>: 0 only when the checker says it finished, found no error, and saw a state.
+# check <model>: 0 only when the checker says it finished, found no error, saw a state, and checked an
+# invariant or property. tlala, as TLC, passes a config that names none, but says what it checked;
+# a property of the initial state alone isn't enough.
 check() {
-  local model=$1 log="$work/$1.log" names
+  local model=$1 log="$work/$1.log"
   if [ ! -f "$work/specs/$model.cfg" ] || [ ! -f "$work/specs/$model.tla" ]; then
     echo "no $model.cfg and $model.tla in $specs" >&2
-    return 1
-  fi
-  names=$(checked_names "$work/specs/$model.cfg") || return 1
-  if [ "${names:-0}" -eq 0 ]; then
-    echo "$model.cfg names no invariant and no property" >&2
     return 1
   fi
   # Without --workers, a thread for each core.
@@ -156,6 +139,10 @@ check() {
   if ! grep -q '^Model checking completed\. No error has been found\.' "$log" ||
     ! grep -qE '(^|[^0-9,])[1-9][0-9,]* distinct states found' "$log"; then
     echo "$model: tlala did not report a completed check with at least one state" >&2
+    return 1
+  fi
+  if ! grep -qE '^Checked .*[1-9][0-9]* (invariants?|(action|temporal) propert(y|ies))[,.]' "$log"; then
+    echo "$model: tlala did not report an invariant or property that it checked" >&2
     return 1
   fi
 }

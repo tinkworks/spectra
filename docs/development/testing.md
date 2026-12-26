@@ -255,8 +255,9 @@ its sha256 no longer matches, it builds the same version from crates.io, where a
 version cannot change. tlala has only its release binaries (Linux x86_64 and arm64, macOS arm64):
 elsewhere, build it and name it with `TLALA=<path>`.
 
-A config that names no invariant and no property fails, and so does a name that does not exist, a
-spec that does not parse, a model without states, and a tool that cannot be fetched or built.
+A run in which tlala reports no invariant and no property that it checked fails, and so does a name
+that does not exist, a spec that does not parse, a model without states, and a tool that cannot be
+fetched or built. A property of the initial state alone does not count.
 When you add a property, add a `mutant` line to `scripts/test-tlc.sh` that breaks the rule it
 protects.
 
@@ -550,8 +551,8 @@ See the Electron and Flutter tests in `crates/macos/src/detect/tests.rs` for the
 Agents may write proofs and harnesses but not change what is proved. `verification/frozen.txt`
 lists the frozen files, one `<mode> <path>` per line: `kani` freezes each `#[cfg(kani)]` block of
 the file whole, from the attribute to its closing brace, compared with whitespace normalised;
-`file` freezes a whole file (a TLA+ model's properties and config, the model runner and its
-workflow, the check script and its workflow, and the Kani runner and its workflow).
+`file` freezes a whole file (a TLA+ model's properties and config, the model runner, its
+test and its workflow, the check script and its workflow, and the Kani runner and its workflow).
 `scripts/check-frozen-properties.sh <base> [head]` fails when
 a frozen region differs between the two refs or an entry is dropped from the manifest; adding
 entries or harnesses in new files is free. The `frozen-properties` workflow runs the script as it

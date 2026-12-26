@@ -4,7 +4,7 @@
 # carries the owner-applied label `property-change`.
 #
 #   kani  every `#[cfg(kani)]` block of the file, whole, whitespace-normalised
-#   file  the whole file (TLA+ specs and their configs, the check and the Kani runner)
+#   file  the whole file (TLA+ specs and their configs, the check and the runners)
 kani crates/protocol/src/framing.rs
 kani crates/flow/src/tls.rs
 kani crates/flow/src/quic.rs
@@ -28,4 +28,5 @@ file verification/tla/DaemonLifecycleTrace.tla
 file verification/tla/MCDaemonLifecycleTraces.tla
 file verification/tla/MCDaemonLifecycleTraces.cfg
 file scripts/tlc.sh
+file scripts/test-tlc.sh
 file .github/workflows/tlc.yml

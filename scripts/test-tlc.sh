@@ -68,9 +68,15 @@ expect unchanged 0 'No error has been found.' MCPublishCrates
 # What could not be checked fails.
 P=PublishCrates
 M=MCPublishCrates
-broken config-empty 1 'names no invariant and no property' "$M.cfg" 's/.*//s'
-broken config-no-properties 1 'names no invariant and no property' "$M.cfg" 's/INVARIANTS.*//s'
-broken config-commented-out 1 'names no invariant and no property' "$M.cfg" 's/INVARIANTS(.*)/INVARIANTS (*$1*)/s'
+broken config-empty 1 'gives the constant `Crates` no value' "$M.cfg" 's/.*//s'
+broken config-no-properties 1 'did not report an invariant or property that it checked' "$M.cfg" 's/INVARIANTS.*//s'
+broken config-commented-out 1 'did not report an invariant or property that it checked' "$M.cfg" 's/INVARIANTS(.*)/INVARIANTS (*$1*)/s'
+broken config-nested-comment 1 'did not report an invariant or property that it checked' "$M.cfg" \
+  's/INVARIANTS(.*)/(* (* nested *) INVARIANTS$1*)/s'
+# The config names one, but no invariant or action property comes of it: a state predicate as a
+# property is about the first state only.
+broken property-not-checked 1 'did not report an invariant or property that it checked' "$M.cfg" \
+  's/INVARIANTS.*/PROPERTY Init/s'
 broken config-no-spec 1 "tlc model failed: $M" "$M.cfg" 's/SPECIFICATION Spec//'
 broken unknown-invariant 1 'NoSuchInvariant' "$M.cfg" 's/AtMostOnce/NoSuchInvariant/'
 broken unknown-property 1 'NoSuchProperty' "$M.cfg" 's/EventuallyPublished/NoSuchProperty/'
@@ -89,7 +95,7 @@ mkdir "$work/fake"
 printf '#!/bin/sh\nexit 22\n' >"$work/fake/curl"
 chmod +x "$work/fake/curl"
 TLALA='' PATH="$work/fake:$PATH" RETRY_DELAYS=0 TLA_TOOLS_DIR="$work/tools" \
-  expect tool-missing 2 'no tlala: tlala 0.1.2 could not be fetched' MCPublishCrates
+  expect tool-missing 2 'no tlala: tlala 0.1.3 could not be fetched' MCPublishCrates
 copy tool-replaced
 printf '#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done\necho other >"$2"\n' >"$work/fake/curl"
 TLALA='' PATH="$work/fake:$PATH" RETRY_DELAYS=0 TLA_TOOLS_DIR="$work/tools" \
