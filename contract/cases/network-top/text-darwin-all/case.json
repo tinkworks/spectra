@@ -3,6 +3,28 @@
     "--duration",
     "2s"
   ],
+  "details": {
+    "400": {
+      "thread_count": 42,
+      "bsd_name": "Google Chrome",
+      "executable_path": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    },
+    "401": {
+      "thread_count": 17,
+      "bsd_name": "Google Chrome Helper (Renderer)",
+      "executable_path": "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)"
+    },
+    "710": {
+      "thread_count": 0,
+      "bsd_name": "java",
+      "executable_path": "/usr/bin/java"
+    },
+    "730": {
+      "thread_count": 11,
+      "bsd_name": "node",
+      "executable_path": "/opt/homebrew/bin/node"
+    }
+  },
   "now": "2026-11-23T10:00:00Z",
   "os": "darwin",
   "tz_offset": -21600

@@ -10,3 +10,6 @@ journal (root, or the `systemd-journal` or `adm` group), journalctl shows only y
 entries. A missing `journalctl` or an unreadable journal exits `1` with journalctl's error.
 `spectra timeline` on Linux shows process starts and journal errors; install history is
 macOS-only.
+
+On macOS the names of started processes in `spectra timeline` are the kernel's names for the programs, as in [`spectra whois`](whois.md):
+`unknown` when it has none, never what `ps` lists, which can be any argument or environment variable.

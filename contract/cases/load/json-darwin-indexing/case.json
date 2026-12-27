@@ -13,6 +13,28 @@
   ],
   "cpus": 8,
   "cwd": "/Users/user/proj",
+  "details": {
+    "1": {
+      "thread_count": 0,
+      "bsd_name": "launchd",
+      "executable_path": "/sbin/launchd"
+    },
+    "50": {
+      "thread_count": 0,
+      "bsd_name": "mds_stores",
+      "executable_path": "/System/Library/Frameworks/CoreServices.framework/Frameworks/Metadata.framework/Support/mds_stores"
+    },
+    "51": {
+      "thread_count": 0,
+      "bsd_name": "mdworker_shared",
+      "executable_path": "/System/Library/Frameworks/CoreServices.framework/Frameworks/Metadata.framework/Versions/A/Support/mdworker_shared"
+    },
+    "710": {
+      "thread_count": 0,
+      "bsd_name": "go",
+      "executable_path": "/usr/local/go/bin/go"
+    }
+  },
   "exists": [
     "/Users/user/wts/lane1/.git",
     "/Users/user/marked/.metadata_never_index"

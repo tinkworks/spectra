@@ -102,6 +102,7 @@ pub fn collect_with(ctx: &Ctx, opts: &Options, extras: &Extras<'_>) -> Result<Re
         exclude_pid: 0,
         eval_symlinks: &eval_path,
         procs: &no_procs,
+        source: ctx.processes.as_ref(),
         deadline: Some(deadline),
     };
     let cwds = |procs: &[process::Info]| finder.cwds(procs).map_err(|e| e.0);

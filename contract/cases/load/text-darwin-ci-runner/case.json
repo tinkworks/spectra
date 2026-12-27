@@ -6,6 +6,43 @@
   ],
   "cpus": 8,
   "cwd": "/Users/user/proj",
+  "details": {
+    "1": {
+      "thread_count": 0,
+      "bsd_name": "launchd",
+      "executable_path": "/sbin/launchd"
+    },
+    "100": {
+      "thread_count": 0,
+      "bsd_name": "Runner.Listener",
+      "executable_path": "/Users/user/actions-runner/bin/Runner.Listener"
+    },
+    "101": {
+      "thread_count": 0,
+      "bsd_name": "Runner.Worker",
+      "executable_path": "/Users/user/actions-runner/bin/Runner.Worker"
+    },
+    "102": {
+      "thread_count": 0,
+      "bsd_name": "bash",
+      "executable_path": "/bin/bash"
+    },
+    "103": {
+      "thread_count": 0,
+      "bsd_name": "swift-frontend",
+      "executable_path": "/usr/bin/swift-frontend"
+    },
+    "104": {
+      "thread_count": 0,
+      "bsd_name": "swift-frontend",
+      "executable_path": "/usr/bin/swift-frontend"
+    },
+    "710": {
+      "thread_count": 0,
+      "bsd_name": "go",
+      "executable_path": "/usr/local/go/bin/go"
+    }
+  },
   "exists": [
     "/Users/user/actions-runner/_work/app/app/.git",
     "/Users/user/wts/lane1/.git"

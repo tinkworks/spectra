@@ -241,3 +241,22 @@ fn a_linux_program_is_its_executable() {
     let p = Program::from_linux(&fs, 7, "hunter2");
     assert_eq!(outline(&p, &linux_argv(&fs, 7)), "/usr/bin/srv (1 more argument)");
 }
+
+#[test]
+fn a_listing_gets_the_kernels_names_on_macos_only() {
+    let listed = || {
+        vec![
+            Info { pid: 1, command: "hunter2".into(), executable_path: "/opt/srv".into(), bsd_name: "srv".into(), ..Info::default() },
+            Info { pid: 2, command: "hunter2".into(), bsd_name: "a-long-server-x".into(), ..Info::default() },
+            Info { pid: 3, command: "hunter2".into(), ..Info::default() },
+            Info { pid: 4, command: DEFUNCT.into(), full_command_line: DEFUNCT.into(), ..Info::default() },
+        ]
+    };
+    let names = |os| {
+        let mut procs = listed();
+        name_by_kernel(os, &mut procs);
+        procs.into_iter().map(|p| p.command).collect::<Vec<_>>()
+    };
+    assert_eq!(names(Kind::Darwin), ["srv", "a-long-server-x", UNKNOWN, DEFUNCT]);
+    assert_eq!(names(Kind::Linux), ["hunter2", "hunter2", "hunter2", DEFUNCT]);
+}

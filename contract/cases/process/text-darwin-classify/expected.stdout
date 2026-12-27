@@ -8,5 +8,5 @@ PID      PPID     RSS         VSZ         CPU%     MEM%     STARTED             
 320      1        29.3M       389.1G      0.9%     0.2%     2026-11-23 03:00      cli         go        unsigned      -                 gotool
 1        0        20.0M       410.2M      0.6%     0.1%     2026-11-20 04:00      cli         unknown   -             -                 launchd
 370      1        6.8M        385.3G      0.1%     0.0%     2026-11-23 03:30      cli         unknown   -             -                 app
-360      1        6.0M        386.2G      0.2%     0.0%     2026-11-21 05:00      shell       shell     -             -                 -zsh
+360      1        6.0M        386.2G      0.2%     0.0%     2026-11-21 05:00      shell       shell     -             -                 zsh
 340      1        2.0M        387.2G      0.3%     0.0%     2026-11-23 03:20      system      native    apple         -                 ls

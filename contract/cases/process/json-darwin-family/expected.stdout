@@ -193,9 +193,9 @@
     ]
   },
   {
-    "key": "other:-zsh",
+    "key": "other:zsh",
     "kind": "other",
-    "name": "-zsh",
+    "name": "zsh",
     "members": 1,
     "cpu_pct": 0.2,
     "share_pct": 0.0441306266548985,
@@ -205,7 +205,7 @@
     "heaviest": [
       {
         "pid": 700,
-        "command": "-zsh",
+        "command": "zsh",
         "cpu_pct": 0.2,
         "age_seconds": 169200
       }

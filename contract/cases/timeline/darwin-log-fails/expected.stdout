@@ -1,5 +1,5 @@
 2026-11-21 04:00:00  info   process   Terminal [650] started
-2026-11-21 05:00:00  info   process   -zsh [700] started
+2026-11-21 05:00:00  info   process   zsh [700] started
 2026-11-22 02:00:00  info   process   node [730] started
 2026-11-22 03:00:00  info   process   <defunct> [740] started
 2026-11-22 04:00:00  info   update    installed ExampleTool & Friends With A Very Long Package Name Indeed 1.2.3

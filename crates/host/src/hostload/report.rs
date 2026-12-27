@@ -106,6 +106,10 @@ pub struct Report {
     /// leaves it out, and the caller then adds a note.
     #[serde(skip_serializing_if = "gojson::is_empty")]
     pub storm_checked: bool,
+    /// Set in a daemon's answer: names are the kernel's. A macOS daemon from before this field may send
+    /// a process's argument as its name, so the caller measures itself.
+    #[serde(skip_serializing_if = "gojson::is_empty")]
+    pub names_from_kernel: bool,
     /// The daemon's firing critical alerts, when it answered and has any.
     #[serde(skip_serializing_if = "gojson::is_empty")]
     pub critical_alerts: Vec<FiringAlert>,
@@ -402,6 +406,7 @@ pub fn build_report(opts: &ReportOptions, deps: &ReportDeps<'_>) -> Result<Repor
         cgroup_cpu: cpu_check.map(|c| c.report),
         process_storm,
         storm_checked: false,
+        names_from_kernel: false,
         critical_alerts: deps.alerts.to_vec(),
     })
 }

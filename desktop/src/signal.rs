@@ -278,9 +278,10 @@ fn base(path: &str) -> &str {
 /// Whether `ps`'s command is the program the feed listed: its executable's path, or the name
 /// at the end of either (a login shell's leading `-` aside). Linux cuts `comm` to 15 bytes.
 ///
-/// On macOS `ps -o comm` is the process's argv[0], which a program may rewrite (Chromium-style
-/// helpers and some daemons do). Such a process fails this check and is refused with "now runs
-/// …": a false refusal, never a signal to the wrong process.
+/// On macOS `ps -o comm` is the process's argv[0], which a program may rewrite (npm and some daemons
+/// do), while the feed has the kernel's name. Then it must begin the command line the feed listed. One
+/// rewritten since fails and is refused with "now runs …": a false refusal, never a signal to the
+/// wrong process.
 pub fn same_program(comm: &str, t: &Info) -> bool {
     let comm = comm.trim();
     let theirs = base(comm.trim_start_matches('-'));
@@ -290,6 +291,9 @@ pub fn same_program(comm: &str, t: &Info) -> bool {
         return true;
     }
     if !exe.is_empty() && comm == exe {
+        return true;
+    }
+    if !spectra_host::process::exec_name(&t.full_command_line, comm).is_empty() {
         return true;
     }
     let names = [
@@ -721,6 +725,17 @@ pub(crate) mod tests {
             "Linux's 15-byte comm"
         );
         assert!(!same_program("qemu-system-x86", &long));
+        // npm names itself after its script; the feed has the kernel's name and `ps`'s line.
+        let npm = Info {
+            command: "node".into(),
+            executable_path: "/opt/homebrew/bin/node".into(),
+            full_command_line: "npm run dev".into(),
+            ..Info::default()
+        };
+        assert!(same_program("npm run dev", &npm), "a renamed process");
+        assert!(!same_program("npm run de", &npm), "part of a word");
+        assert!(!same_program("npm run build", &npm), "renamed since");
+        assert!(!same_program("", &npm));
         let t = Target::of(&slack());
         let id = Identity {
             started: unix_secs(&t.started).unwrap(),

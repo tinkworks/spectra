@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde::Serialize;
 
 use super::{Event, KIND_EXIT, KIND_START};
+use crate::outline::UNKNOWN;
 use crate::process::duration_seconds;
 
 /// How many starts of the same command under the same parent count as a respawn loop.
@@ -84,9 +85,12 @@ impl Summary {
                 self.starts += 1;
                 let label = parent_label(e);
                 *self.commands.entry(e.command.clone()).or_default() += 1;
-                let v = self.loop_counts.entry((e.ppid, e.command.clone())).or_default();
-                v.1 += 1;
-                v.0.clone_from(&label);
+                // Processes without a name need not be one program.
+                if e.command != UNKNOWN {
+                    let v = self.loop_counts.entry((e.ppid, e.command.clone())).or_default();
+                    v.1 += 1;
+                    v.0.clone_from(&label);
+                }
                 *self.parents.entry(label).or_default() += 1;
             }
             KIND_EXIT => {

@@ -16,6 +16,7 @@ use spectra_sys::kernel::{FixedKernel, InetSocket, Proto, TCP_CLOSE, TCP_ESTABLI
 use super::net::{lsof_name_spellings, lsof_path_holders, lsof_port_holders, parse_lsof_f, parse_ss};
 use super::procfs::{parse_unix_line, proc_path_holders, unix_socket_links};
 use super::*;
+use crate::process::{Details, FixedProcesses};
 
 const SOCKET: u32 = 0o140000;
 
@@ -178,7 +179,16 @@ fn t0() -> GoTime {
 }
 
 fn info(pid: i64, ppid: i64, command: &str, user: &str, exe: &str, start: GoTime) -> Info {
-    Info { pid, ppid, command: command.into(), user: user.into(), executable_path: exe.into(), start_time: start, ..Info::default() }
+    Info {
+        pid,
+        ppid,
+        command: command.into(),
+        bsd_name: command.into(),
+        user: user.into(),
+        executable_path: exe.into(),
+        start_time: start,
+        ..Info::default()
+    }
 }
 
 fn fake_procs() -> Vec<Info> {
@@ -200,6 +210,7 @@ struct Rig {
     self_pid: i64,
     exclude_pid: i64,
     procs: Vec<Info>,
+    source: FixedProcesses,
     /// Without sockets, port lookups run `ss`.
     kernel: FixedKernel,
 }
@@ -215,6 +226,7 @@ impl Rig {
             self_pid: 0,
             exclude_pid: 0,
             procs: fake_procs(),
+            source: FixedProcesses::default(),
             kernel: FixedKernel::default(),
         }
     }
@@ -239,6 +251,7 @@ impl Rig {
             exclude_pid: self.exclude_pid,
             eval_symlinks: &eval,
             procs: &procs,
+            source: &self.source,
             deadline: None,
         };
         f(&finder)
@@ -727,7 +740,7 @@ fn under_start() -> GoTime {
 }
 
 fn uproc(pid: i64, ppid: i64, uid: i64, command: &str, start: GoTime) -> Info {
-    Info { pid, ppid, uid, command: command.into(), start_time: start, ..Info::default() }
+    Info { pid, ppid, uid, command: command.into(), bsd_name: command.into(), start_time: start, ..Info::default() }
 }
 
 fn under_procs() -> Vec<Info> {
@@ -931,7 +944,11 @@ fn under_empty_process_list_is_error() {
 #[test]
 fn under_holders_from_cwd_source() {
     let out = "p555\nR10\ncninja\nfcwd\nn/work/repo/out\np556\nR99\nclsof\nfcwd\nn/work/repo\n";
-    let res = under(&lsof_cwd_rig(Kind::Darwin, out, 0), &["/work/repo"]).expect("under");
+    let mut rig = lsof_cwd_rig(Kind::Darwin, out, 0);
+    // `lsof` gives a name that the process can write; the kernel's is shown.
+    rig.source.details.insert(555, Details { executable_path: "/opt/bin/ninja".into(), ..Details::default() });
+    rig.runner = lsof_cwd_rig(Kind::Darwin, &out.replace("cninja", "chunter2"), 0).runner;
+    let res = under(&rig, &["/work/repo"]).expect("under");
     assert!(
         res.holders.len() == 1
             && res.holders[0].pid == 555
@@ -970,6 +987,7 @@ fn under_deadline() {
         exclude_pid: 0,
         eval_symlinks: &eval,
         procs: &procs,
+        source: &rig.source,
         deadline: Some(Deadline { clock: &clock, end: Duration::ZERO }),
     };
     let err = f.under(&paths(&["/work/repo"])).expect_err("deadline");
@@ -1003,4 +1021,22 @@ fn a_deadline_does_not_move_with_the_wall_clock() {
     clock.set(Timestamp::UNIX_EPOCH - jiff::SignedDuration::from_hours(1));
     clock.advance(Duration::from_secs(3));
     assert_eq!(d.err(), Some("context deadline exceeded"));
+}
+
+#[test]
+fn a_name_that_a_macos_process_wrote_is_not_shown() {
+    // `lsof` prints the name a process gave itself, `ps` its first argument.
+    let out = "p10\nchunter2\nLme\nf5\nau\ntREG\nn/work/x\np77\nchunter2\nLme\nf6\nar\ntREG\nn/work/x\n";
+    let mut rig = Rig::new(Kind::Darwin, FakeFs { exist: ["/work/x".to_string()].into(), ..FakeFs::default() });
+    rig.runner.on(match_prefix("lsof", &[]), Output { stdout: out.as_bytes().to_vec(), ..Output::default() });
+    let start = GoTime::zero();
+    rig.procs = vec![
+        Info { bsd_name: "launchd".into(), ..info(1, 0, "hunter2", "root", "", start) },
+        Info { bsd_name: "srv".into(), ..info(10, 1, "hunter2", "me", "/opt/srv", start) },
+    ];
+    let res = rig.find(&path_target("/work/x")).expect("find");
+    let names: Vec<_> = res.holders.iter().map(|h| (h.pid, h.command.as_str())).collect();
+    // Neither the table nor the kernel has 77.
+    assert_eq!(names, [(10, "srv"), (77, "unknown")]);
+    assert_eq!(res.holders[0].chain, [Link { pid: 1, command: "launchd".into() }]);
 }

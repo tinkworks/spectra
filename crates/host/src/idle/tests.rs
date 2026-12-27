@@ -397,6 +397,7 @@ fn find_uses_owner_cwd_decoding_and_identity() {
         exclude_pid: 0,
         eval_symlinks: &eval,
         procs: &procs,
+        source: &crate::process::FixedProcesses::default(),
         deadline: None,
     };
     let s = sample(idle_cpu());

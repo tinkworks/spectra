@@ -14,6 +14,7 @@ use spectra_base::proc::CancelToken;
 use spectra_host::classify::{self, Classifier};
 use spectra_host::focus;
 use spectra_host::gosort;
+use spectra_host::outline;
 use spectra_host::process::{self, CollectOptions, Family, Info, TreeNode};
 
 use crate::api::{Cli, Ctx};
@@ -135,10 +136,9 @@ pub fn collect_with(ctx: &Ctx, opts: &Options, warm: Option<(&Classifier, &Cance
     let os = ctx.os.resolve();
     let seams = ctx.process_seams(os);
     let deep = opts.deep || opts.fd_breakdown;
-    let mut procs: Vec<Info> = process::collect_all(&seams, &CollectOptions { deep, ..CollectOptions::default() })
-        .into_iter()
-        .filter(|p| matches(p, &filters))
-        .collect();
+    let mut procs = process::collect_all(&seams, &CollectOptions { deep, ..CollectOptions::default() });
+    procs.retain(|p| matches(p, &filters));
+    outline::name_by_kernel(os, &mut procs);
     let mut report = Report { view: View::Empty, classify_error: None };
     if procs.is_empty() {
         return Ok(report);

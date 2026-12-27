@@ -8,7 +8,33 @@
     "1"
   ],
   "cancel_at": 0,
-  "details": {},
+  "details": {
+    "1": {
+      "thread_count": 0,
+      "bsd_name": "launchd",
+      "executable_path": "/sbin/launchd"
+    },
+    "100": {
+      "thread_count": 0,
+      "bsd_name": "zsh",
+      "executable_path": "/bin/zsh"
+    },
+    "300": {
+      "thread_count": 0,
+      "bsd_name": "unrelated",
+      "executable_path": "/usr/bin/unrelated"
+    },
+    "400": {
+      "thread_count": 0,
+      "bsd_name": "python3",
+      "executable_path": "/usr/bin/python3"
+    },
+    "410": {
+      "thread_count": 0,
+      "bsd_name": "tail",
+      "executable_path": "/usr/bin/tail"
+    }
+  },
   "euid": 501,
   "memory_bytes": 17179869184,
   "now": "2026-11-23T10:00:00Z",

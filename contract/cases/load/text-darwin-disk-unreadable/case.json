@@ -24,5 +24,67 @@
     "/Users/user/proj": {
       "error": "statvfs /Users/user/proj: permission denied"
     }
+  },
+  "details": {
+    "1": {
+      "thread_count": 0,
+      "bsd_name": "launchd",
+      "executable_path": "/sbin/launchd"
+    },
+    "510": {
+      "thread_count": 0,
+      "bsd_name": "xcodebuild",
+      "executable_path": "/Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild"
+    },
+    "600": {
+      "thread_count": 0,
+      "bsd_name": "launchd_sim",
+      "executable_path": "/Library/Developer/CoreSimulator/Runtimes/iOS.simruntime/RuntimeRoot/sbin/launchd_sim"
+    },
+    "610": {
+      "thread_count": 0,
+      "bsd_name": "SpringBoard",
+      "executable_path": "/Library/Developer/CoreSimulator/Runtimes/iOS.simruntime/RuntimeRoot/System/Library/CoreServices/SpringBoard.app/SpringBoard"
+    },
+    "650": {
+      "thread_count": 0,
+      "bsd_name": "Terminal",
+      "executable_path": "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal"
+    },
+    "700": {
+      "thread_count": 0,
+      "bsd_name": "zsh",
+      "executable_path": "/bin/zsh"
+    },
+    "710": {
+      "thread_count": 0,
+      "bsd_name": "go",
+      "executable_path": "/usr/local/go/bin/go"
+    },
+    "720": {
+      "thread_count": 0,
+      "bsd_name": "clang",
+      "executable_path": "/usr/bin/clang"
+    },
+    "730": {
+      "thread_count": 0,
+      "bsd_name": "node",
+      "executable_path": "/opt/homebrew/bin/node"
+    },
+    "800": {
+      "thread_count": 0,
+      "bsd_name": "emulator",
+      "executable_path": "/Users/user/Library/Android/sdk/emulator/emulator"
+    },
+    "801": {
+      "thread_count": 0,
+      "bsd_name": "qemu-system-aarch64",
+      "executable_path": "/Users/user/Library/Android/sdk/emulator/qemu/darwin-aarch64/qemu-system-aarch64"
+    },
+    "900": {
+      "thread_count": 0,
+      "bsd_name": "ssh-agent",
+      "executable_path": "/usr/bin/ssh-agent"
+    }
   }
 }

@@ -131,6 +131,13 @@ alert holds. `--no-daemon` has no alerts, but looks for a storm itself.
 A daemon's answer has `storm_checked`. When it doesn't, the daemon is older than this check, no
 storm was looked for, and `notes` says so: restart the daemon.
 
+On macOS the names of processes and families are the kernel's names for the programs, as in
+[`spectra whois`](whois.md): `unknown` when it has none, never what `ps` lists, which can be any
+argument or environment variable. A macOS daemon started before an upgrade may still send those. Its
+answer lacks `names_from_kernel`, so `spectra load` drops it, says on stderr that the daemon needs a
+restart, and measures by itself, without the daemon's alerts. On Linux names are the kernel's `comm`,
+which a process can change.
+
 `devices` counts booted iOS simulators (one per CoreSimulator device UDID) and
 running Android emulator instances (one per `qemu-system-*` process that has
 an `emulator` launcher ancestor, an AVD name or an `/emulator/qemu/` path, so

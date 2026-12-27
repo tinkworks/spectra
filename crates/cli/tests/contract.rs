@@ -256,6 +256,9 @@ struct LoadInput {
     page_size: u64,
     #[serde(default)]
     memory_bytes: u64,
+    /// libproc details per decimal pid.
+    #[serde(default)]
+    details: std::collections::BTreeMap<String, spectra_host::process::Details>,
     /// Linux: the CPU window is measured between `before/` and `root/`.
     #[serde(default)]
     window: bool,
@@ -328,6 +331,7 @@ fn load_ctx(case: &Case, input: &LoadInput) -> Ctx {
         fs: Arc::new(fs),
         tz: jiff::tz::TimeZone::fixed(offset),
         processes: Arc::new(spectra_host::process::FixedProcesses {
+            details: input.details.iter().map(|(k, v)| (k.parse().expect("pid"), v.clone())).collect(),
             memory_bytes: input.memory_bytes,
             page_size: input.page_size,
             ..Default::default()

@@ -2587,7 +2587,7 @@ pub(crate) mod tests {
     /// [`three_processes`], with `runner` answering whatever else a test scripted on it.
     fn three_processes_on(runner: Arc<spectra_base::proc::FakeRunner>) -> Ctx {
         use spectra_base::proc::match_exact;
-        use spectra_host::process::{FixedProcesses, PS_COLUMNS};
+        use spectra_host::process::{Details, FixedProcesses, PS_COLUMNS};
         runner.on_stdout(
             match_exact("ps", &["-axwwo", PS_COLUMNS]),
             "1 0 0.0 0 100 0 root Sat May 2 22:37:01 2026 launchd\n10 1 0.0 100 100 501 me Sat May 2 22:37:01 2026 zsh\n20 10 5.0 2048 100 501 me Sat May 2 22:37:01 2026 make\n",
@@ -2596,11 +2596,21 @@ pub(crate) mod tests {
         let clock = Arc::new(spectra_base::clock::FakeClock::new(
             "2026-05-03T03:40:00Z".parse().unwrap(),
         ));
+        let details = [(1, "launchd"), (10, "zsh"), (20, "make")].map(|(pid, name)| {
+            let d = Details {
+                bsd_name: name.into(),
+                ..Details::default()
+            };
+            (pid, d)
+        });
         Ctx {
             os: spectra_base::hostos::Kind::Darwin,
             env: Arc::new(spectra_base::env::MapEnv::default()),
             runner,
-            processes: Arc::new(FixedProcesses::default()),
+            processes: Arc::new(FixedProcesses {
+                details: details.into(),
+                ..FixedProcesses::default()
+            }),
             clock: clock.clone(),
             sleeper: Arc::new(Ticking(clock)),
             jvm_source: Arc::new(spectra_jvm::jvm::ToolsOnly),

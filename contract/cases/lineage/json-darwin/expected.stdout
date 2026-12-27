@@ -6,7 +6,7 @@
       "ppid": 650,
       "user": "user",
       "start_time": "2026-11-21T05:00:00-06:00",
-      "command": "-zsh"
+      "command": "zsh"
     },
     {
       "pid": 650,
@@ -28,7 +28,7 @@
     "ppid": 650,
     "user": "user",
     "start_time": "2026-11-21T05:00:00-06:00",
-    "command": "-zsh",
+    "command": "zsh",
     "rss_kib": 6100,
     "cpu_pct": 0.2,
     "count": 5,

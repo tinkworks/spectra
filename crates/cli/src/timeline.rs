@@ -8,6 +8,7 @@ pub mod window;
 use spectra_base::gojson::{Encoder, GoDuration, GoTime};
 use spectra_base::hostos::Kind;
 use spectra_host::classify::is_kernel_thread;
+use spectra_host::outline;
 use spectra_host::process::{self, CollectOptions};
 use spectra_macos::logquery;
 use spectra_macos::updates;
@@ -88,10 +89,11 @@ pub(crate) fn install_source(ctx: &Ctx, os: Kind) -> Box<dyn Source + '_> {
     })
 }
 
-/// The process table without Linux kernel threads, which all "start" at boot and say nothing
+/// The process table with the kernel's names, without Linux kernel threads, which all "start" at boot and say nothing
 /// about an incident.
 fn user_processes(ctx: &Ctx, os: Kind) -> Vec<process::Info> {
     let mut procs = process::collect_all(&ctx.process_seams(os), &CollectOptions::default());
+    outline::name_by_kernel(os, &mut procs);
     if os == Kind::Linux {
         procs.retain(|p| !is_kernel_thread(&p.executable_path, p.pid, p.ppid, &p.full_command_line));
     }

@@ -223,5 +223,6 @@
   "cpu_window_ms": 0,
   "cpu_basis": "recent",
   "elapsed_ms": 0,
-  "process_count": 12
+  "process_count": 12,
+  "names_from_kernel": true
 }

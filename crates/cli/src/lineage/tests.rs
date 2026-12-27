@@ -3,7 +3,7 @@ use std::sync::Arc;
 use spectra_base::env::MapEnv;
 use spectra_base::hostos::Kind;
 use spectra_base::proc::{FakeRunner, match_exact};
-use spectra_host::process::{FixedProcesses, PS_COLUMNS};
+use spectra_host::process::{Details, FixedProcesses, PS_COLUMNS};
 
 use super::*;
 
@@ -16,11 +16,13 @@ fn ctx() -> Ctx {
         "1 0 0.0 0 100 0 root Sat May 2 22:37:01 2026 launchd\n10 1 0.0 100 100 501 me Sat May 2 22:37:01 2026 zsh\n20 10 5.0 200 100 501 me Sat May 2 22:37:01 2026 make\n",
     );
     runner.on_stdout(match_exact("ps", &["-axwwo", "pid=,comm="]), "");
+    let details =
+        [(1, "launchd"), (10, "zsh"), (20, "make")].map(|(pid, name)| (pid, Details { bsd_name: name.into(), ..Details::default() }));
     Ctx {
         os: Kind::Darwin,
         env: Arc::new(MapEnv::default()),
         runner: Arc::new(runner),
-        processes: Arc::new(FixedProcesses::default()),
+        processes: Arc::new(FixedProcesses { details: details.into(), ..FixedProcesses::default() }),
         ..Ctx::system("test")
     }
 }

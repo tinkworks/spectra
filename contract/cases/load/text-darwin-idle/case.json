@@ -4,6 +4,18 @@
   ],
   "cpus": 8,
   "cwd": "/Users/user/proj",
+  "details": {
+    "1": {
+      "thread_count": 0,
+      "bsd_name": "launchd",
+      "executable_path": "/sbin/launchd"
+    },
+    "900": {
+      "thread_count": 0,
+      "bsd_name": "ssh-agent",
+      "executable_path": "/usr/bin/ssh-agent"
+    }
+  },
   "exists": [
     "/Users/user/wts/lane1/.git",
     "/Users/user/wts/lane2/.git",

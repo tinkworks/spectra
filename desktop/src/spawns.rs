@@ -1322,7 +1322,7 @@ pub mod tests {
             if !table {
                 return ok("");
             }
-            let base = "1 0 0.0 0 100 0 root Sat May 2 22:37:01 2026 launchd\n10 1 0.0 100 100 501 me Sat May 2 22:37:01 2026 zsh\n";
+            let base = "1 0 0.0 0 100 0 root Sat May 2 22:37:01 2026 launchd\n10 1 0.0 100 100 501 me Sat May 2 22:37:01 2026 -zsh\n";
             if self.looks.fetch_add(1, Ordering::SeqCst) == 0 {
                 ok(base)
             } else {
@@ -1347,13 +1347,24 @@ pub mod tests {
         let clock = Arc::new(spectra_base::clock::FakeClock::new(
             "2026-05-03T03:40:00Z".parse().unwrap(),
         ));
+        // The kernel's names, as the process list has them: `ps` says `-zsh`.
+        let details = [(1, "launchd"), (10, "zsh"), (20, "make")].map(|(pid, name)| {
+            let d = spectra_host::process::Details {
+                bsd_name: name.into(),
+                ..Default::default()
+            };
+            (pid, d)
+        });
         let ctx = Ctx {
             os: spectra_base::hostos::Kind::Darwin,
             env: Arc::new(spectra_base::env::MapEnv::default()),
             runner: Arc::new(Grows {
                 looks: std::sync::atomic::AtomicUsize::new(0),
             }),
-            processes: Arc::new(spectra_host::process::FixedProcesses::default()),
+            processes: Arc::new(spectra_host::process::FixedProcesses {
+                details: details.into(),
+                ..Default::default()
+            }),
             clock: clock.clone(),
             sleeper: Arc::new(Ticking(clock)),
             ..Ctx::system("test")

@@ -7,7 +7,8 @@
     {
       "pid": 700,
       "user": "user",
-      "command": "-zsh",
+      "command": "zsh",
+      "executable": "/bin/zsh",
       "started": "2026-11-21T05:00:00-06:00",
       "hold": "cwd",
       "cwd": "/Users/user/wts/lane1",
@@ -26,13 +27,14 @@
       "pid": 710,
       "user": "user",
       "command": "go",
+      "executable": "/usr/local/go/bin/go",
       "started": "2026-11-23T02:30:00-06:00",
       "hold": "cwd",
       "cwd": "/Users/user/wts/lane1/pkg",
       "chain": [
         {
           "pid": 700,
-          "command": "-zsh"
+          "command": "zsh"
         },
         {
           "pid": 650,
@@ -48,6 +50,7 @@
       "pid": 720,
       "user": "user",
       "command": "clang",
+      "executable": "/usr/bin/clang",
       "started": "2026-11-23T03:58:00-06:00",
       "hold": "cwd",
       "cwd": "/Users/user/wts/lane1/pkg/build",
@@ -58,7 +61,7 @@
         },
         {
           "pid": 700,
-          "command": "-zsh"
+          "command": "zsh"
         },
         {
           "pid": 650,
@@ -81,7 +84,7 @@
       "chain": [
         {
           "pid": 700,
-          "command": "-zsh"
+          "command": "zsh"
         },
         {
           "pid": 650,
@@ -102,7 +105,7 @@
       "chain": [
         {
           "pid": 700,
-          "command": "-zsh"
+          "command": "zsh"
         },
         {
           "pid": 650,

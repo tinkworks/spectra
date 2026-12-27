@@ -7,7 +7,28 @@
     "1h"
   ],
   "cancel_at": 2,
-  "details": {},
+  "details": {
+    "1": {
+      "thread_count": 0,
+      "bsd_name": "launchd",
+      "executable_path": "/sbin/launchd"
+    },
+    "100": {
+      "thread_count": 0,
+      "bsd_name": "zsh",
+      "executable_path": "/bin/zsh"
+    },
+    "200": {
+      "thread_count": 0,
+      "bsd_name": "make",
+      "executable_path": "/usr/bin/make"
+    },
+    "300": {
+      "thread_count": 0,
+      "bsd_name": "unrelated",
+      "executable_path": "/usr/bin/unrelated"
+    }
+  },
   "memory_bytes": 17179869184,
   "now": "2026-11-23T10:00:00Z",
   "os": "darwin",

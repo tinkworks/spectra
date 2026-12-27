@@ -18,7 +18,7 @@ const MAX_CHARS: usize = 200;
 /// what macOS's `ps` prints, 31 in macOS's `pbi_name`.
 const CUT_LENGTHS: &[usize] = &[15, 16, 31];
 /// The name of a program that has none to show.
-const UNKNOWN: &str = "unknown";
+pub(crate) const UNKNOWN: &str = "unknown";
 /// What macOS's `ps` gives as the name and the line of a process that ended and wasn't waited for.
 const DEFUNCT: &str = "<defunct>";
 
@@ -247,6 +247,17 @@ pub fn kernel_name(p: &Info) -> String {
         ["", _] if is_defunct(p) => DEFUNCT.to_string(),
         ["", ""] => UNKNOWN.to_string(),
         ["", name] | [name, _] => printable(name),
+    }
+}
+
+/// Gives each process listed on `os` its [`kernel_name`]. `ps` names a macOS process by its arguments, so
+/// that name can be any of them, or an environment variable. A Linux listing has the kernel's `comm`.
+pub fn name_by_kernel(os: Kind, procs: &mut [Info]) {
+    if os.resolve() == Kind::Linux {
+        return;
+    }
+    for p in procs {
+        p.command = kernel_name(p);
     }
 }
 
