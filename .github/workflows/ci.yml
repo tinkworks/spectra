@@ -756,10 +756,18 @@ jobs:
         with:
           fetch-depth: 0  # validate_lychee.sh consults git history for renamed files
 
+      # The Buildkite image's tag is the one place the docs Python version is set; Dependabot bumps it.
+      - name: Read the Python version
+        id: python
+        run: |
+          version="$(sed -nE 's/^FROM python:([0-9]+\.[0-9]+)([-.@].*)?$/\1/p' .buildkite/images/docs/Dockerfile)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+$ ]] || { echo "::error::no single Python version in .buildkite/images/docs/Dockerfile"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.12'
+          python-version: ${{ steps.python.outputs.version }}
 
       - name: Install MkDocs
         run: pip install mkdocs mkdocs-material
