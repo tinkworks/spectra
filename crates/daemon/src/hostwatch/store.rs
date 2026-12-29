@@ -5,7 +5,9 @@ use std::fmt;
 
 use spectra_base::gojson::GoTime;
 use spectra_store::snapshot::Snapshot;
-use spectra_store::store::{AlertMarkRow, AlertRow, Db, HostSampleRow, ProcessMetricRow, PruneStep};
+use spectra_store::store::{
+    AlertMarkRow, AlertRow, Db, ESLOGGER_KEEP_BYTES, EsloggerWindowRow, HostSampleRow, ProcessMetricRow, PruneStep,
+};
 
 /// A store failure: its text, and whether the row asked for does not exist (Go's
 /// `store.ErrNotFound`).
@@ -61,6 +63,9 @@ pub trait SampleStore: Send + Sync {
     fn mark_alert(&self, id: &str, mark: Option<&AlertMarkRow>) -> StoreResult<AlertRow>;
     /// The stored samples of `alert`'s window, oldest first.
     fn alert_window_samples(&self, alert: &AlertRow) -> StoreResult<Vec<HostSampleRow>>;
+    /// Stores one redacted `eslogger` window, dropping the oldest over [`ESLOGGER_KEEP_BYTES`].
+    fn save_eslogger_window(&self, row: &EsloggerWindowRow) -> StoreResult<()>;
+    fn prune_eslogger_windows(&self, keep_days: i64) -> StoreResult<i64>;
     /// The JVM history store, when this store has one (Go's type assertion to `JVMHistoryStore`).
     fn jvm_history(&self) -> Option<&dyn JvmHistoryStore> {
         None
@@ -135,6 +140,14 @@ impl SampleStore for Db {
 
     fn alert_window_samples(&self, alert: &AlertRow) -> StoreResult<Vec<HostSampleRow>> {
         Ok(Db::alert_window_samples(self, alert)?)
+    }
+
+    fn save_eslogger_window(&self, row: &EsloggerWindowRow) -> StoreResult<()> {
+        Ok(Db::save_eslogger_window(self, row, ESLOGGER_KEEP_BYTES)?)
+    }
+
+    fn prune_eslogger_windows(&self, keep_days: i64) -> StoreResult<i64> {
+        Ok(Db::prune_eslogger_windows(self, keep_days)?)
     }
 
     fn jvm_history(&self) -> Option<&dyn JvmHistoryStore> {

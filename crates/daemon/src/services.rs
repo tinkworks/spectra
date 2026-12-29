@@ -64,6 +64,7 @@ impl Services for HostServices {
             logger: Some(Arc::clone(&env.logger)),
             notifier: Some(notifier),
             host: Some(env.host.clone()),
+            helper: env.helper.clone().filter(|_| env.host.os.resolve() == Kind::Darwin),
             ..ServiceOptions::default()
         });
         hostwatch::register_methods(server, &watch);
@@ -261,6 +262,7 @@ mod tests {
                 processes: Arc::new(spectra_host::process::FixedProcesses::default()),
                 jvms: Arc::new(spectra_jvm::jvm::ToolsOnly),
             },
+            helper: None,
             clock: Arc::new(FakeClock::new(jiff::Timestamp::from_second(1000).expect("ts"))),
             collectors,
             whatswrong,

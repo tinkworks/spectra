@@ -157,6 +157,8 @@ impl Service {
         let (uid_limit, total_limit) = backend.as_ref().map_or((0, 0), |b| b.limits());
         let mut tracker = lock(&self.spawn.tracker);
         let mut state = tracker.update(*started, processes, self.uid, uid_limit, total_limit);
+        // The probe counts only the processes still there; the events have them all.
+        tracker.add_window(&self.cfg, &mut state, self.eslogger_rate(started));
         if let Some(b) = backend.as_deref() {
             tracker.find_storm(&self.cfg, &mut state, processes, b);
         }

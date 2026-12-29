@@ -192,3 +192,61 @@ fn eslogger_refuses_a_pid_or_a_window_over_the_helper_cap() {
         assert!(sent.is_empty(), "the helper was called for {args:?}");
     }
 }
+
+/// Refuses the first `busy` windows as the helper does while the daemon's own runs.
+struct Busy {
+    left: std::sync::Mutex<usize>,
+    message: &'static str,
+}
+
+impl spectra_host::helperclient::HelperSource for Busy {
+    fn powermetrics_tasks(&self, _: i64) -> Result<Vec<u8>, HelperError> {
+        Err(HelperError::Unavailable)
+    }
+
+    fn eslogger_sample(&self, duration_ms: i64, _: i64) -> Result<EsSample, HelperError> {
+        let mut left = self.left.lock().expect("lock");
+        if *left == 0 {
+            return Ok(EsSample { duration_ms, ..EsSample::default() });
+        }
+        *left -= 1;
+        Err(HelperError::Rpc { code: -32000, message: self.message.into() })
+    }
+}
+
+/// Moves the clock instead of sleeping.
+struct Advance(Arc<spectra_base::clock::FakeClock>);
+
+impl spectra_base::clock::Sleeper for Advance {
+    fn sleep(&self, d: Duration) {
+        self.0.advance(d);
+    }
+}
+
+fn in_turn(busy: usize, message: &'static str) -> (Result<EsSample, HelperError>, Duration) {
+    use spectra_base::clock::Clock;
+    let clock = Arc::new(spectra_base::clock::FakeClock::new(jiff::Timestamp::from_second(1_000).expect("ts")));
+    let start = clock.now();
+    let r = sample_in_turn(&Busy { left: std::sync::Mutex::new(busy), message }, clock.as_ref(), &Advance(Arc::clone(&clock)), 2000);
+    (r, spectra_base::clock::elapsed(clock.now(), start).expect("forward"))
+}
+
+const RUNNING: &str = "helper.eslogger.sample: a window is already running for this uid";
+
+#[test]
+fn eslogger_waits_for_the_daemons_window_to_end() {
+    let (r, waited) = in_turn(20, RUNNING);
+    assert_eq!(r.expect("its turn").duration_ms, 2000);
+    assert_eq!(waited, TURN_POLL * 20);
+    // It gives up in the end, and waits for nothing but another window.
+    let (r, waited) = in_turn(usize::MAX, RUNNING);
+    assert!(r.expect_err("busy").is_window_busy() && waited >= TURN_WAIT && waited < TURN_WAIT + TURN_POLL, "{waited:?}");
+    let (r, waited) = in_turn(1, "helper.eslogger.sample: eslogger exited");
+    assert!(r.is_err() && waited.is_zero());
+}
+
+#[test]
+fn commands_waiting_for_a_window_leave_most_of_the_helpers_request_limit() {
+    let a_minute = Duration::from_secs(60).as_millis() / TURN_POLL.as_millis();
+    assert!(2 * a_minute <= 80, "two waiting commands send {} of the 120 requests a minute", 2 * a_minute);
+}

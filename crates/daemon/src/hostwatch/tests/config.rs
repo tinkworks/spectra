@@ -27,7 +27,7 @@ impl Fs for One {
     }
 }
 
-fn load(yaml: &'static str) -> (Config, Option<String>) {
+pub(super) fn load(yaml: &'static str) -> (Config, Option<String>) {
     load_config(&One(Ok(yaml)), "watch.yml")
 }
 

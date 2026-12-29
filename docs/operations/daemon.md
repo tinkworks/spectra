@@ -125,9 +125,46 @@ then the oldest live records. Records are lost when the daemon restarts, and a
 process whose parent exited within one probe of its start is seen already
 reparented, so its origin is unknown.
 
+### eslogger windows
+
+On macOS 13 and later with the [privileged helper](../design/privileged-helper.md)
+installed, the daemon also asks the helper for windows of Endpoint Security
+exec, fork and exit events (`helper.eslogger.sample`), one after another. The
+probe goes on beside them and covers the two seconds between two windows. When
+a window ends, its events
+
+- complete the spawn origins: the parent at the fork, also when it exited before
+  a probe saw the child, the arguments and working directory of an exec, and the
+  exact exit time. The probe reads arguments only for parents, but an exec event
+  gives them for any recorded process. `process.origins` returns them whole (cut
+  like the probe's), up to 24 hours after the process exited, or longer while
+  something alive descends from it. A process that no probe saw is kept only
+  while something alive descends from it;
+- raise `spawn.rate`: the rate is the higher of the probe's and the forks per
+  second of the last window. A window that its event or size cap ended early counts
+  over its full length, so a short burst is not taken for a lasting rate; when the
+  window before it ended at a cap too, it counts over the time it took. The events
+  count processes that start and end between two probes, so a large build can
+  reach the thresholds sooner than with the probe alone;
+- are stored in the `eslogger_windows` table of the watch database, for 7 days and
+  up to 256 MiB, the oldest going first. Arguments are stored only as an outline:
+  the program, a known program's subcommand, plain paths, and how many others
+  there were. At most 2,000 events of a window are stored.
+
+`spawn.eslogger: false` in `watch.yml` turns the windows off, and
+`spawn.eslogger_window` sets their length (default `30s`, from `5s` to `30s`): a
+shorter one makes alerts faster, and starts `eslogger` and writes to the helper's
+log more often. With `spawn.details: false` no arguments are kept. When the helper
+is missing or `eslogger` fails or ends partway, for instance without Full Disk Access, the daemon
+logs it once and tries again every 5 minutes. What is kept and who can read it is
+in the [threat model](../design/threat-model.md#daemon-eslogger-history).
+
+### Alerts
+
 `spawn.rate` warns at 40 new PIDs/s for two consecutive probes and is critical
-at 120/s for one. `procs.uid` warns at 40% and is critical at 70% of
-`kern.maxprocperuid` (or the daemon's finite Linux `RLIMIT_NPROC`).
+at 120/s for one. An [eslogger window](#eslogger-windows) counts as one probe
+here, however many probes see it. `procs.uid` warns at 40% and is critical at
+70% of `kern.maxprocperuid` (or the daemon's finite Linux `RLIMIT_NPROC`).
 `procs.total` warns at 50% and is critical at 80% of `kern.maxproc` (or Linux
 `threads-max`). All three resolve after three clear probes. `spectra alerts
 health` shows the latest process counts and spawn rate, including top parents
@@ -226,8 +263,9 @@ Thresholds can be overridden in `<daemon directory>/watch.yml`. Sections are
 snake case names in the defaults, such as `load.warn_multiple` or
 `disk.critical_gb`. The `spawn` keys are `interval` (duration, minimum `1s`),
 `rate_warn`, `rate_critical`, `uid_warn_pct`, `uid_critical_pct`,
-`total_warn_pct`, `total_critical_pct`, and `details` (default `true`; `false`
-skips the per-process argv and cwd reads). The `sustained` keys are `cpu_pct`
+`total_warn_pct`, `total_critical_pct`, `details` (default `true`; `false`
+skips the per-process argv and cwd reads), and `eslogger` and `eslogger_window`
+([eslogger windows](#eslogger-windows)). The `sustained` keys are `cpu_pct`
 (default 50), `window` (duration, default `15m`, at least 16 watch intervals), `min_fraction`
 (above 0.5 up to 1, default 0.9), and `allowlist`, a list of case-insensitive
 process-name patterns for expected long-running work, for example
@@ -323,7 +361,7 @@ notification permission.
 ### Database size
 
 The daemon deletes old rows soon after it starts and then every hour. Host, JVM and FD
-samples and the one-minute process rows go after seven days, resolved alerts after 30.
+samples, `eslogger` windows and the one-minute process rows go after seven days, resolved alerts after 30.
 Rows dated after now, from before the clock was set back, stay until the clock has passed
 them and their days are over.
 

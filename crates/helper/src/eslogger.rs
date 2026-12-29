@@ -368,10 +368,10 @@ impl Slots {
     fn take(&self, uid: u32) -> Result<Slot<'_>, String> {
         let mut m = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if m.contains_key(&uid) {
-            return Err(format!("{METHOD}: a window is already running for this uid"));
+            return Err(format!("{METHOD}: {}", eslog::WINDOW_RUNNING));
         }
         if m.len() >= MAX_SESSIONS {
-            return Err(format!("{METHOD}: busy ({MAX_SESSIONS} windows running)"));
+            return Err(format!("{METHOD}: {}{MAX_SESSIONS} windows running)", eslog::WINDOWS_BUSY));
         }
         m.insert(uid, ());
         Ok(Slot { slots: self, uid })

@@ -182,9 +182,13 @@ caller its own processes and nothing else.
   `schema_version` other than 1 in `schema_versions`, and drops what it
   cannot read.
 
-`spectra spawns --eslogger [--duration 10s] [--json]` is the consumer. It
+`spectra spawns --eslogger [--duration 10s] [--json]` is one consumer. It
 calls the helper directly with the user's own connection, prints the window,
 and on Ctrl-C exits at once, which closes the connection and stops eslogger.
+The per-user daemon is the other: it runs windows back to back and stores a
+redacted form ([local daemon](../operations/daemon.md#eslogger-windows)). As
+the helper runs one window per uid, the CLI waits for the daemon's to end, at
+most 35 s, and the daemon waits while the CLI's runs.
 
 Notably absent:
 

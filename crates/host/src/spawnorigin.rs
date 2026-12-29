@@ -70,6 +70,46 @@ pub struct Record {
     #[serde(skip)]
     /// Whether the daemon has read this process's argv and cwd yet (never serialized).
     pub detailed: bool,
+    /// Whether `start_time` is the time of a fork event. It can differ a little from the start a
+    /// probe reads for the same process, so probes match it within [`START_TOLERANCE`].
+    #[serde(skip)]
+    pub from_event: bool,
+    /// Whether a probe has seen it.
+    #[serde(skip)]
+    pub probed: bool,
+}
+
+/// One process event as [`Store::apply`] takes it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Change {
+    pub at: GoTime,
+    /// The process the event is about: for a fork, the parent.
+    pub pid: i64,
+    pub what: What,
+}
+
+/// What happened in a [`Change`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum What {
+    /// `pid`, which ran `comm`, started `child`.
+    Fork {
+        child: i64,
+        comm: String,
+    },
+    /// `pid` now runs `comm`; `detail` is empty when arguments are not to be read.
+    Exec {
+        comm: String,
+        detail: Option<ExecDetail>,
+    },
+    Exit,
+}
+
+/// The arguments of an exec: see [`Store::set_detail`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ExecDetail {
+    pub argv: String,
+    pub outline: String,
+    pub cwd: String,
 }
 
 /// Identifies one process lifetime.
@@ -169,8 +209,9 @@ impl Store {
             if self.opts.uid >= 0 && p.uid != self.opts.uid {
                 continue;
             }
-            let k = key_of(p.pid, &p.start);
+            let k = known_key(&g, p.pid, &p.start);
             if let Some(r) = g.recs.get_mut(&k) {
+                r.probed = true;
                 // A probe that missed this process marked it exited; seeing the same lifetime
                 // again revives it rather than duplicating it.
                 r.last_seen = at;
@@ -186,12 +227,14 @@ impl Store {
                 first_seen: at,
                 last_seen: at,
                 baseline: !g.observed,
+                probed: true,
                 ..Record::default()
             };
             if let Some(parent) = by_pid.get(&p.ppid)
                 && p.ppid > 1
             {
-                r.parent_start_time = utc(&parent.start);
+                let known = g.recs.get(&known_key(&g, parent.pid, &parent.start));
+                r.parent_start_time = known.map_or_else(|| utc(&parent.start), |known| known.start_time);
                 r.parent_comm = truncate(parent.comm, MAX_COMM_BYTES);
             }
             g.by_pid.entry(r.pid).or_default().push(k);
@@ -205,6 +248,34 @@ impl Store {
         }
         g.observed = true;
         self.prune(&mut g, &at);
+    }
+
+    /// Folds in process events of the store's user, oldest first, each up to a window late. They
+    /// name parents that exited before a probe saw their children, and give exact exits. Events
+    /// before the first probe are left out, as they can't be told from what already ran. A process
+    /// that no probe saw is kept only while something alive descends from it: nothing else asks
+    /// for it, and a build would push everything else out.
+    pub fn apply(&self, changes: &[Change]) {
+        let mut g = lock(&self.inner);
+        let Some(last) = g.last else { return };
+        for c in changes.iter().filter(|c| c.pid > 0) {
+            match &c.what {
+                What::Fork { child, comm } => fork(&mut g, &utc(&c.at), c.pid, *child, comm),
+                What::Exec { comm, detail } => exec(&mut g, &c.at, c.pid, comm, detail.as_ref()),
+                What::Exit => {
+                    if let Some(r) = running(&g, c.pid, &c.at).and_then(|k| g.recs.get_mut(&k)) {
+                        r.exited_at = utc(&c.at);
+                    }
+                }
+            }
+        }
+        let keep = live_ancestry(&g);
+        let gone: Vec<Key> =
+            g.recs.iter().filter(|(k, r)| !r.probed && !r.exited_at.is_zero() && !keep.contains(k)).map(|(k, _)| *k).collect();
+        for k in gone {
+            delete(&mut g, k);
+        }
+        self.prune(&mut g, &last);
     }
 
     /// Up to `limit` live processes that are some recorded process's parent and whose argv and
@@ -367,6 +438,67 @@ impl Store {
             resp.answers.push(a);
         }
         resp
+    }
+}
+
+/// The key of the record a probe's (`pid`, `start`) belongs to: its own, or the one a fork event
+/// made for the same process.
+fn known_key(g: &Inner, pid: i64, start: &GoTime) -> Key {
+    let own = key_of(pid, start);
+    if g.recs.contains_key(&own) {
+        return own;
+    }
+    let made = |k: &&Key| g.recs.get(k).is_some_and(|r| r.from_event && within(&r.start_time, start));
+    g.by_pid.get(&pid).into_iter().flatten().find(made).copied().unwrap_or(own)
+}
+
+/// The record of the process that had `pid` at `at`: the latest to start by then, unless it had
+/// exited.
+fn running(g: &Inner, pid: i64, at: &GoTime) -> Option<Key> {
+    let started = |k: &&Key| g.recs.get(k).is_some_and(|r| ns(at, &r.start_time) >= -(START_TOLERANCE.as_nanos() as i128));
+    let k = g.by_pid.get(&pid)?.iter().filter(started).max_by_key(|k| k.start)?;
+    g.recs.get(k).filter(|r| r.exited_at.is_zero() || ns(&r.exited_at, at) >= 0).map(|_| *k)
+}
+
+fn fork(g: &mut Inner, at: &GoTime, parent: i64, child: i64, comm: &str) {
+    if child <= 0 {
+        return;
+    }
+    let of = running(g, parent, at).and_then(|k| g.recs.get(&k)).map(|r| (r.start_time, r.comm.clone()));
+    let near = |k: &&Key| g.recs.get(k).is_some_and(|r| within(&r.start_time, at));
+    let k = g.by_pid.get(&child).into_iter().flatten().find(near).copied().unwrap_or_else(|| key_of(child, at));
+    if !g.recs.contains_key(&k) {
+        g.by_pid.entry(child).or_default().push(k);
+        let r = Record {
+            pid: child,
+            start_time: *at,
+            comm: truncate(comm, MAX_COMM_BYTES),
+            first_seen: *at,
+            last_seen: *at,
+            from_event: true,
+            ..Record::default()
+        };
+        g.recs.insert(k, r);
+    }
+    let Some(r) = g.recs.get_mut(&k) else { return };
+    // A probe may have seen it only after it was handed to another parent.
+    r.ppid = parent;
+    (r.parent_start_time, r.parent_comm) = match of {
+        Some((start, comm)) if parent > 1 => (start, comm),
+        _ => (GoTime::zero(), String::new()),
+    };
+}
+
+fn exec(g: &mut Inner, at: &GoTime, pid: i64, comm: &str, detail: Option<&ExecDetail>) {
+    let Some(r) = running(g, pid, at).and_then(|k| g.recs.get_mut(&k)) else { return };
+    r.comm = truncate(comm, MAX_COMM_BYTES);
+    // What was read before the exec was another program's.
+    (r.argv, r.outline, r.cwd, r.detailed) = Default::default();
+    if let Some(d) = detail {
+        r.argv = truncate(&d.argv, MAX_ARGV_BYTES);
+        r.outline = truncate(&d.outline, MAX_OUTLINE_BYTES);
+        r.cwd = truncate(&d.cwd, MAX_CWD_BYTES);
+        r.detailed = true;
     }
 }
 

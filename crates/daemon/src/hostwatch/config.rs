@@ -17,6 +17,11 @@ const MIN_JVM_HISTORY_INTERVAL: i64 = MINUTE;
 const MAX_JVM_HISTORY_INTERVAL: i64 = HOUR;
 const MIN_JVM_HISTORY_TIMEOUT: i64 = SECOND;
 
+/// A shorter window starts `eslogger` too often. A longer one keeps `spectra spawns --eslogger`
+/// waiting past the helper's limit of requests.
+const MIN_ESLOGGER_WINDOW: i64 = 5 * SECOND;
+const MAX_ESLOGGER_WINDOW: i64 = 30 * SECOND;
+
 /// The minimum sustained window in base watch intervals: four samples even when self-guard backoff
 /// stretches the tick to 4x.
 const SUSTAINED_WINDOW_INTERVALS: i64 = 16;
@@ -76,6 +81,10 @@ pub struct SpawnConfig {
     /// Whether the probe reads per-process details (argv and cwd of new parents, argv of top
     /// parents). Not in Go.
     pub details: bool,
+    /// Whether the daemon runs the helper's `eslogger` windows back to back (macOS). Not in Go.
+    pub eslogger: bool,
+    /// How long one such window is.
+    pub eslogger_window: GoDuration,
 }
 
 /// Tunes the sustained per-process CPU detector (Go's `SustainedConfig`).
@@ -182,6 +191,8 @@ impl Default for Config {
                 total_warn_pct: 50.0,
                 total_critical_pct: 80.0,
                 details: true,
+                eslogger: true,
+                eslogger_window: GoDuration(30 * SECOND),
             },
             sustained: SustainedConfig::default(),
             jvm_history: JvmHistoryConfig::default(),
@@ -273,6 +284,10 @@ fn validate(mut c: Config) -> (Config, Option<String>) {
     if c.spawn.interval.0 < SECOND {
         problems.push("spawn.interval must be at least 1s".to_string());
         c.spawn.interval = d.spawn.interval;
+    }
+    if c.spawn.eslogger_window.0 < MIN_ESLOGGER_WINDOW || c.spawn.eslogger_window.0 > MAX_ESLOGGER_WINDOW {
+        problems.push("spawn.eslogger_window must be between 5s and 30s".to_string());
+        c.spawn.eslogger_window = d.spawn.eslogger_window;
     }
     problems.extend(validate_sustained(&mut c.sustained));
     problems.extend(c.jvm_history.validate());
@@ -525,6 +540,8 @@ impl Decoder {
                 "total_warn_pct" => d.float(v, &mut c.total_warn_pct),
                 "total_critical_pct" => d.float(v, &mut c.total_critical_pct),
                 "details" => d.boolean(v, &mut c.details),
+                "eslogger" => d.boolean(v, &mut c.eslogger),
+                "eslogger_window" => d.duration(v, &mut c.eslogger_window),
                 _ => return false,
             }
             true
