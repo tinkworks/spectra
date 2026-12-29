@@ -15,6 +15,7 @@ use super::{TempDir, fake_clock, open_test_db, open_test_db_with, t};
 use crate::snapshot::history::{fd_samples_for, nmt_samples_for, samples_for};
 use crate::snapshot::{FdSample, JvmSample, Snapshot};
 use crate::store::samples::{AFTER_BEGIN_HOOK, proc_start_range};
+use crate::store::schema::drop_duplicate_index;
 use crate::store::{Db, Options, ProcessMetricRow, PruneStep};
 
 const BASE: &str = "2026-05-08T10:00:00Z";
@@ -756,4 +757,47 @@ fn pruning_leaves_the_schema_and_an_older_database_alike() {
     let before = schema(&db);
     assert_eq!(prune_pass(&db, 100), [1]);
     assert_eq!((stored_minutes(&db), schema(&db)), (vec![-60], before));
+}
+
+/// The indexes of `process_metrics`, by name.
+fn metric_indexes(db: &Db) -> i64 {
+    count(db, "SELECT count(*) FROM sqlite_master WHERE type='index' AND tbl_name='process_metrics'")
+}
+
+const OLD_INDEX: &str = "CREATE INDEX idx_process_metrics_pid ON process_metrics(pid, minute_at DESC)";
+
+#[test]
+fn the_duplicate_index_is_dropped_on_opening_unless_the_database_is_locked() {
+    let dir = TempDir::new();
+    let path = dir.path().join("spectra.db");
+    let db = Db::open(&path).expect("open");
+    assert_eq!(metric_indexes(&db), 1, "a new database has the primary key's only");
+    db.with_connection(|c| c.execute_batch(OLD_INDEX)).expect("an earlier version's index");
+    drop(db);
+
+    let writer = rusqlite::Connection::open(&path).expect("writer");
+    writer.execute_batch("BEGIN IMMEDIATE").expect("begin");
+    let db = Db::open(&path).expect("open beside a writer");
+    assert_eq!(metric_indexes(&db), 2);
+    writer.execute_batch("ROLLBACK").expect("rollback");
+    drop(db);
+
+    assert_eq!(metric_indexes(&Db::open(&path).expect("open again")), 1);
+}
+
+#[test]
+fn a_large_table_keeps_the_duplicate_index_until_it_is_small() {
+    let db = open_test_db();
+    let rows = [1, 2, 3].map(|pid| ProcessMetricRow { pid, minute_at: base(), sample_count: 1, ..ProcessMetricRow::default() });
+    db.save_process_metrics(&rows).expect("save");
+    db.with_connection(|c| {
+        c.execute_batch(OLD_INDEX).expect("index");
+        drop_duplicate_index(c, 2);
+    });
+    assert_eq!(metric_indexes(&db), 2);
+    db.with_connection(|c| {
+        c.execute_batch("DELETE FROM process_metrics WHERE pid=1").expect("prune");
+        drop_duplicate_index(c, 2);
+    });
+    assert_eq!(metric_indexes(&db), 1);
 }

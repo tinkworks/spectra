@@ -25,6 +25,7 @@ pub(super) fn migrate(conn: &Connection) -> Result<(), Error> {
         conn.execute_batch("DROP TABLE IF EXISTS jvm_samples")?;
     }
     conn.execute_batch(SCHEMA)?;
+    drop_duplicate_index(conn, DUPLICATE_INDEX_DROP_SPAN);
     // Columns added after release; failures mean the column is already there.
     let _ = conn.execute_batch("ALTER TABLE snapshots ADD COLUMN tag TEXT NOT NULL DEFAULT ''");
     let _ = conn.execute_batch("ALTER TABLE snapshots ADD COLUMN snapshot_json TEXT");
@@ -48,6 +49,24 @@ pub(super) fn migrate(conn: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
+/// The widest `process_metrics`, in rowids, whose `idx_process_metrics_pid` is dropped on opening.
+const DUPLICATE_INDEX_DROP_SPAN: i64 = 20_000_000;
+
+/// `idx_process_metrics_pid` held the columns of the primary key, so its index answers the same
+/// queries. Dropping it takes the write lock for as long as its pages take, so a large table keeps it
+/// until pruning has made it small. A database that is locked now is tried again at its next opening.
+pub(super) fn drop_duplicate_index(conn: &Connection, limit: i64) {
+    // One subquery each: together, `max` and `min` would read the whole table.
+    let span = conn.query_row(
+        "SELECT coalesce((SELECT max(rowid) FROM process_metrics) - (SELECT min(rowid) FROM process_metrics), 0)",
+        [],
+        |row| row.get::<_, i64>(0),
+    );
+    if span.is_ok_and(|span| span < limit) {
+        let _ = conn.execute_batch("DROP INDEX IF EXISTS idx_process_metrics_pid");
+    }
+}
+
 /// Go's `hasColumn`: whether `table` exists with `column`. `table` must be a trusted identifier.
 pub(super) fn has_column(conn: &Connection, table: &str, column: &str) -> bool {
     let Ok(mut stmt) = conn.prepare(&format!("PRAGMA table_info({table})")) else { return false };
@@ -55,7 +74,7 @@ pub(super) fn has_column(conn: &Connection, table: &str, column: &str) -> bool {
     names.flatten().any(|n| n == column)
 }
 
-/// Go's `schema`, verbatim.
+/// Go's `schema`, but for `idx_process_metrics_pid` (see [`drop_duplicate_index`]).
 pub(super) const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS hosts (
     machine_uuid  TEXT PRIMARY KEY,
@@ -156,8 +175,6 @@ CREATE TABLE IF NOT EXISTS process_metrics (
     sample_count INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (pid, minute_at)
 );
-
-CREATE INDEX IF NOT EXISTS idx_process_metrics_pid ON process_metrics(pid, minute_at DESC);
 
 CREATE TABLE IF NOT EXISTS app_churn (
     ts            DATETIME NOT NULL,

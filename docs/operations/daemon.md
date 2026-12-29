@@ -337,6 +337,11 @@ silicon Mac busy with other work, 2026-12-22). A daemon that is stopped goes on 
 next start. While another program's long read keeps SQLite's write-ahead log above 64
 MB, it waits.
 
+Earlier versions also kept a second index of the process rows,
+`idx_process_metrics_pid`, a copy of the primary key's. Spectra drops it when it opens a database
+whose process rows span fewer than 20 million rowids, so a large file loses it at the first opening
+after its backlog is gone, or with the command below.
+
 SQLite reuses the space of deleted rows but doesn't return it to the disk, so the file
 stops growing and keeps its size. `spectra storage db-check ~/.spectra/spectra.db` shows
 how much of it is free. To shrink it once, stop the daemon first, as nothing else can write
@@ -344,7 +349,7 @@ to the database meanwhile:
 
 ```bash
 spectra daemon stop
-sqlite3 ~/.spectra/spectra.db 'VACUUM; PRAGMA wal_checkpoint(TRUNCATE);'
+sqlite3 ~/.spectra/spectra.db 'DROP INDEX IF EXISTS idx_process_metrics_pid; VACUUM; PRAGMA wal_checkpoint(TRUNCATE);'
 spectra daemon start
 ```
 
