@@ -500,6 +500,9 @@ binaries pinned by version and SHA-256 in the script:
   version, or when `desktop/Cargo.lock` is out of step with `Cargo.lock` about this repository's
   own crates. A new duplicate or source only warns: `cargo deny` judges those.
 
+On a pull request the same job also runs [nagz](https://github.com/tinkworks/nagz), clippy's lints without compiling, on
+what the change adds. It is advisory: a finding is a warning in the step's log, and clippy decides.
+
 Locally (Linux x86_64): `scripts/check-rules.sh origin/main`. To bump a tool, change its version
 and the SHA-256 from its release's `.sha256` asset in the script.
 

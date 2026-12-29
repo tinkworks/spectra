@@ -593,6 +593,42 @@ jobs:
         with:
           tool: cargo-deny
       - run: cargo deny --locked check advisories bans sources
+      # Advisory: clippy's lints without compiling, for what the change adds, in both workspaces. The clippy steps decide:
+      # nagz also reads code that clippy's build leaves out. This step never fails the job, also when nagz can't be
+      # downloaded. To bump it, change its version and the SHA-256 in its .sha256 release asset.
+      - name: nagz (advisory)
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          VERSION: 0.1.0
+          SHA256: 3639f230845bba6a4613dbea1ecae376d2bc992128beff930b8c140f6cd6702c
+        run: |
+          archive="nagz-x86_64-unknown-linux-musl-v$VERSION.tar.gz"
+          if ! {
+            curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --retry-max-time 60 --connect-timeout 5 --max-time 20 \
+              -o "$RUNNER_TEMP/$archive" "https://github.com/tinkworks/nagz/releases/download/v$VERSION/$archive" &&
+              echo "$SHA256  $RUNNER_TEMP/$archive" | sha256sum --check --quiet
+          }; then
+            echo "::warning title=nagz::nothing was checked: the pinned archive wasn't downloaded, or its SHA-256 is another"
+            exit 0
+          fi
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" nagz
+          for root in . desktop; do
+            code=0
+            "$RUNNER_TEMP/nagz" "$root" -D warnings --base HEAD^1 >"$RUNNER_TEMP/nagz.txt" 2>&1 || code=$?
+            # The output has file names and code of the pull request: none of it is a command to the runner.
+            token=$(uuidgen)
+            echo "nagz $root"
+            echo "::stop-commands::$token"
+            cat "$RUNNER_TEMP/nagz.txt"
+            printf '\n::%s::\n' "$token"
+            case $code in
+              0) ;;
+              1) echo "::warning title=nagz::it found something in this change ($root); this step's log has it, and names any file it couldn't check" ;;
+              *) echo "::warning title=nagz::exit $code ($root): it couldn't check everything; this step's log says what" ;;
+            esac
+          done
 
   # Whether this run needs CodeQL (#1348): a pull request only when it changes a path CodeQL reads
   # (scripts/codeql-scope.sh); every other run always. Fails safe: if the script fails, CodeQL runs.
