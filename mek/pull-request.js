@@ -31,8 +31,19 @@ await Promise.all([
       { function: "shellLint", tools: ["shellcheck"], advisory: true },
     ],
   }),
-  // The scripts' own tests, as ci.yml's `validate-workflows`.
-  shellTest({ paths: ["scripts/test-*.sh"] }),
+  // The scripts' own tests, as ci.yml's `validate-workflows`. Left out, as they can't pass on mek's machine: those
+  // that download a tool (the machine's tests have no network), that build a crate (nothing is fetched for it), or
+  // that expect no rustup in /usr/bin (cloud-setup). GitHub's workflows still run them.
+  shellTest({
+    paths: ["scripts/test-*.sh"],
+    exclude: [
+      "scripts/test-ci-plan.sh",
+      "scripts/test-cloud-setup.sh",
+      "scripts/test-release-manifest.sh",
+      "scripts/test-release-tag-check.sh",
+      "scripts/test-tlc.sh",
+    ],
+  }),
 
   lint({ profile: "ci", features: "all" }),
   lint({ profile: "ci", workspace: "desktop" }),
