@@ -193,7 +193,7 @@ impl Db {
                 }
             }
         }
-        // Both indexes start with the pid: in its order each of their pages is read and written once.
+        // The primary key's index starts with the pid: in its order each of its pages is read and written once.
         old.sort_unstable();
         {
             let mut stmt = tx.prepare("DELETE FROM process_metrics WHERE rowid=?").map_err(wrap)?;

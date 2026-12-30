@@ -55,7 +55,9 @@ pub(super) fn has_column(conn: &Connection, table: &str, column: &str) -> bool {
     names.flatten().any(|n| n == column)
 }
 
-/// Go's `schema`, verbatim.
+/// Go's `schema`, without `idx_process_metrics_pid`, which held the columns of the primary key. A
+/// database that has it keeps it: dropping a large one holds the write lock for many seconds, so that
+/// is left to the user, with the daemon stopped (`docs/operations/daemon.md`).
 pub(super) const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS hosts (
     machine_uuid  TEXT PRIMARY KEY,
@@ -156,8 +158,6 @@ CREATE TABLE IF NOT EXISTS process_metrics (
     sample_count INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (pid, minute_at)
 );
-
-CREATE INDEX IF NOT EXISTS idx_process_metrics_pid ON process_metrics(pid, minute_at DESC);
 
 CREATE TABLE IF NOT EXISTS app_churn (
     ts            DATETIME NOT NULL,

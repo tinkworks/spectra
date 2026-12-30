@@ -757,3 +757,17 @@ fn pruning_leaves_the_schema_and_an_older_database_alike() {
     assert_eq!(prune_pass(&db, 100), [1]);
     assert_eq!((stored_minutes(&db), schema(&db)), (vec![-60], before));
 }
+
+#[test]
+fn process_rows_have_one_index_which_answers_a_pids_newest_first() {
+    let db = open_test_db();
+    assert_eq!(count(&db, "SELECT count(*) FROM sqlite_master WHERE type='index' AND tbl_name='process_metrics'"), 1);
+    let plan = db.with_connection(|c| {
+        let mut stmt = c
+            .prepare("EXPLAIN QUERY PLAN SELECT * FROM process_metrics WHERE pid=1 AND minute_at<='x' ORDER BY minute_at DESC LIMIT 5")
+            .expect("prepare");
+        let steps = stmt.query_map([], |r| r.get::<_, String>(3)).expect("plan");
+        steps.map(|s| s.expect("step")).collect::<Vec<_>>()
+    });
+    assert_eq!(plan, ["SEARCH process_metrics USING INDEX sqlite_autoindex_process_metrics_1 (pid=? AND minute_at<?)"]);
+}

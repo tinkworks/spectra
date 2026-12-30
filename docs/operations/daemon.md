@@ -344,13 +344,18 @@ to the database meanwhile:
 
 ```bash
 spectra daemon stop
-sqlite3 ~/.spectra/spectra.db 'VACUUM; PRAGMA wal_checkpoint(TRUNCATE);'
+sqlite3 ~/.spectra/spectra.db 'DROP INDEX IF EXISTS idx_process_metrics_pid; VACUUM; PRAGMA wal_checkpoint(TRUNCATE);'
 spectra daemon start
 ```
 
 `VACUUM` writes the kept rows to a new copy before it replaces the old one, so the disk needs
 free space for that copy and for the write-ahead log it goes through: about twice what the
 database holds without its free pages. Stopped halfway, it leaves the database as it was.
+
+The command also drops `idx_process_metrics_pid`, which earlier versions made: a second copy of
+the index of the process rows' primary key, about a quarter of a pruned file (405 MB of 1.5 GB in
+one measured). Spectra doesn't drop it by itself, as that blocks other writers while it runs. An
+earlier version that opens the database makes it again.
 
 ## JVM methods
 

@@ -126,7 +126,8 @@ The daemon keeps these rows for seven days, as it does host, JVM and FD samples,
 alerts for 30 ([Database size](../operations/daemon.md#database-size)). Rowids follow the order of
 writing, so a pass starts at the first row and ends at the first batch that has nothing to delete
 and holds a row to keep; that needs no index on `minute_at`. Within a batch the rows go in the order
-of their pid: both indexes start with it, so the rows a process has in the batch are neighbours there.
+of their pid: the primary key's index starts with it, so the rows a process has in the batch are
+neighbours there. That index is the only one: it also answers "this process, newest first".
 
 ## What we are deliberately NOT carrying over from krit
 
