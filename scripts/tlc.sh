@@ -22,7 +22,7 @@
 set -euo pipefail
 
 # Exact pins. Before a bump, compare with Java's TLC: docs/development/testing.md, "TLA+ models".
-TLALA_VERSION=0.1.3
+TLALA_VERSION=0.1.7
 TLALA_URL="https://github.com/tinkworks/tlala/releases/download/v$TLALA_VERSION"
 DIVE_VERSION=0.2.1
 DIVE_CRATE_SHA256=e7f12df0466bc725cc09842297d5604580b223650d23e4aba2a4ccad14f9967f
@@ -33,19 +33,19 @@ tlala_file='' tlala_sha='' dive_file='' dive_sha=''
 case "$(uname -s) $(uname -m)" in
   "Linux x86_64")
     tlala_file=tlala-x86_64-unknown-linux-musl-v$TLALA_VERSION.tar.gz
-    tlala_sha=6b70df77b81fb64d7a88434736dc4b7184fbd8de93bfcbb6d9283934311feea1
+    tlala_sha=d2947fc8391197030e66657dc12096b543a857760f8909dee770aac89974d981
     dive_file=dive-v$DIVE_VERSION-x86_64-unknown-linux-gnu.tar.gz
     dive_sha=8abcda6054362f0a34fd7a72c026d3b058650e901ea4d29b196c6ffdb77d737b
     ;;
   "Linux aarch64")
     tlala_file=tlala-aarch64-unknown-linux-musl-v$TLALA_VERSION.tar.gz
-    tlala_sha=134a87476d36e56ca5cbd2513e1402daae919dbd717ecd43f59d25e9a372bc5b
+    tlala_sha=caaadebbe0bfe94e720dcfca873862673394b1b32e97afcb7d489aff2b35e179
     dive_file=dive-v$DIVE_VERSION-aarch64-unknown-linux-gnu.tar.gz
     dive_sha=0170fb6275727a0455186ad8f0fcaf0068b26eaacd9101980c9230793a3d9c87
     ;;
   "Darwin arm64")
     tlala_file=tlala-aarch64-apple-darwin-v$TLALA_VERSION.tar.gz
-    tlala_sha=515faf574f7164582a20e42abd03558c5aa0deb2b2057295fe515459f1887d75
+    tlala_sha=c5d2e2b509133bc2e1c9d8cba92dde25836727260bb2d67351c93ac744e06497
     ;;
 esac
 
