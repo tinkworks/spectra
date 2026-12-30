@@ -1,0 +1,3 @@
+# shfmt, and so the shellLint of mek/pull-request.js, skips the recorded cases: they hold other programs' files.
+[contract/**]
+ignore = true
