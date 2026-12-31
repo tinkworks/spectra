@@ -83,7 +83,7 @@ honest while the product surface is still changing quickly:
 - Signed releases can require that the helper is signed with Spectra's
   Developer ID with `sudo spectra install-helper --require-signed` or
   `SPECTRA_REQUIRE_SIGNED_HELPER=1`. A build made without `SPECTRA_TEAM_ID`
-  refuses both ([Privileged helper](privileged-helper.md#install-flow)).
+  refuses both ([Privileged helper](privileged-helper.md#installation)).
 - `spectra install-helper uninstall` unloads the LaunchDaemon and removes
   the installed helper files.
 
