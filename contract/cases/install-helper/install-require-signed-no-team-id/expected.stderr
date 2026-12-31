@@ -1,0 +1,1 @@
+install-helper: cannot require a signature: this build has no valid Developer ID Team ID (SPECTRA_TEAM_ID was not set when it was built)

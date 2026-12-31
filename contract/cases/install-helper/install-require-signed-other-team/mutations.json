@@ -1,0 +1,22 @@
+[
+  {
+    "op": "check",
+    "name": "codesign",
+    "args": [
+      "-dv",
+      "--verbose=4",
+      "/usr/local/bin/spectra-helper"
+    ]
+  },
+  {
+    "op": "check",
+    "name": "codesign",
+    "args": [
+      "--verify",
+      "--strict",
+      "--verbose=2",
+      "-R=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = \"ABCDE12345\"",
+      "/usr/local/bin/spectra-helper"
+    ]
+  }
+]

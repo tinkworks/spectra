@@ -72,7 +72,15 @@ rewrites `SHA256SUMS`; a stapler failure fails the job. Bare binaries
 cannot be stapled, so Gatekeeper checks the ticket online the first time a
 quarantined copy runs. Each signed binary must pass what `spectra
 install-helper --require-signed` checks: a `Developer ID Application`
-authority and strict `codesign --verify`. The job then repacks the darwin
+authority, strict `codesign --verify`, and the Team ID of the signing
+identity. Before the build, the `signing-team` job (also in the `release`
+environment) reads that Team ID from the identity, and the build stamps it into
+`spectra` as `SPECTRA_TEAM_ID`. A build without it (no signing secrets, or a
+`workflow_dispatch` run) refuses `--require-signed`. To check the team of a
+published release by hand, set `SPECTRA_TEAM_ID` when running
+`scripts/verify-darwin-signature.sh` or `scripts/release-verify.sh`.
+
+The `codesign` job then repacks the darwin
 archives and rewrites `SHA256SUMS` and `checksums.txt` before the manifest is signed. Without
 the signing secrets it warns and passes the archives through unsigned, unless
 the repository variable `SPECTRA_REQUIRE_MACOS_SIGNING` is `true`; the secrets

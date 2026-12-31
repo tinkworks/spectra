@@ -35,6 +35,10 @@ Environment:
                 Defaults to this machine's own release triple.
   DIST_DIR      Output directory. Defaults to ./dist.
   SKIP_SBOM     Set to 1 to skip the CycloneDX SBOM (needs cargo-cyclonedx).
+  SPECTRA_TEAM_ID
+                Developer ID Team ID, stamped into spectra: the only signer
+                install-helper --require-signed accepts. Without it that
+                flag refuses every helper.
   CODESIGN_ID   Optional Developer ID Application identity in a local
                 keychain (darwin only). The release workflow signs in its
                 codesign job instead (scripts/sign-darwin-archives.sh).

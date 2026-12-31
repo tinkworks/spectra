@@ -3,17 +3,18 @@
     "--require-signed=true"
   ],
   "goos": "darwin",
+  "team_id": "ABCDE12345",
   "exe": "/usr/local/bin/spectra",
   "exe_error": "",
   "env": null,
   "stat_errors": null,
   "root_errors": null,
   "check_out": {
-    "codesign --verify --strict --verbose=2 /usr/local/bin/spectra-helper": "/usr/local/bin/spectra-helper: a sealed resource is missing or invalid\n",
+    "codesign --verify --strict --verbose=2 -R=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = \"ABCDE12345\" /usr/local/bin/spectra-helper": "/usr/local/bin/spectra-helper: a sealed resource is missing or invalid\n",
     "codesign -dv --verbose=4 /usr/local/bin/spectra-helper": "Executable=/usr/local/bin/spectra-helper\nAuthority=Developer ID Application: Example, Inc. (ABCDE12345)\nTeamIdentifier=ABCDE12345\n"
   },
   "check_errors": {
-    "codesign --verify --strict --verbose=2 /usr/local/bin/spectra-helper": "exit status 1"
+    "codesign --verify --strict --verbose=2 -R=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = \"ABCDE12345\" /usr/local/bin/spectra-helper": "exit status 1"
   },
   "temp_error": "",
   "status": {

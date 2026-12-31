@@ -32,6 +32,19 @@ the daemon stops if its socket is removed or replaced.
 - Preserve an explicit user boundary around destructive diagnostics and helper
   installation.
 
+## Helper install
+
+`install-helper` copies a binary that then runs as root. With
+`--require-signed` (or `SPECTRA_REQUIRE_SIGNED_HELPER=1`) the helper must pass
+strict `codesign` verification against a designated requirement: a certificate
+issued by Apple, marked Developer ID Application, whose Team ID is the one
+stamped into `spectra` at build time. Another developer's signature is refused,
+and so is every helper when the build has no Team ID. The check is opt-in.
+
+It does not cover: a `spectra` binary the attacker replaced, or a helper
+swapped on disk between the check and the root `cp` by a process that can write
+its directory.
+
 ## Checked token invariants
 
 The replay, expiry and changed-target rows in the two token-based sections

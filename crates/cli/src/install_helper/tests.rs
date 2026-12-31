@@ -168,7 +168,7 @@ fn uninstall_runs_the_expected_root_operations() {
 #[test]
 fn a_developer_id_signature_can_be_required() {
     let signed = || {
-        let mut src = fixed();
+        let mut src = FixedInstallHelper { team_id: Some("ABCDE12345".into()), ..fixed() };
         src.check_out.insert(
             "codesign -dv --verbose=4 /opt/spectra/bin/spectra-helper".into(),
             "Authority=Developer ID Application: Example, Inc. (ABCDE12345)\n".into(),
@@ -184,7 +184,11 @@ fn a_developer_id_signature_can_be_required() {
         checks,
         [
             "codesign -dv --verbose=4 /opt/spectra/bin/spectra-helper",
-            "codesign --verify --strict --verbose=2 /opt/spectra/bin/spectra-helper"
+            concat!(
+                "codesign --verify --strict --verbose=2 -R=anchor apple generic and ",
+                "certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = \"ABCDE12345\" ",
+                "/opt/spectra/bin/spectra-helper"
+            )
         ]
     );
 
@@ -193,7 +197,7 @@ fn a_developer_id_signature_can_be_required() {
     assert_eq!(run_on(&ctx(Kind::Darwin, &[("SPECTRA_REQUIRE_SIGNED_HELPER", "true")], src), &[]).0, 0);
     assert_eq!(log.entries().iter().filter(|m| m.op == "check").count(), 2);
 
-    let mut dev = fixed();
+    let mut dev = FixedInstallHelper { team_id: Some("ABCDE12345".into()), ..fixed() };
     dev.check_out
         .insert("codesign -dv --verbose=4 /opt/spectra/bin/spectra-helper".into(), "Authority=Apple Development: Example\n".into());
     let log = dev.log.clone();
@@ -201,6 +205,18 @@ fn a_developer_id_signature_can_be_required() {
     assert_eq!(code, 1);
     assert!(err.contains("not with a Developer ID Application certificate"), "{err}");
     assert!(log.entries().iter().all(|m| m.op == "check"), "nothing ran as root");
+}
+
+#[test]
+fn a_build_without_a_valid_team_id_refuses_to_require_a_signature() {
+    for team in [None, Some(""), Some("ABCDE1234"), Some("abcde12345"), Some("ABCDE\"2345"), Some("ABCDE12345\n")] {
+        let src = FixedInstallHelper { team_id: team.map(String::from), ..fixed() };
+        let log = src.log.clone();
+        let (code, _, err) = run_on(&ctx(Kind::Darwin, &[], src), &["--require-signed"]);
+        assert_eq!(code, 1, "{team:?}");
+        assert!(err.contains("no valid Developer ID Team ID"), "{team:?}: {err}");
+        assert!(log.entries().is_empty(), "{team:?}: nothing was checked or run");
+    }
 }
 
 // Go: TestHelperStatusUsesInjectedClient and TestHelperStatusUnavailable.

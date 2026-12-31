@@ -108,7 +108,9 @@ in [docs/operations/releasing.md](../../docs/operations/releasing.md).
    the darwin binaries carry only the linker's ad-hoc signature (enough
    for the tarball, the install script and the Homebrew formula, but not for
    `spectra install-helper --require-signed`). A partial set fails the
-   release. Once the secrets exist, set the repository variable
+   release. With the two `.p12` secrets, the `signing-team` job reads the
+   identity's Team ID before the build, which stamps it into `spectra` as the
+   only signer `--require-signed` accepts; nothing extra to configure. Once the secrets exist, set the repository variable
    `SPECTRA_REQUIRE_MACOS_SIGNING` to `true` so a deleted or renamed secret
    fails the release instead of silently shipping unsigned binaries.
 
@@ -170,6 +172,8 @@ in [docs/operations/releasing.md](../../docs/operations/releasing.md).
    ```
 
 3. The tag push starts the release workflow, which runs without approval:
+   - `signing-team` (macOS, `release` environment, tags only): reads the Team
+     ID from the Developer ID identity for the build to stamp into `spectra`.
    - `build` (matrix, one native runner per target): builds `spectra`,
      `spectra-mcp` and `spectra-helper` with `cargo build --locked --profile
      dist` for `aarch64-apple-darwin`, `x86_64-apple-darwin` and the static
