@@ -34,6 +34,8 @@ set -euo pipefail
 #   SPECTRA_REPO               repository for `gh attestation verify`
 #                              (default tinkworks/spectra, or kaeawc/spectra for
 #                              tags up to v0.3.2; needs GH_TOKEN in CI)
+#   SPECTRA_TEAM_ID            the Team ID the signing checker requires (default:
+#                              none, so the signer's team is not checked)
 #   SIGNATURE_CHECK            the signing checker (default
 #                              scripts/verify-darwin-signature.sh)
 #   INSPECT_APP                the system app to inspect on macOS (default

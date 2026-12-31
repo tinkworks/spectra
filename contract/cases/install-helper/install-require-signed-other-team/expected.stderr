@@ -1,0 +1,2 @@
+install-helper: /usr/local/bin/spectra-helper failed strict code-signature verification for Team ID ABCDE12345: exit status 3
+/usr/local/bin/spectra-helper: test-requirement: code failed to satisfy specified code requirement(s)

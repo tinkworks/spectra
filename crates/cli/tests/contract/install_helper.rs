@@ -15,6 +15,8 @@ struct InstallHelperInput {
     exe: String,
     exe_error: String,
     #[serde(default)]
+    team_id: Option<String>,
+    #[serde(default)]
     env: Option<std::collections::BTreeMap<String, String>>,
     #[serde(default)]
     stat_errors: Option<std::collections::BTreeMap<String, String>>,
@@ -35,6 +37,7 @@ fn run_install_helper_case(case: &Case) -> Result<(), String> {
     let input: InstallHelperInput = case.input();
     let src = FixedInstallHelper {
         executable: if input.exe_error.is_empty() { Ok(input.exe.clone()) } else { Err(input.exe_error.clone()) },
+        team_id: input.team_id,
         stat_errors: input.stat_errors.unwrap_or_default(),
         root_errors: input.root_errors.unwrap_or_default(),
         check_out: input.check_out.unwrap_or_default(),
@@ -68,7 +71,7 @@ fn run_install_helper_case(case: &Case) -> Result<(), String> {
 #[test]
 fn install_helper_matches_go_through_dispatch() {
     let cases = spectra_contract::cases("install-helper");
-    assert_eq!(cases.len(), 40, "install-helper: a case was added or removed");
+    assert_eq!(cases.len(), 42, "install-helper: a case was added or removed");
     let failed: Vec<String> = cases.iter().filter_map(|case| run_install_helper_case(case).err()).collect();
     assert!(failed.is_empty(), "{} of {} install-helper cases differ from Go:\n{}", failed.len(), cases.len(), failed.join("\n"));
 }

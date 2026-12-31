@@ -6,7 +6,9 @@ set -euo pipefail
 # Usage: scripts/verify-darwin-signature.sh [--notarized] <binary-or-app>...
 #
 # Each binary must pass what `spectra install-helper --require-signed` checks
-# (a Developer ID Application authority and strict `codesign --verify`), and
+# (a Developer ID Application authority and strict `codesign --verify`, and,
+# when SPECTRA_TEAM_ID is set, a designated requirement naming that Team ID;
+# without it the signer's team is not checked), and
 # what Apple's notary service requires: the hardened runtime and a secure
 # timestamp. --notarized also asks Gatekeeper (`spctl`), which looks up the
 # notarization ticket online because bare binaries cannot be stapled. A .app
@@ -22,6 +24,14 @@ if [[ $# -eq 0 ]]; then
     echo "Usage: $0 [--notarized] <binary-or-app>..." >&2
     exit 2
 fi
+
+team="${SPECTRA_TEAM_ID:-}"
+if [[ -n "$team" && ! "$team" =~ ^[[:upper:][:digit:]]{10}$ ]]; then
+    echo "error: SPECTRA_TEAM_ID is not a ten-character Team ID" >&2
+    exit 2
+fi
+# The text `install-helper` passes (crates/cli/src/install_helper.rs).
+requirement="anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = \"$team\""
 
 fail=0
 for bin in "$@"; do
@@ -48,6 +58,9 @@ for bin in "$@"; do
     fi
     if ! out="$(codesign --verify --strict --verbose=2 "$bin" 2>&1)"; then
         problems+=("strict verification failed: $out")
+    fi
+    if [[ -n "$team" ]] && ! out="$(codesign --verify --strict -R="$requirement" "$bin" 2>&1)"; then
+        problems+=("not signed with a Developer ID for Team ID $team: $out")
     fi
     assess=install
     if [[ -d "$bin" ]]; then

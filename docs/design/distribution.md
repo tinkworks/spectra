@@ -80,9 +80,10 @@ honest while the product surface is still changing quickly:
   `/Library/PrivilegedHelperTools/spectra-helper`, writes
   `/Library/LaunchDaemons/dev.spectra.helper.plist`, and loads it with
   `launchctl`.
-- Signed releases can require Developer ID helper verification with
-  `sudo spectra install-helper --require-signed` or
-  `SPECTRA_REQUIRE_SIGNED_HELPER=1`.
+- Signed releases can require that the helper is signed with Spectra's
+  Developer ID with `sudo spectra install-helper --require-signed` or
+  `SPECTRA_REQUIRE_SIGNED_HELPER=1`. A build made without `SPECTRA_TEAM_ID`
+  refuses both ([Privileged helper](privileged-helper.md#install-flow)).
 - `spectra install-helper uninstall` unloads the LaunchDaemon and removes
   the installed helper files.
 
@@ -104,6 +105,7 @@ to Apple notarization:
 
 ```bash
 SPECTRA_SIGN_IDENTITY="Developer ID Application: Example, Inc. (TEAMID)" \
+SPECTRA_TEAM_ID=TEAMID \
 SPECTRA_NOTARY_KEYCHAIN_PROFILE=spectra-notary \
 make release-check
 ```
@@ -182,8 +184,11 @@ This produces arm64 and amd64 macOS and Linux tarballs plus SHA-256 checksums un
 Set `CODESIGN_ID` to sign binaries before they are archived:
 
 ```bash
-CODESIGN_ID="Developer ID Application: Example Corp (TEAMID)" make dist
+SPECTRA_TEAM_ID=TEAMID CODESIGN_ID="Developer ID Application: Example Corp (TEAMID)" make dist
 ```
+
+`SPECTRA_TEAM_ID` is stamped into `spectra` as the only signer
+`install-helper --require-signed` accepts.
 
 Signed archives can be submitted with:
 
@@ -244,8 +249,8 @@ The current installer uses a LaunchDaemon plist and root-owned helper
 binary. Future signed packaging can move this to `SMAppService.daemon`
 or `SMJobBless` once Spectra has release signing, notarization, and
 helper identity verification in place. Signed release installs should pass
-`--require-signed` so unsigned or locally ad-hoc helpers are rejected before
-root-owned files are touched. The unprivileged CLI/daemon talks to the helper
+`--require-signed` so unsigned, ad-hoc and other developers' helpers are
+rejected before root-owned files are touched. The unprivileged CLI/daemon talks to the helper
 over a local Unix socket when it needs root-only data.
 Users who don't install the helper still get every capability that
 doesn't strictly require root, which is the overwhelming majority of what

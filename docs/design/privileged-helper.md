@@ -56,16 +56,33 @@ sudo spectra install-helper --require-signed
 
 The same policy can be enforced non-interactively with
 `SPECTRA_REQUIRE_SIGNED_HELPER=1`. The installer verifies that the helper is
-signed by a Developer ID Application certificate and passes strict
-`codesign --verify` before it creates or modifies any root-owned files.
+signed by a Developer ID Application certificate of Spectra's own team and
+passes strict `codesign --verify` before it creates or modifies any root-owned
+files. The team check is a designated requirement:
 
-Release builds are meant to meet that check. The release workflow's `codesign`
+```bash
+codesign --verify --strict \
+  -R='anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "<TEAMID>"' \
+  spectra-helper
+```
+
+`<TEAMID>` is stamped into `spectra` when it is built, from the
+`SPECTRA_TEAM_ID` environment variable. A build without a valid one refuses
+`--require-signed`: it never accepts another signer.
+
+Release builds are meant to meet that check. The release workflow's
+`signing-team` job reads the Team ID from the signing identity for the build,
+and its `codesign`
 job runs the same checks (through `scripts/verify-darwin-signature.sh`, which
 adds the hardened runtime and secure timestamp that notarization requires) on
 every binary it signs, and `homebrew-verify` repeats them after `brew install`
 when the release was signed. Until the owner has created the signing secrets,
-releases carry only the linker's ad-hoc signature and `--require-signed`
-correctly refuses them. The check does not yet pin a Team ID (#738).
+releases carry only the linker's ad-hoc signature, have no Team ID, and
+`--require-signed` correctly refuses them.
+
+To require your own signature on a source build, build `spectra` with
+`SPECTRA_TEAM_ID` set to your Team ID and sign `spectra-helper` with your
+Developer ID Application certificate.
 
 `SMAppService.daemon` / `SMJobBless` packaging is still future distribution
 work. The current installer remains intentionally explicit and shell-based,
@@ -399,6 +416,7 @@ Release builds should run:
 
 ```bash
 SPECTRA_SIGN_IDENTITY="Developer ID Application: Example, Inc. (TEAMID)" \
+SPECTRA_TEAM_ID=TEAMID \
 SPECTRA_NOTARY_KEYCHAIN_PROFILE=spectra-notary \
 make release-check
 ```

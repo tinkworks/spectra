@@ -33,6 +33,10 @@ const BINARY_DEST_LINUX: &str = "/usr/local/lib/spectra/spectra-helper";
 const UNIT_PATH: &str = "/etc/systemd/system/spectra-helper.service";
 const GROUP_LINUX: &str = "spectra";
 
+/// The Developer ID Team ID `--require-signed` accepts, stamped at build time (the release
+/// workflow reads it from the identity it signs with). A build without one refuses the flag.
+const TEAM_ID: Option<&str> = option_env!("SPECTRA_TEAM_ID");
+
 /// The LaunchDaemon plist that starts spectra-helper at boot and keeps it alive.
 pub const PLIST_CONTENT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -80,6 +84,8 @@ pub trait Source: Send + Sync {
     fn executable(&self) -> Result<String, String>;
     /// Go's `os.Stat`, for existence only.
     fn stat(&self, path: &str) -> Result<(), String>;
+    /// The Team ID this build was stamped with.
+    fn team_id(&self) -> Option<String>;
     /// Go's `runCommand`: combined output, and the error when it failed.
     fn run_check(&self, name: &str, args: &[&str]) -> (String, Option<String>);
     /// Go's `sudoRun` / `sudoRunLinux`: one allowlisted command as root.
@@ -122,6 +128,10 @@ impl Source for HostInstallHelper {
     #[allow(clippy::disallowed_methods)] // install-helper checks the real binary beside itself
     fn stat(&self, path: &str) -> Result<(), String> {
         std::fs::metadata(path).map(|_| ()).map_err(|e| goerr::path_error("stat", path, &e))
+    }
+
+    fn team_id(&self) -> Option<String> {
+        TEAM_ID.map(String::from)
     }
 
     #[allow(clippy::disallowed_methods)] // codesign's combined output, as Go's runCommand reads it
@@ -196,6 +206,7 @@ fn exec_error(name: &str, e: &std::io::Error) -> String {
 /// logged in order instead of run.
 pub struct FixedInstallHelper {
     pub executable: Result<String, String>,
+    pub team_id: Option<String>,
     pub stat_errors: std::collections::BTreeMap<String, String>,
     pub root_errors: std::collections::BTreeMap<String, String>,
     pub check_out: std::collections::BTreeMap<String, String>,
@@ -212,6 +223,7 @@ impl Default for FixedInstallHelper {
     fn default() -> FixedInstallHelper {
         FixedInstallHelper {
             executable: Ok(String::new()),
+            team_id: None,
             stat_errors: Default::default(),
             root_errors: Default::default(),
             check_out: Default::default(),
@@ -236,6 +248,10 @@ fn owned(args: &[&str]) -> Vec<String> {
 impl Source for FixedInstallHelper {
     fn executable(&self) -> Result<String, String> {
         self.executable.clone()
+    }
+
+    fn team_id(&self) -> Option<String> {
+        self.team_id.clone()
     }
 
     fn stat(&self, path: &str) -> Result<(), String> {
@@ -373,8 +389,25 @@ fn install_text(src: &dyn Source, dest: &str, content: &str) -> Result<(), Strin
     res
 }
 
-/// Go's `verifyHelperSignature`.
+/// Apple's Team IDs are ten upper-case letters and digits. Nothing else may reach the
+/// requirement text.
+fn is_team_id(v: &str) -> bool {
+    v.len() == 10 && v.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+}
+
+/// codesign's `-R` argument (the `=` marks literal requirement text): a certificate Apple
+/// issued, carrying the Developer ID Application marker, for `team`.
+fn team_requirement(team: &str) -> String {
+    format!("-R=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = \"{team}\"")
+}
+
+/// Go's `verifyHelperSignature`, narrowed to Spectra's own Team ID.
 fn verify_signature(src: &dyn Source, path: &str) -> Result<(), String> {
+    let Some(team) = src.team_id().filter(|t| is_team_id(t)) else {
+        return Err("install-helper: cannot require a signature: this build has no valid Developer ID Team ID \
+                    (SPECTRA_TEAM_ID was not set when it was built)"
+            .into());
+    };
     let (out, err) = src.run_check("codesign", &["-dv", "--verbose=4", path]);
     if let Some(e) = err {
         return Err(format!("install-helper: {path} is not signed with a verifiable Developer ID signature: {e}\n{}", out.trim()));
@@ -382,9 +415,9 @@ fn verify_signature(src: &dyn Source, path: &str) -> Result<(), String> {
     if !out.contains("Authority=Developer ID Application:") {
         return Err(format!("install-helper: {path} is signed, but not with a Developer ID Application certificate"));
     }
-    let (out, err) = src.run_check("codesign", &["--verify", "--strict", "--verbose=2", path]);
+    let (out, err) = src.run_check("codesign", &["--verify", "--strict", "--verbose=2", &team_requirement(&team), path]);
     if let Some(e) = err {
-        return Err(format!("install-helper: {path} failed strict code-signature verification: {e}\n{}", out.trim()));
+        return Err(format!("install-helper: {path} failed strict code-signature verification for Team ID {team}: {e}\n{}", out.trim()));
     }
     Ok(())
 }

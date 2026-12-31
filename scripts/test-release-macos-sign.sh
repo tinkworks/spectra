@@ -69,6 +69,12 @@ case "$1" in
     } >&2
     ;;
 --verify)
+    for a in "$@"; do
+        if [[ "$a" == -R=* ]]; then
+            echo "codesign requirement $a" >> "$FAKE_LOG"
+            [[ "$a" == *"\"${FAKE_SIGNER_TEAM:-TEAM123456}\""* ]] || { echo "test-requirement: code failed to satisfy" >&2; exit 3; }
+        fi
+    done
     grep -q '^FAKESIG' "$(mark_file "${*: -1}")"
     ;;
 esac
@@ -380,5 +386,28 @@ check "verify unsigned bundle" fail "$(passes "$BASH_BIN" "$HERE/verify-darwin-s
 cp "$WORK/out" "$WORK/verify.out"
 check "unsigned bundle is named" pass "$(passes grep -q "FAIL $B/Unsigned.app: not signed" "$WORK/verify.out")"
 check "verify not notarized" fail "$(passes env "FAKE_SPCTL_SOURCE=Unnotarized Developer ID" "$BASH_BIN" "$HERE/verify-darwin-signature.sh" --notarized "$B/signed")"
+
+# --- the Team ID --------------------------------------------------------
+
+: > "$FAKE_LOG"
+check "verify with the signer's Team ID" pass "$(passes env SPECTRA_TEAM_ID=TEAM123456 "$BASH_BIN" "$HERE/verify-darwin-signature.sh" "$B/signed")"
+check "it passes the requirement to codesign" 1 "$(grep -cF 'codesign requirement -R=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "TEAM123456"' "$FAKE_LOG")"
+check "another team's signature fails" fail "$(passes env SPECTRA_TEAM_ID=OTHER12345 "$BASH_BIN" "$HERE/verify-darwin-signature.sh" "$B/signed")"
+cp "$WORK/out" "$WORK/verify.out"
+check "the team failure is named" pass "$(passes grep -q 'not signed with a Developer ID for Team ID OTHER12345' "$WORK/verify.out")"
+check "a malformed Team ID fails" fail "$(passes env 'SPECTRA_TEAM_ID=X" or anchor apple' "$BASH_BIN" "$HERE/verify-darwin-signature.sh" "$B/signed")"
+
+# --- signing-team-id.sh --------------------------------------------------
+
+cat > "$SHIMS/security" <<'EOF'
+#!/usr/bin/env bash
+printf '%b' "${FAKE_IDENTITIES:-}"
+EOF
+chmod +x "$SHIMS/security"
+one='  1) AAAA "Developer ID Application: Example (Holdings) Ltd (TEAM123456)"\n     1 valid identities found\n'
+two='  1) AAAA "Developer ID Application: Example (TEAM123456)"\n  2) BBBB "Developer ID Application: Other (OTHER12345)"\n'
+check "the Team ID comes from the identity" TEAM123456 "$(env "FAKE_IDENTITIES=$one" "$BASH_BIN" "$HERE/signing-team-id.sh" /tmp/kc)"
+check "no identity fails" fail "$(passes env FAKE_IDENTITIES= "$BASH_BIN" "$HERE/signing-team-id.sh" /tmp/kc)"
+check "two teams fail" fail "$(passes env "FAKE_IDENTITIES=$two" "$BASH_BIN" "$HERE/signing-team-id.sh" /tmp/kc)"
 
 exit "$fail"

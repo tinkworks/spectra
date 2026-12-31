@@ -58,12 +58,51 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
         run: bash scripts/release-tag-check.sh "$REF_NAME"
 
+  # The Team ID of the signing identity, stamped into `spectra` by the build
+  # job: the only signer `install-helper --require-signed` accepts. It has to
+  # be known before the build, so this reads the identity in the "release"
+  # environment too. Without the .p12 secrets the output is empty and that
+  # build refuses the flag. Tag pushes only; a dispatch builds without one.
+  signing-team:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    needs: version
+    runs-on: macos-26
+    cache-mode: none
+    environment: release
+    timeout-minutes: 10
+    outputs:
+      team_id: ${{ steps.team.outputs.team_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the Team ID from the Developer ID identity
+        id: team
+        env:
+          MACOS_SIGNING_P12_BASE64: ${{ secrets.MACOS_SIGNING_P12_BASE64 }}
+          MACOS_SIGNING_P12_PASSWORD: ${{ secrets.MACOS_SIGNING_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$MACOS_SIGNING_P12_BASE64" || -z "$MACOS_SIGNING_P12_PASSWORD" ]]; then
+            echo "::warning title=No Team ID::no signing identity; this build refuses install-helper --require-signed"
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/spectra-team.keychain-db"
+          trap 'security delete-keychain "$keychain" || true' EXIT
+          bash scripts/import-signing-identity.sh "$keychain" >/dev/null
+          team="$(bash scripts/signing-team-id.sh "$keychain")"
+          echo "team_id=$team" >> "$GITHUB_OUTPUT"
+
   # One native runner per target, no cross toolchain: the Linux archives are
   # static musl builds, the darwin ones come from an arm64 and an Intel runner.
   # Each job builds and smoke-tests its own archive and writes its SBOM; the
   # package job collects them.
   build:
-    needs: version
+    needs: [version, signing-team]
+    # signing-team is skipped on a dispatch, which would skip this job too.
+    if: >-
+      !cancelled() && needs.version.result == 'success' &&
+      (needs.signing-team.result == 'success' || needs.signing-team.result == 'skipped')
     strategy:
       fail-fast: false
       matrix:
@@ -112,6 +151,7 @@ jobs:
           TARGETS: ${{ matrix.target }}
           CC_x86_64_unknown_linux_musl: musl-gcc
           CC_aarch64_unknown_linux_musl: musl-gcc
+          SPECTRA_TEAM_ID: ${{ needs.signing-team.outputs.team_id }}
         run: bash scripts/dist.sh
       - name: Smoke-test the archive
         env:
@@ -222,6 +262,10 @@ jobs:
   # throwaway key. Runs on macOS for brew; a manual dispatch dry run ends here.
   package:
     needs: [version, build, desktop]
+    # Without this a dispatch's skipped signing-team would skip the job.
+    if: >-
+      !cancelled() && needs.version.result == 'success' &&
+      needs.build.result == 'success' && needs.desktop.result == 'success'
     runs-on: macos-26
     cache-mode: none
     timeout-minutes: 30
@@ -310,12 +354,12 @@ jobs:
     # environment, so this tag-only job, not the build job, handles them.
     # Without any of those secrets it passes the archives through with only
     # the linker's ad-hoc signature, unless the SPECTRA_REQUIRE_MACOS_SIGNING
-    # variable is "true". As the first job in that environment, and before
+    # variable is "true". Before
     # anything is published, it is also the release's secrets preflight
     # (scripts/release-secrets-check.sh): it checks the tap deploy key too,
     # so homebrew-tap skips with a warning instead of failing after publish.
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-    needs: package
+    needs: [signing-team, package]
     runs-on: macos-26
     cache-mode: none
     environment: release
@@ -325,6 +369,8 @@ jobs:
       tap: ${{ steps.config.outputs.tap }}
     env:
       VERSION: ${{ github.ref_name }}
+      # verify-darwin-signature.sh requires this signer.
+      SPECTRA_TEAM_ID: ${{ needs.signing-team.outputs.team_id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -343,6 +389,14 @@ jobs:
           HAS_TAP_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY != '' }}
           REQUIRE_SIGNING: ${{ vars.SPECTRA_REQUIRE_MACOS_SIGNING }}
         run: bash scripts/release-secrets-check.sh "$VERSION"
+      - name: A signed release has the Team ID its build was stamped with
+        if: steps.config.outputs.signed == 'true'
+        run: |
+          set -euo pipefail
+          if [[ -z "$SPECTRA_TEAM_ID" ]]; then
+            echo "signing is configured but the signing-team job found no Team ID" >&2
+            exit 1
+          fi
       - name: Import the Developer ID identity
         id: identity
         if: steps.config.outputs.signed == 'true'
@@ -609,7 +663,7 @@ jobs:
   # reaches the tap. Prereleases stay out of the tap.
   homebrew-verify:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && !contains(github.ref_name, '-')
-    needs: [codesign, publish]
+    needs: [signing-team, codesign, publish]
     runs-on: macos-latest
     cache-mode: none
     steps:
@@ -623,6 +677,7 @@ jobs:
       - name: Audit, install and test the published formula
         env:
           EXPECT_DEVELOPER_ID: ${{ needs.codesign.outputs.signed }}
+          SPECTRA_TEAM_ID: ${{ needs.signing-team.outputs.team_id }}
         run: bash scripts/release-brew-check.sh formula/spectra.rb
 
   homebrew-tap:

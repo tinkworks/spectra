@@ -106,6 +106,11 @@ if [ -n "${SPECTRA_SIGN_IDENTITY:-}" ]; then
     check "spectra signature valid" codesign --verify --strict --verbose=2 spectra
     check "spectra-helper Developer ID signature" bash -c 'codesign -dv --verbose=4 spectra-helper 2>&1 | grep -q "Authority=Developer ID Application:"'
     check "spectra-helper signature valid" codesign --verify --strict --verbose=2 spectra-helper
+    if [ -n "${SPECTRA_TEAM_ID:-}" ]; then
+        check "spectra-helper Team ID" bash scripts/verify-darwin-signature.sh spectra-helper
+    else
+        skip "spectra-helper Team ID (set SPECTRA_TEAM_ID; without it spectra refuses --require-signed)"
+    fi
 else
     skip "codesign binaries (set SPECTRA_SIGN_IDENTITY)"
 fi

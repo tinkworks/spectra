@@ -3,6 +3,7 @@
     "--require-signed"
   ],
   "goos": "darwin",
+  "team_id": "ABCDE12345",
   "exe": "/usr/local/bin/spectra",
   "exe_error": "",
   "env": {

@@ -91,8 +91,11 @@ cyclonedx` installed, set `SKIP_SBOM=1`.
 To sign the darwin binaries inside the archives:
 
 ```bash
-CODESIGN_ID="Developer ID Application: Example Corp (TEAMID)" make dist
+SPECTRA_TEAM_ID=TEAMID CODESIGN_ID="Developer ID Application: Example Corp (TEAMID)" make dist
 ```
+
+`SPECTRA_TEAM_ID` names the only signer `spectra install-helper
+--require-signed` accepts; a build without it refuses that flag.
 
 To submit built archives to Apple's notary service:
 
