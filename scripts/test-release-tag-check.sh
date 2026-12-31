@@ -68,7 +68,9 @@ job version > "$WORK/out"
 # shellcheck disable=SC2016 # the workflow's text, not an expansion
 check "the version job checks the pushed tag" pass "$(said 'run: bash scripts/release-tag-check.sh "$REF_NAME"')"
 job build > "$WORK/out"
-check "build waits for the version job" pass "$(said 'needs: version')"
+check "build waits for the version job" pass "$(said 'needs: [version, signing-team]')"
+# build's own if: replaces the default "every need succeeded", so it has to name the version job.
+check "build runs only when the version job succeeded" pass "$(said "needs.version.result == 'success'")"
 job desktop > "$WORK/out"
 check "desktop waits for the version job" pass "$(said 'needs: version')"
 
