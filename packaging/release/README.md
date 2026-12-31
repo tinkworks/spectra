@@ -172,6 +172,8 @@ in [docs/operations/releasing.md](../../docs/operations/releasing.md).
    ```
 
 3. The tag push starts the release workflow, which runs without approval:
+   - `signing-team` (macOS, `release` environment, tags only): reads the Team
+     ID from the Developer ID identity for the build to stamp into `spectra`.
    - `build` (matrix, one native runner per target): builds `spectra`,
      `spectra-mcp` and `spectra-helper` with `cargo build --locked --profile
      dist` for `aarch64-apple-darwin`, `x86_64-apple-darwin` and the static
@@ -180,8 +182,6 @@ in [docs/operations/releasing.md](../../docs/operations/releasing.md).
    - `package` (macOS): collects the archives, writes `SHA256SUMS` and
      `checksums.txt`, renders the Homebrew formula and dry-runs the signed
      manifest with a throwaway key. A manual dispatch stops here.
-   - `signing-team` (macOS, `release` environment, tags only): reads the Team
-     ID from the Developer ID identity for the build to stamp into `spectra`.
    - `codesign` (macOS, `release` environment): imports the Developer ID
      identity into a temporary keychain, signs the darwin binaries with the
      hardened runtime and a secure timestamp, checks each passes what

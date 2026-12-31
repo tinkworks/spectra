@@ -2,9 +2,8 @@
 set -euo pipefail
 
 # Release preflight: decides, before anything is published, what the release
-# environment's secrets let the later jobs do. The codesign job runs it; it is
-# the first job with the "release" environment and runs before sign, attest
-# and publish, so a hard failure here publishes nothing.
+# environment's secrets let the later jobs do. The codesign job runs it,
+# before sign, attest and publish, so a hard failure here publishes nothing.
 #
 # Usage: scripts/release-secrets-check.sh <tag>
 #
