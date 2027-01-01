@@ -387,5 +387,20 @@ fn map<const N: usize>(entries: [(&str, Data); N]) -> Data {
     Data::Map(entries.into_iter().map(|(k, v)| (k.to_string(), v)).collect(), "interface {}")
 }
 
+/// Each predicate of the shipped rules with samples of its `item`, for the lint's tests.
+#[cfg(test)]
+pub(crate) fn lint_samples() -> Vec<(String, Match, Vec<Data>)> {
+    let known = PhoneFlow { background: Some(true), ..PhoneFlow::default() };
+    let flows = [known, PhoneFlow::default()];
+    let session = PhoneSession { platform: PhonePlatform::Ios, apps: Vec::new(), flows: Vec::new(), previous_hosts: BTreeMap::new() };
+    let refs: Vec<&PhoneFlow> = flows.iter().collect();
+    let per_flow = project_flows(&session, &refs, Dataset::embedded());
+    let group = vec![project_group(&session, UNATTRIBUTED, &refs, Dataset::embedded())];
+    let rules = builtin_phone_rules().expect("the shipped rules load");
+    let both =
+        |r: PhoneRule| [(format!("{}: where", r.id), r.filter, per_flow.clone()), (format!("{}: match", r.id), r.matcher, group.clone())];
+    rules.into_iter().flat_map(both).collect()
+}
+
 #[cfg(test)]
 mod tests;

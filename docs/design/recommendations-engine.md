@@ -20,6 +20,7 @@ spectra rules --rules rules/*.yml
 spectra rules --rules-config spectra.yml
 spectra rules --thread-dump-pid <pid>[,<pid>...]
 spectra rules validate --rules rules/*.yml
+spectra rules lint --rules rules/*.yml
 spectra rules list --rules rules/*.yml
 spectra rules explain --rules rules/*.yml <rule-id>
 spectra issues check
@@ -83,7 +84,7 @@ predicate:
 
 - id: jvm-heap-vs-system
   for_each: jvms
-  match: item.max_heap_mb / host.ram_mb > 0.6
+  match: double(item.max_heap_mb) / double(host.ram_mb) > 0.6
   severity: high
   message: "Max heap is more than 60% of system RAM."
   fix: "Reduce -Xmx, or expect OS-level swap thrashing under memory pressure."
@@ -97,6 +98,11 @@ against the CEL activation (`host`, `apps`, `processes`, `jvms`,
 `toolchains`, and `item` for per-row rules). The CEL environment includes
 helper functions for common rule math: `percent(value, total)`,
 `bytesGB(bytes)`, and `semverCompare(a, b)`.
+
+CEL does not mix number types in arithmetic: `item.max_heap_mb` is an int and `host.ram_mb` a uint,
+so dividing one by the other without `double()` is an error and the rule never fires.
+[`spectra rules lint`](../operations/cli/rules.md#rules-lint) finds such rules, and rules that repeat
+or contradict another one.
 
 ## Why CEL
 
@@ -335,7 +341,7 @@ this catalog yet.
   Auto-fixing system state from a diagnostic tool is a trust ask we're
   not ready to make.
 - **Rule conflict resolution / priority systems.** Rules fire
-  independently; we'll deal with conflicts when we see them.
+  independently. `spectra rules lint` reports conflicts; nothing resolves them.
 - **Multi-host rules** that fire on tailnet-wide patterns (e.g. "this
   team has version drift across machines"). V2.
 - **Remote CEL/YAML catalogs.** Filesystem CEL/YAML catalogs are implemented;

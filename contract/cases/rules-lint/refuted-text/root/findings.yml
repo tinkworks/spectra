@@ -1,0 +1,22 @@
+rules:
+  - id: heap-over-ram
+    for_each: jvms
+    match: item.max_heap_mb / host.ram_mb > 0.6
+    severity: high
+    message: "Max heap is more than 60% of system RAM."
+  - id: cores-between
+    match: host.cpu_cores > 8 && host.cpu_cores < 8
+    severity: info
+    message: "Unusual core count."
+  - id: process-large
+    for_each: processes
+    match: item.rss_kib > 1024 * 1024
+    severity: medium
+    subject: "PID {{ .item.pid }}"
+    message: "{{ .item.command }} uses more than 1 GiB."
+  - id: process-larger
+    for_each: processes
+    match: item.rss_kib >= 2097152 && item.command != "java"
+    severity: low
+    subject: "PID {{ .item.pid }}"
+    message: "{{ .item.command }} uses more than 2 GiB."

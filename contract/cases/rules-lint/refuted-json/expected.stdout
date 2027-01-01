@@ -1,0 +1,86 @@
+{
+  "outcome": "refuted",
+  "question": "rules-lint",
+  "witness": {
+    "findings": [
+      {
+        "kind": "dead",
+        "rule": "heap-over-ram",
+        "source": "findings.yml",
+        "line": 2,
+        "reason": "never fires: no snapshot satisfies its match (arithmetic on int and uint is an error: convert one with double())"
+      },
+      {
+        "kind": "dead",
+        "rule": "cores-between",
+        "source": "findings.yml",
+        "line": 7,
+        "reason": "never fires: no snapshot satisfies its match"
+      },
+      {
+        "kind": "shadowed",
+        "rule": "process-larger",
+        "source": "findings.yml",
+        "line": 17,
+        "reason": "only fires when process-large (medium) fires for the same subject",
+        "shadowed_by": "process-large"
+      },
+      {
+        "kind": "contradictory",
+        "rule": "old-gen-lower",
+        "source": "more.yml",
+        "line": 7,
+        "reason": "it and old-gen-raise say the same with a different fix (medium and medium)",
+        "contradicts": "old-gen-raise",
+        "facts": {
+          "item.gc != null": true,
+          "item.gc.old_gen_used_pct": 91,
+          "item.main_class": "org.gradle"
+        }
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "source": "findings.yml",
+      "line": 2,
+      "text": "heap-over-ram: match: item.max_heap_mb / host.ram_mb \u003e 0.6"
+    },
+    {
+      "source": "findings.yml",
+      "line": 7,
+      "text": "cores-between: match: host.cpu_cores \u003e 8 \u0026\u0026 host.cpu_cores \u003c 8"
+    },
+    {
+      "source": "findings.yml",
+      "line": 11,
+      "text": "process-large: match: item.rss_kib \u003e 1024 * 1024"
+    },
+    {
+      "source": "findings.yml",
+      "line": 17,
+      "text": "process-larger: match: item.rss_kib \u003e= 2097152 \u0026\u0026 item.command != \"java\""
+    },
+    {
+      "source": "more.yml",
+      "line": 1,
+      "text": "old-gen-raise: match: item.gc != null \u0026\u0026 item.gc.old_gen_used_pct \u003e 90.0"
+    },
+    {
+      "source": "more.yml",
+      "line": 7,
+      "text": "old-gen-lower: match: item.gc != null \u0026\u0026 item.gc.old_gen_used_pct \u003e 80.0 \u0026\u0026 item.main_class.startsWith(\"org.gradle\")"
+    }
+  ],
+  "unsupported": [],
+  "skipped": [
+    {
+      "what": "the built-in catalog",
+      "reason": "its rules are Rust code, not CEL"
+    },
+    {
+      "what": "which values a fact takes in practice",
+      "reason": "a text fact is any text and a number any of its type"
+    }
+  ]
+}

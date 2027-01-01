@@ -168,7 +168,7 @@ pub fn compile_yaml_rule(spec: &YamlRuleSpec) -> Result<Rule, RuleError> {
 }
 
 /// Go's `collectionItems`.
-fn collection_items(activation: &BTreeMap<String, Data>, path: &str) -> Vec<Data> {
+pub(crate) fn collection_items(activation: &BTreeMap<String, Data>, path: &str) -> Vec<Data> {
     let mut parts = path.split('.');
     let mut value = parts.next().and_then(|p| activation.get(p)).cloned();
     for part in parts {

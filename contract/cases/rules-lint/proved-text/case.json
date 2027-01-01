@@ -1,0 +1,7 @@
+{
+  "args": [
+    "rules",
+    "lint",
+    "sound.yml"
+  ]
+}

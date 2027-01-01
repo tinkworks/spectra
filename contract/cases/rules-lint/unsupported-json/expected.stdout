@@ -1,0 +1,29 @@
+{
+  "outcome": "unsupported",
+  "question": "rules-lint",
+  "evidence": [],
+  "unsupported": [
+    {
+      "construct": "java-apps: the function matches()",
+      "source": "open.yml",
+      "line": 1,
+      "reason": "only size() of a list and startsWith() are modelled"
+    },
+    {
+      "construct": "ram: `host.ram_mb` with `host.ram_bytes`",
+      "source": "open.yml",
+      "line": 6,
+      "reason": "one is computed from the other or both from the same input, which is not modelled"
+    }
+  ],
+  "skipped": [
+    {
+      "what": "the built-in catalog",
+      "reason": "its rules are Rust code, not CEL"
+    },
+    {
+      "what": "which values a fact takes in practice",
+      "reason": "a text fact is any text and a number any of its type"
+    }
+  ]
+}

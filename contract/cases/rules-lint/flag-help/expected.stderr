@@ -1,0 +1,5 @@
+Usage of spectra rules lint:
+  -json
+    	Emit JSON
+  -rules string
+    	Comma-separated YAML rule files or globs to lint

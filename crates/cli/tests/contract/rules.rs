@@ -153,3 +153,18 @@ fn rules_and_issues_match_go() {
         }
     }
 }
+
+#[derive(Deserialize)]
+struct LintInput {
+    args: Vec<String>,
+}
+
+/// `spectra rules lint`, JSON and text, over rule files under `root/`: every kind of finding, a
+/// proved answer, constructs outside the model, files that do not load, and usage errors.
+#[test]
+fn rules_lint_matches_through_dispatch() {
+    super::replay_cases("rules-lint", 10, &|case| {
+        let input: LintInput = case.input();
+        (Ctx { fs: Arc::new(spectra_base::fs::RootedFs::new(case.dir.join("root"))), ..Ctx::system("test") }, input.args)
+    });
+}

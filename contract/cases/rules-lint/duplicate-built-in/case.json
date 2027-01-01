@@ -1,0 +1,8 @@
+{
+  "args": [
+    "rules",
+    "lint",
+    "--rules",
+    "dup.yml"
+  ]
+}

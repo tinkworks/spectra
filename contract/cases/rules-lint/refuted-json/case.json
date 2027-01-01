@@ -1,0 +1,9 @@
+{
+  "args": [
+    "rules",
+    "lint",
+    "--json",
+    "--rules",
+    "findings.yml,more.yml"
+  ]
+}

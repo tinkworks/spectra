@@ -53,6 +53,7 @@ including a host-OS-unsupported source (see below). `spectra load` also uses `3`
 | [`spectra orphans`](cli/orphans.md) | Orphaned processes and their origin. |
 | [`spectra owner`](cli/owner.md) | Who has a port, path or directory tree (`owner --under`). |
 | [`spectra process`](cli/process.md) | Running processes, `--classify`, Linux executable paths. |
+| [`spectra rules`](cli/rules.md) | Recommendations against a snapshot; `rules lint` finds rules that can never fire, repeat or contradict another. |
 | [`spectra sample`](cli/sample.md) | Sample a process. |
 | [`spectra services`](cli/services.md) | launchd jobs or systemd services; `services check` finds the ones that cannot start. |
 | [`spectra spawns`](cli/spawns.md) | Trace process spawns. |

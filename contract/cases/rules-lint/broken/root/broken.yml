@@ -1,0 +1,4 @@
+- id: broken
+  match: host.cpu_cores >
+  severity: info
+  message: "Never loads."

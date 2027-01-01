@@ -15,7 +15,7 @@ use super::data::Data;
 /// The variables a match expression can name. `network`, `storage` and `power` are raw Go
 /// structs that cel-go cannot convert, so any use of them is an error; they are left out of the
 /// context, where resolving them is an error too.
-const DECLARED: [&str; 11] =
+pub(crate) const DECLARED: [&str; 11] =
     ["snapshot", "host", "apps", "processes", "jvms", "toolchains", "network", "storage", "power", "sysctls", "item"];
 
 /// cel-go functions the Rust runtime (built without `chrono`) cannot evaluate. A match that
@@ -56,6 +56,12 @@ impl Opaque for RawStruct {
 /// A compiled match expression.
 pub(crate) struct Match {
     program: Program,
+}
+
+impl Match {
+    pub(crate) fn expression(&self) -> &cel::IdedExpr {
+        self.program.expression()
+    }
 }
 
 impl std::fmt::Debug for Match {
