@@ -272,6 +272,12 @@ impl Answer {
                         self.gap(rule, &gap.construct, &gap.reason);
                     }
                 }
+                // Never undecided without a word on it: that would read as proved.
+                if rules().all(|rule| rule.compiled.gaps.is_empty()) {
+                    for rule in rules() {
+                        self.gap(rule, "a part of the match", "it is not modelled");
+                    }
+                }
             }
             Verdict::Unsupported(Some((a, b))) => {
                 for rule in rules() {

@@ -430,8 +430,10 @@ impl<'a> Compiler<'a> {
         if let Expr::List(list) = &list.expr {
             return self.within_literals(a, &list.elements);
         }
-        let Ir::Const(V::Str(key)) = a else {
-            return self.gap("`in` with a computed left side", "only a literal is looked for in a fact");
+        let key = match a {
+            Ir::Const(V::Str(key)) => key,
+            Ir::Const(_) => return self.gap("`in` with a left side that is not a string", "only a string is looked for in a fact"),
+            _ => return self.gap("`in` with a computed left side", "only a literal is looked for in a fact"),
         };
         let (shape, path, guards) = match self.place(list) {
             Place::At { shape, path, guards } => (shape, path, guards),
@@ -467,7 +469,11 @@ impl<'a> Compiler<'a> {
         let (shape, path, guards) = match self.place(list) {
             Place::At { shape, path, guards } => (shape, path, guards),
             Place::Error => return Ir::Error,
-            _ => return Ir::Open,
+            Place::Key { path, key, .. } => {
+                return self.gap(&format!("the size of `{}[{key:?}]`", path.join(".")), "only a list's size is modelled");
+            }
+            // `place` has named the gap.
+            Place::Open => return Ir::Open,
         };
         let (shape, guards) = self.not_null(shape, &path, guards);
         match shape {

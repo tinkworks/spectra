@@ -279,10 +279,48 @@ fn what_is_outside_the_model_is_named_and_not_guessed() {
         ("", "host.hostname < 'b'", "r: a comparison outside the fragment"),
         ("apps", "item.trackers.dataset_version == '1'", "r: `item.trackers.dataset_version`"),
         ("", "host.ram_mb == 1 && host.ram_bytes == 0", "r: `host.ram_mb` with `host.ram_bytes`"),
+        ("", "size(sysctls['k']) < 0", "r: the size of `sysctls[\"k\"]`"),
+        ("apps", "size(item.privacy_descriptions['k']) == 0", "r: the size of `item.privacy_descriptions[\"k\"]`"),
+        ("processes", "8080 in item.listening_ports", "r: `in` with a left side that is not a string"),
+        ("apps", "item.trackers.count == 0 && size(item.trackers.names) > 0", "r: `item.trackers.count` with `size(item.trackers.names)`"),
+        (
+            "apps",
+            "'x' in item.network_endpoints && 'Y' in item.trackers.names",
+            "r: `\"x\" in item.network_endpoints` with `\"Y\" in item.trackers.names`",
+        ),
     ] {
         let r = lint(&[spec("r", "low", for_each, source)]).expect("lints");
         let constructs: Vec<&str> = r.unsupported.iter().map(|u| u.construct.as_str()).collect();
         assert_eq!((r.outcome.as_str(), constructs), (OUTCOME_UNSUPPORTED, vec![construct]), "{source}");
+    }
+}
+
+/// Two rules that may repeat one another are not passed as free of each other.
+#[test]
+fn two_rules_on_related_or_unmodelled_facts_are_not_proved() {
+    for (first, second) in [
+        ("item.trackers.count >= 4", "size(item.trackers.names) >= 4"),
+        ("size(item.privacy_descriptions['k']) == 0", "size(item.privacy_descriptions['k']) == 0"),
+    ] {
+        let r = lint(&[spec("a", "low", "apps", first), spec("b", "low", "apps", second)]).expect("lints");
+        assert_eq!((r.outcome.as_str(), r.unsupported.len()), (OUTCOME_UNSUPPORTED, 2), "{first} | {second}");
+    }
+}
+
+#[test]
+fn facts_about_the_same_input_are_related() {
+    let names = ["item.trackers.count", "size(item.trackers.names)", "\"X\" in item.trackers.names"];
+    for (i, a) in names.iter().enumerate() {
+        for b in names[i + 1..].iter().chain(&["size(item.network_endpoints)", "\"e\" in item.network_endpoints"]) {
+            assert!(related(a, b) && related(b, a), "{a} | {b}");
+        }
+    }
+    for (a, b) in [
+        ("\"a\" in item.network_endpoints", "\"b\" in item.network_endpoints"),
+        ("\"item.trackers.count\" in sysctls", "item.trackers.count"),
+        ("size(apps)", "item.trackers.count"),
+    ] {
+        assert!(!related(a, b) && !related(b, a), "{a} | {b}");
     }
 }
 

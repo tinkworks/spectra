@@ -125,15 +125,22 @@ pub(crate) const COMPUTED: [(&str, &[&str]); 10] = [
 /// Whether the facts named `a` and `b` are computed from one another or from the same input.
 pub(crate) fn related(a: &str, b: &str) -> bool {
     let computed = |x: &str, y: &str| {
-        let sized = |list: &str| y.strip_prefix('"').and_then(|y| y.rsplit_once(" in ")).is_some_and(|(_, of)| of == list);
+        let sized = |list: &str| y.starts_with('"') && path(y) == list;
         COMPUTED.iter().any(|(fact, from)| *fact == x && from.contains(&y))
             || x.strip_prefix("size(").and_then(|x| x.strip_suffix(')')).is_some_and(sized)
     };
-    let both = |input: fn(&str) -> bool| input(a) && input(b);
+    let (of_a, of_b) = (path(a), path(b));
+    let both = |input: fn(&str) -> bool| input(of_a) && input(of_b);
+    let trackers = |f: &str| f.starts_with("item.trackers.");
     computed(a, b)
         || computed(b, a)
         || both(|f| f.starts_with("item.history."))
         // Two endpoints are free of each other; the trackers behind them are not.
-        || both(|f| f.starts_with("item.trackers.") || f.contains("item.network_endpoints"))
-            && (a.starts_with("item.trackers.") || b.starts_with("item.trackers."))
+        || both(|f| f.starts_with("item.trackers.") || f.starts_with("item.network_endpoints")) && (trackers(of_a) || trackers(of_b))
+}
+
+/// The path a fact's name is about: the list of a size or a member test, else the name itself.
+fn path(name: &str) -> &str {
+    let member = || name.strip_prefix('"').and_then(|n| n.rsplit_once(" in ")).map(|(_, of)| of);
+    name.strip_prefix("size(").and_then(|n| n.strip_suffix(')')).or_else(member).unwrap_or(name)
 }
