@@ -1,0 +1,4 @@
+proved: every rule can fire, and none repeats or contradicts another
+Skipped:
+  the built-in catalog: its rules are Rust code, not CEL
+  which values a fact takes in practice: a text fact is any text and a number any of its type

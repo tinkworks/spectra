@@ -141,6 +141,7 @@ nav:
           - orphans: operations/cli/orphans.md
           - owner: operations/cli/owner.md
           - process: operations/cli/process.md
+          - rules: operations/cli/rules.md
           - sample: operations/cli/sample.md
           - services: operations/cli/services.md
           - spawns: operations/cli/spawns.md

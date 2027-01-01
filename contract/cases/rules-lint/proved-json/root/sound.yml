@@ -1,0 +1,10 @@
+- id: unsigned
+  for_each: apps
+  match: item.team_id == ""
+  severity: medium
+  message: "Not signed."
+- id: no-sandbox
+  for_each: apps
+  match: '!("com.apple.security.app-sandbox" in item.entitlements)'
+  severity: low
+  message: "Not sandboxed."

@@ -8,6 +8,7 @@
 //! - [`load_files`] / [`load_catalog`]: YAML rule files, merged after the built-ins with duplicate
 //!   IDs refused.
 //! - [`load_overrides`] / [`apply_overrides`]: `spectra.yml` disables and severity changes.
+//! - [`lint::lint_files`]: the rules of those files that can never fire, repeat or contradict another.
 //! - [`evaluate`] or [`Engine`]: findings, sorted by severity, rule ID and subject.
 
 mod apps;
@@ -25,6 +26,7 @@ mod history;
 mod intel;
 mod jvm_facts;
 mod jvm_rules;
+pub mod lint;
 mod memstate;
 mod network;
 mod nmt_growth;

@@ -1,10 +1,11 @@
 //! `spectra rules` (`cmd/spectra/rules.go`): evaluate the recommendations catalog against a live
-//! or stored snapshot, and `rules list|explain|validate` over the catalog itself.
+//! or stored snapshot, and `rules list|explain|validate|lint` over the catalog itself.
 //!
 //! The catalog is the built-in rules plus any `--rules` YAML files, with the `spectra.yml`
 //! overrides applied ([`load_catalog`]); `spectra issues check` loads it the same way.
 
 mod glob;
+pub mod lint;
 
 use std::io::{self, Write};
 use std::path::Path;
@@ -203,6 +204,7 @@ pub const COMMAND: Command = Command::new("rules", 280, "Evaluate recommendation
 pub fn run(cli: &mut Cli<'_>, args: &[String]) -> i32 {
     match args.first().filter(|a| !a.starts_with('-')).map(String::as_str) {
         Some("validate") => return run_validate(cli, &args[1..]),
+        Some("lint") => return lint::run(cli, &args[1..]),
         Some("list") => return run_list(cli, &args[1..]),
         Some("explain") => return run_explain(cli, &args[1..]),
         _ => {}

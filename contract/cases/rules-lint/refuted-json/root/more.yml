@@ -1,0 +1,12 @@
+- id: old-gen-raise
+  for_each: jvms
+  match: item.gc != null && item.gc.old_gen_used_pct > 90.0
+  severity: medium
+  message: "The old generation is nearly full."
+  fix: "Raise -Xmx."
+- id: old-gen-lower
+  for_each: jvms
+  match: item.gc != null && item.gc.old_gen_used_pct > 80.0 && item.main_class.startsWith("org.gradle")
+  severity: medium
+  message: "The old generation is nearly full."
+  fix: "Lower -Xmx."

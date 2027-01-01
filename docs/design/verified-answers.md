@@ -47,8 +47,8 @@ section). Rule-set lint, privacy queries and service graphs need no new collecti
 
 ## The questions
 
-Four features, one per child issue of #1217 that this page covers. Two use a solver (rule-set lint,
-reachability); the privacy queries and the service-graph checks do not.
+Four features, one per child issue of #1217 that this page covers. Only reachability needs a solver:
+rule-set lint was planned with one and built without.
 
 ### 1. Rule-set lint ([#1231](https://github.com/tinkworks/spectra/issues/1231))
 
@@ -58,30 +58,36 @@ contradict one another, in `crates/rules` CEL/YAML rules and user rule files
 
 - **Inputs already collected:** the rule files, parsed by `crates/rules` (`yaml.rs`, `cel_check.rs`,
   `cel_env.rs`), and the typed CEL environment that declares which facts a rule can read.
-- **Encoding:** SAT over bit-blasted facts. Each fact the environment declares becomes a bounded
-  variable: booleans one bit, enums a one-hot or binary code, integers and sizes a fixed-width
-  bit-vector (width taken from the fact's declared range, default 64). A rule's `when` expression
-  becomes a Boolean circuit over those bits (Tseitin transform). Then:
-  - dead: `SAT(when ∧ domain)` is false;
-  - shadowed: `SAT(when_b ∧ ¬when_a)` is false for a higher-priority `a` that suppresses `b`;
-  - contradictory: `SAT(when_a ∧ when_b ∧ domain)` with opposing recommendations.
-  `domain` is the environment's invariants (a count is non-negative, an enum has finitely many
-  values).
-- **Fragment:** comparison of facts against literals, `&&` `||` `!`, `in` over literal lists, bounded
-  integer `+` `-` and comparison, `has()`. Anything else is `unsupported`: string operations beyond
-  equality and `startsWith` against a literal, regex (`matches`), unbounded lists and
-  comprehensions, floating point, time arithmetic, and user-defined functions from
-  `cel_stdlib.json` that are not marked as encodable.
+- **Encoding (as built, without a solver):** in the fragment below every comparison reads one fact,
+  so the literals a fact is compared with split its values into finitely many classes that no rule
+  can tell apart. `crates/rules/src/rules/lint/` tries one value of each class, deciding `&&`, `||`
+  and `?:` as soon as it can. That is exact, so finding nothing is a proof, and no SAT solver (and no
+  decision on the duplicate `bit-vec` below) is needed. A question is given up as `unknown` after
+  200,000 steps. An error (a missing key, a null, an overflow) means the rule does not fire, as in the
+  engine. Then, for rules with the same `for_each` and `subject`:
+  - dead: nothing makes the rule fire;
+  - shadowed: nothing makes `b` fire without `a`, and `a` is at least as severe. The engine suppresses
+    nothing, so `b` is redundant rather than hidden;
+  - contradictory: something makes both fire, and they either have the same message with another
+    severity or fix, or the same match with another severity. Whether two differently worded fixes
+    oppose each other is not decidable, so it is not claimed.
+  Facts are taken as independent. Where one is computed from another (`host.ram_mb` from
+  `host.ram_bytes`), an assignment that sets both is not used as a witness: the answer is
+  `unsupported`.
+- **Fragment:** comparison of a fact with literals, `&&` `||` `!` `?:`, `in` over literal lists, a
+  string in a list or map fact, integer fact `+` `-` a literal, `has()`, null tests, `startsWith`
+  with a literal, and the size of a list. Anything else is `unsupported`: other string operations,
+  regex (`matches`), comprehensions, comparing two facts, other arithmetic, and the functions of
+  `cel_stdlib.json`. A part outside the fragment that cannot change the answer does not matter.
 - **Out of scope:** whether a rule is *useful*; interaction between rules over time (`history.rs`
   rules); the Rust-coded built-in catalog (only CEL/YAML rules are linted).
-- **Testing against the real tool:** the CEL evaluator in `crates/rules` is the oracle. First a
-  differential test of the evaluator against a small reference model; then, for the lint, for every
-  encoded rule sample random fact assignments and require that the circuit and the evaluator agree
-  on whether the rule fires. Every `refuted` witness is replayed through the evaluator and must
-  reproduce the claim.
+- **Testing against the real tool:** the CEL evaluator in `crates/rules` is the oracle. A property
+  test compares the lint's reference model of CEL with it on random matches and facts; another checks
+  that what the lint claims of two rules holds for the evaluator. Every contradiction's witness is
+  replayed through the evaluator before it is reported.
 - **Output:** `spectra rules lint --rules rules/*.yml [--json]`. Text: one line per finding,
-  `dead  net-001  never fires: ...`. JSON adds `witness` (the fact assignment, for contradictions)
-  and `shadowed_by`.
+  `dead  net-001  never fires: ...`. In JSON each finding has a `kind`, and `shadowed_by`, or
+  `contradicts` with `facts` (the assignment under which both fire).
 
 ### 2. Reachability: can this app reach that host? ([#1232](https://github.com/tinkworks/spectra/issues/1232))
 
@@ -319,7 +325,7 @@ The first PR to use the solver adds `batsat` to root `[workspace.dependencies]` 
    checks), so it can proceed in parallel despite being blocked by #1230.
 3. Add `kae-spectra-verify` with batsat and the bit-blaster, with its own property tests
    (circuit versus direct evaluation).
-4. [#1231](https://github.com/tinkworks/spectra/issues/1231) rule-set lint.
+4. [#1231](https://github.com/tinkworks/spectra/issues/1231) rule-set lint: built without step 3.
 5. [#1232](https://github.com/tinkworks/spectra/issues/1232) reachability, with the pf parser and the
    recorded differential cases.
 

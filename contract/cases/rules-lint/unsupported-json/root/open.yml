@@ -1,0 +1,9 @@
+- id: java-apps
+  for_each: apps
+  match: item.bundle_id.matches("^com[.]example[.]")
+  severity: info
+  message: "An example app."
+- id: ram
+  match: host.ram_mb > 8192 && host.ram_bytes > 0u
+  severity: info
+  message: "More than 8 GiB."

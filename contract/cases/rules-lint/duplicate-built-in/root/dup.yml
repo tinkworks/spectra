@@ -1,0 +1,4 @@
+- id: app-unsigned
+  match: "true"
+  severity: info
+  message: "A built-in rule's ID."

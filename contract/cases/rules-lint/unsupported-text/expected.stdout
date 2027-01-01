@@ -1,0 +1,7 @@
+unsupported: the answer depends on something the lint does not model
+Unsupported:
+  java-apps: the function matches() (open.yml:1): only size() of a list and startsWith() are modelled
+  ram: `host.ram_mb` with `host.ram_bytes` (open.yml:6): one is computed from the other or both from the same input, which is not modelled
+Skipped:
+  the built-in catalog: its rules are Rust code, not CEL
+  which values a fact takes in practice: a text fact is any text and a number any of its type
