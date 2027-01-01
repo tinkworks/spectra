@@ -94,6 +94,7 @@ validate-workflows:
 	bash scripts/test-release-desktop.sh --repo
 	bash scripts/test-rust-ci-scope.sh
 	bash scripts/test-intel-refresh.sh
+	bash scripts/test-perf.sh
 	bash scripts/test-check-frozen-properties.sh
 	bash scripts/test-check-dep-order.sh
 	bash scripts/validate-workflows.sh

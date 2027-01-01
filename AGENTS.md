@@ -187,6 +187,8 @@ Living docs in `docs/`. mkdocs nav at `mkdocs.yml`. Validation:
 - `ci-plan` — on a pull request, what `ci-verdict.toml` would have done with `test` (a trial that skips
   nothing, #1316; not required). A test that reads a new file outside `crates/`, `contract/` or
   `desktop/` adds it there.
+- `perf` — on a pull request that reaches the binary, `scripts/perf.sh` times a few commands against
+  main's build ([docs/development/performance.md](docs/development/performance.md); not required).
 - `core-boundary` — `scripts/check_no_remote_rust.sh`.
 - `validate-workflows` — `shellcheck` + YAML parse on `.github/`, script tests.
 - `docs` — mkdocs nav + lychee + `mkdocs build --strict`.
