@@ -442,7 +442,7 @@ it goes in prose with its issue in [the Rust port design](../design/rust-port.md
 | `linux-distros (<image>)` | Static musl `spectra` and the Linux-backend crates' test binaries (built once by `linux-distros-build`) run inside each distro as an unprivileged user (`scripts/linux-distro-ci.sh`) |
 | `linux-systemd` | The per-user daemon as a systemd `--user` unit and the privileged helper as a system unit; `spectra startup` listing and changing user and system units (`scripts/startup-systemd-check.sh`, whose `container` mode runs the same checks on an older systemd in Docker) |
 | `mcp-stdio-linux` | `spectra-mcp` over stdio on amd64 and arm64 (with mcpcheck's error-severity schema rules on the live `tools/list`, in `stdio_e2e`) and the agent CLI contract |
-| `complexity` | clippy's `cognitive_complexity` only (threshold 15 in `clippy.toml`) |
+| `complexity` | clippy's `cognitive_complexity` only (threshold 15 in `clippy.toml`); then `cargo check` of the workspace with the oldest Rust we promise (`rust-version`), for Linux and macOS, and of `kae-spectra` alone with and without its default features |
 | `static-analysis` | `cargo clippy --all-targets --all-features -D warnings` |
 | `check-licenses` / `security` | `cargo deny check licenses` / `cargo deny check advisories bans sources`; `security` also runs `scripts/check-rules.sh` ([Written rules](#written-rules-and-cargolock-changes)) |
 | `codeql-analysis` | CodeQL for Rust and the workflows; on a pull request only when it changes a path CodeQL reads (`codeql-scope`, `scripts/codeql-scope.sh`) |

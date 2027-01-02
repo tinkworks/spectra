@@ -542,6 +542,18 @@ jobs:
           shared-key: static-analysis
           save-if: false
       - run: ./scripts/cargo-cold-retry.sh cargo clippy --locked --all-targets --all-features --profile ci -- -A clippy::all -D clippy::cognitive_complexity
+      # The oldest Rust we promise (`rust-version`). repo-rules compares the version here with the promise. Last, in a target
+      # directory of its own, and in a job that saves no cache, so that none has anything of it.
+      - name: The oldest Rust we promise
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --target aarch64-apple-darwin
+          cargo +1.99.1 check --locked --workspace --target-dir "$RUNNER_TEMP/oldest"
+          # The workspace's other crates turn on features that somebody who uses `kae-spectra` doesn't get.
+          cargo +1.99.1 check --locked -p kae-spectra --target-dir "$RUNNER_TEMP/oldest"
+          cargo +1.99.1 check --locked -p kae-spectra --no-default-features --target-dir "$RUNNER_TEMP/oldest"
+          # The macOS code. A check links nothing, so the C that ring and SQLite bring needs no compiler for macOS.
+          export CC_aarch64_apple_darwin=true AR_aarch64_apple_darwin=true
+          cargo +1.99.1 check --locked --workspace --target-dir "$RUNNER_TEMP/oldest" --target aarch64-apple-darwin
 
   # Every lint on Linux (the macOS code paths are linted in test): clippy -D warnings with the
   # workspace lints, including clippy.toml's denied direct std calls that bypass the seams.

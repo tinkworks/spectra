@@ -65,7 +65,8 @@ same PR, and the PR body lists every changed case and why.
 
 ## Build & Validate
 
-Toolchain pinned in `rust-toolchain.toml`.
+Toolchain pinned in `rust-toolchain.toml`. The crates promise an older Rust, `rust-version`, and CI compiles them
+with that one too (`cargo +1.99.1 check`): use nothing newer.
 
 ```bash
 make build       # cargo build --release: spectra, spectra-helper, spectra-mcp
@@ -178,7 +179,7 @@ Living docs in `docs/`. mkdocs nav at `mkdocs.yml`. Validation:
 - `linux-systemd` — the daemon as a systemd `--user` unit and the helper as a system unit.
 - `mcp-stdio-linux` — `spectra-mcp` over stdio on amd64 and arm64 (with mcpcheck's error rules
   on the live `tools/list`), agent CLI contract.
-- `complexity` — clippy `cognitive_complexity` (threshold 15 in `clippy.toml`).
+- `complexity` — clippy `cognitive_complexity` (threshold 15 in `clippy.toml`), then a check with the oldest Rust we promise.
 - `static-analysis` — `cargo clippy --all-targets --all-features -D warnings`.
 - `check-licenses` / `security` — `cargo deny check licenses` / `advisories bans sources`.
 - `codeql-analysis` — CodeQL for Rust and the workflows. A pull request runs it only when it

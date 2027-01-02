@@ -62,9 +62,9 @@ the daemon's typed client instead of hand-written JSON-RPC.
 ## Build conventions
 
 Taken from [rust-build](https://github.com/kaeawc/rust-build): toolchain pinned in
-`rust-toolchain.toml` (1.99.1, the same as Rune); all dependencies in `[workspace.dependencies]`
-with default features off; `deny.toml` allows one version of each crate and bans aws-lc and
-OpenSSL; `dev`, `release`, `dist` and `ci` profiles; `cargo c`, `cargo t` and `cargo lint`
+`rust-toolchain.toml` (1.101.0), with `rust-version` at 1.99 because Rune pins 1.99.1, and CI
+compiling with both; all dependencies in `[workspace.dependencies]` with default features off;
+`deny.toml` allows one version of each crate and bans aws-lc and OpenSSL; `dev`, `release`, `dist` and `ci` profiles; `cargo c`, `cargo t` and `cargo lint`
 aliases; bacon; nextest; doctests off. Argument parsing stays Go-`flag` compatible (single-dash
 long flags), so `clap` is not used.
 
