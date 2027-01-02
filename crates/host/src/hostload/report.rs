@@ -377,7 +377,7 @@ pub fn build_report(opts: &ReportOptions, deps: &ReportDeps<'_>) -> Result<Repor
         load1: host.load1,
         load_limit: dec.load_limit,
         cpus: host.cpus,
-        available_gb: host.mem_known.then(|| host.avail_bytes as f64 / (1u64 << 30) as f64),
+        available_gb: host.mem_known.then_some(host.avail_bytes as f64 / (1u64 << 30) as f64),
         min_free_gb: opts.min_free_gb,
         backoff_free_gb: opts.backoff_free_gb,
         min_free_disk_gb: opts.min_free_disk_gb,

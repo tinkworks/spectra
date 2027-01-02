@@ -375,7 +375,7 @@ pub struct Collector {
 impl Collector {
     /// The average pause in milliseconds, none when it never ran.
     pub fn avg_ms(&self) -> Option<f64> {
-        (self.count > 0).then(|| self.seconds * 1000.0 / self.count as f64)
+        (self.count > 0).then_some(self.seconds * 1000.0 / self.count as f64)
     }
 }
 
@@ -389,7 +389,7 @@ pub struct Area {
 
 impl Area {
     pub fn percent(&self) -> Option<f64> {
-        (self.capacity_kib > 0.0).then(|| 100.0 * self.used_kib / self.capacity_kib)
+        (self.capacity_kib > 0.0).then_some(100.0 * self.used_kib / self.capacity_kib)
     }
 }
 

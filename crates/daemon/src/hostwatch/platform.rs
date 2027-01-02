@@ -69,7 +69,7 @@ pub struct SysProc {
 /// Available blocks over total blocks, `None` for an empty filesystem. Blocks reserved for root
 /// count against it, so a disk only root can still write to reads as nearly full.
 pub fn avail_pct_of(avail: u64, total: u64) -> Option<f64> {
-    (total > 0).then(|| 100.0 * avail as f64 / total as f64)
+    (total > 0).then_some(100.0 * avail as f64 / total as f64)
 }
 
 /// Go's `finiteLimit`: unlimited and absurd limits are zero.

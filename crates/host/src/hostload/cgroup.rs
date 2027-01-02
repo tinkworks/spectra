@@ -328,7 +328,7 @@ fn v1_mount(dir: &str) -> String {
 
 fn quota_cpus(quota: &str, period: &str) -> Option<f64> {
     let (q, per) = (parse_float(quota).ok()?, parse_float(period).ok()?);
-    (q > 0.0 && per > 0.0).then(|| q / per)
+    (q > 0.0 && per > 0.0).then_some(q / per)
 }
 
 #[derive(Default)]
