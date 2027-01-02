@@ -105,7 +105,7 @@ pub fn measure(pressure: Option<f64>, quota_cpus: Option<f64>, window: Option<Cp
 fn throttled_ratio(before: &CpuStat, after: &CpuStat) -> Option<f64> {
     let periods = after.nr_periods?.checked_sub(before.nr_periods?)?;
     let throttled = after.nr_throttled?.checked_sub(before.nr_throttled?)?;
-    (periods > 0).then(|| throttled as f64 / periods as f64)
+    (periods > 0).then_some(throttled as f64 / periods as f64)
 }
 
 /// The worst of the pressure, throttling and usage parts; on a tie the first of them names the

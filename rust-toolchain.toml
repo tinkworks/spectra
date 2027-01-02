@@ -1,5 +1,6 @@
 [toolchain]
-# Matches Rune's pinned toolchain so the desktop workspace and this one share one install.
-channel = "1.99.1"
+# The same as desktop/rust-toolchain.toml, so the two workspaces share one install. Newer than the
+# Rust we promise (`rust-version` in Cargo.toml), which stays at 1.99 until Rune, which pins 1.99.1, moves.
+channel = "1.101.0"
 profile = "minimal"
 components = ["clippy", "rustfmt"]

@@ -4,10 +4,11 @@
 
 [[agree]]
 id = "msrv"
-why = "rust-version follows the pinned toolchain"
+why = "CI must compile with the Rust version we promise (clippy reads rust-version itself)"
 at = [
-    { file = "rust-toolchain.toml", pattern = '^channel = "(\d+\.\d+)' },
     { file = "Cargo.toml", pattern = '^rust-version = "(.+)"' },
+    { file = ".github/workflows/ci.yml", pattern = '^ +cargo \+(\d+\.\d+)\.\d+ check --locked ' },
+    { file = "AGENTS.md", pattern = 'cargo \+(\d+\.\d+)\.\d+ check' },
 ]
 
 [[agree]]
